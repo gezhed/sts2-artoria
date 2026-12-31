@@ -5,7 +5,7 @@
 - 目标游戏版本：**v0.115.0**（Godot + .NET 9，Windows）
 - 依赖：**BaseLib 3.4.10+**
 - 模组 ID：`Artoria`，版本 `0.1.0`
-- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）；**同日新增选人界面背景/选人立绘/顶栏与角色图标头像的 Saber 替换**（见 3.7 节），并修正了卡图/Power/遗物占位键（全部显示为原版铁甲战士图，仍非专属图）；**同日调研公开 FGO 动作库并验证 Atlas 新版 29 段 Unity 动作可转成 Spine 4.2.40 工程、被游戏内置 spine-godot 加载**（见 3.8 节，尚未接入战斗）。**2026-12-31 晚二次精简全部玩家可见文案**（12 张卡、8 个 Power、3 件遗物、角色简介与「亚瑟王传奇」特殊机制；只改本地化文本与说明注入，见 3.9、6.9）。
+- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）；**同日新增选人界面背景/选人立绘/顶栏与角色图标头像的 Saber 替换**（见 3.7 节），并修正了卡图/Power/遗物占位键（全部显示为原版铁甲战士图，仍非专属图）；**同日调研公开 FGO 动作库并验证 Atlas 新版 29 段 Unity 动作可转成 Spine 4.2.40 工程、被游戏内置 spine-godot 加载**（见 3.8 节，尚未接入战斗）。**2026-12-31 晚二次精简全部玩家可见文案**（12 张卡、8 个 Power、3 件遗物、角色简介与「亚瑟王传奇」特殊机制；只改本地化文本与说明注入，见 3.9、6.9）。**2026-12-31 深夜修复战斗动画反馈**：攻击/重击/反击改为靠近目标出剑、收招回位（纯表现层位移），Excalibur 宝具完整播放 `NP_actor` 17.5 秒后回待机（见 3.6、6.10）。
 
 ---
 
@@ -90,9 +90,9 @@
 | `Patches/TestScenarioGatePatch.cs` | 测试辅助：仅在环境变量 `ARTORIA_TEST_SCENARIO=1` 或模组目录存在 `test_scenario.flag` 时放开游戏自带 ScenarioRunner；正常游玩不生效 |
 | `Visuals/ArtoriaUiArt.cs` | 选人界面与头像（纯表现层）：从 `assets/saber/ui` 加载散装 PNG（`Image.LoadFromFile` + `ImageTexture`）；Harmony 显示层补丁把 `CharacterModel.IconTexture/IconOutlineTexture/Icon`、`NCharacterSelectButton.Init/InitAsRotating`、`NCharacterSelectScreen.SelectCharacter` 的显示替换为 Saber（只在 `ArtoriaCharacter` 时生效）；并含 `ARTORIA_UI_AUTOSHOT=1` 测试截图钩子与 `uidump` 的资源存在性自检 |
 | `Anim/SaberSpine.cs` | 加载 Saber Spine 资源（atlas/spine-json/skeleton data）并在阿尔托莉雅自己的 `NCreatureVisuals` 下挂载 `SpineSprite`，隐藏原铁甲战士 `%Visuals`（不改铁甲战士资源、不影响其他角色） |
-| `Anim/ArtoriaAnimator.cs` | 用原版 `CreatureAnimator`/`AnimState` 构建 Saber 动画状态机：待机 stand、受击 hurt、攻击 attack_b、技能 spell/spell02、强力剑击 fsm_attack_ex、宝具 NP_actor、反击三连击/四连击队列 |
-| `Anim/ArtoriaAnim.cs` | 表现层入口（纯表现、同步、不 await）：卡牌/反击触发的动画切换、强力剑击请求、宝具播放与定时回落、风王结界 `++` 的四连击标记（`ConditionalWeakTable<Creature, State>`） |
-| `Patches/ArtoriaDeathPatch.cs` | 死亡表现补丁：收到原版 `SetAnimationTrigger("Dead")` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（仅阿尔托莉雅视觉） |
+| `Anim/ArtoriaAnimator.cs` | 用原版 `CreatureAnimator`/`AnimState` 构建 Saber 动画状态机：待机 stand、受击 hurt、攻击 attack_b、技能 spell/spell02、强力剑击 fsm_attack_ex、宝具 NP_actor、反击三连击/四连击队列；Attack 条件分支改用 `ConsumeHeavyAttack` / `TryDefaultAttack`，命中时同时启动靠近位移 |
+| `Anim/ArtoriaAnim.cs` | 表现层入口（纯表现、同步、不 await）：卡牌/反击触发的动画切换、强力剑击请求、风王结界 `++` 的四连击标记（`ConditionalWeakTable<Creature, State>`）、攻击靠近目标再回位的位移补间（`BeginLunge`/`CancelLunge`，Tween 只移动 `ArtoriaSaberSpine` 节点 position）、宝具完整播放 `NP_actor` 17.5 秒后回待机 |
+| `Patches/ArtoriaDeathPatch.cs` | 死亡表现补丁 + 动画触发协调：Harmony Postfix 在 `NCreature.SetAnimationTrigger` 后先调用 `ArtoriaAnim.NotifyExternalTrigger`（非攻击触发取消位移归零并清宝具标记），再在 `Dead` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（仅阿尔托莉雅视觉） |
 | `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人、`uidump` 检查 UI 素材与原版占位资源键、`spinetest` 用内置 Spine 运行时加载 Atlas 转换工程、`texts` 检查角色/遗物/Power 最终显示文本等）；正常游玩不触发 |
 | `Testing/SpineAtlasProbe.cs` | 测试辅助：`artoria spinetest <atlas> <spine-json>` 用游戏内置 spine-godot 运行时尝试加载 model-maker 导出的 Spine 工程（`SpineAtlasResource` / `SpineSkeletonFileResource` / `SpineSkeletonDataResource` / `SpineSprite`），结果写 `ArtoriaTests\spinetest_result.txt`（见 3.8） |
 
@@ -341,7 +341,7 @@
 | `Cast` / `PowerUp` | `spell` / `spell02` → `stand` | 原版通用施法/能力触发（给通用牌等用） |
 | `ArtoriaSpell` / `ArtoriaSpell02` | `spell` / `spell02` → `stand` | 自定义：见下方卡牌映射 |
 | `ArtoriaHeavy` | `fsm_attack_ex` → `stand` | 反击架势 `++` 回合结束终结伤害的表现 |
-| `ArtoriaNoble` | `NP_actor` → `stand`（约 2.4s 后计时器回 `Idle`） | Excalibur 宝具表现；播放期间 `Attack` 分支条件为 false，不会被 AttackCommand 的默认攻击动画覆盖 |
+| `ArtoriaNoble` | `NP_actor` → `stand`（完整播放 17.5s 后计时器回 `Idle`） | Excalibur 宝具表现；**完整演出不再截断**；播放期间 `Attack` 分支条件为 false，不会被 AttackCommand 的默认攻击动画覆盖 |
 | `ArtoriaCounter` | `attack_b` → `spell02` → `spell` → `stand` | **基础反击三连击**（一次实际反击 = 一段三连击表现） |
 | `ArtoriaCounterEx` | `attack_b` → `spell02` → `spell` → `fsm_attack_ex` → `stand` | **风王结界 `++` 生效时的四连击**（前三击 + 独立的第四击） |
 
@@ -360,14 +360,33 @@
 | 骑士的挑战（KnightsChallengeCard） | `spell` | 举剑下达挑战 |
 | 不动如山（UnmovingCard） | `spell02` | 持剑格挡/守护姿态 |
 | 反击架势（CounterStanceCard） | `spell` | 摆出架势/蓄势 |
-| Excalibur（ExcaliburCard） | `NP_actor`（`PlayNoble`） | 宝具演出（约 2.4s 后回到 `stand`；完整 `NP_actor` 为 17.5s，本轮只取前段） |
+| Excalibur（ExcaliburCard） | `NP_actor`（`PlayNoble`） | 宝具演出（**完整播放 `NP_actor` 17.5s 后回到 `stand`**；2026-12-31 深夜修复，不再只取前 2.4s） |
+
+#### 攻击靠近目标与宝具完整演出（2026-12-31 深夜修复，纯表现层）
+
+> 起因（用户实机反馈）：① 普通攻击/重击是「蓄力后原地对着空气挥剑」，没有像原版角色那样靠近敌人攻击；② Excalibur 的宝具动画只看到举剑吟唱，2.4 秒就被切回待机，没有后续演出。
+>
+> 根因：解析 `saber.spine-json` 确认 FGO 的 7 个旧 Spine 动作**本身没有整体位移**（`attack_b` 的 `root` 骨骼 `translate` 在 1.90s 处为 (0,0)、`NP_actor` 的 `root` 在 17.50s 处 x=0，`fsm_attack_ex` 没有 root 位移通道）；原版角色「靠近敌人」来自铁甲战士自己的 Spine 位移动画，换用 Saber 后这段位移丢失。宝具则是 `ArtoriaAnim.PlayNoble` 里把 17.5s 的 `NP_actor` 截成 `NoblePreviewSeconds = 2.4` 后强制 `Idle`。本轮只改 `ArtoriaAnim` / 动画条件分支 / 死亡补丁的表现层调用，**不改任何数值、伤害目标、反击次数、出牌流程与布局坐标**。
+
+**攻击靠近（`ArtoriaAnim.BeginLunge`）**
+- 只移动 `ArtoriaSaberSpine` 节点的 `position`（Godot Tween）：`0 → 前冲位移`（0.22s，Sine EaseOut）→ 停留（完成剑击动作）→ `0`（0.42s，Sine EaseInOut）。不移动 `NCreature` 本体，因此血条、意图、点击区域与布局位置不动；`ArtoriaDeathPatch` 的死亡倒地仍从 (0,0) 起算，二者不冲突。
+- 距离/方向：`dx = 目标 NCreature.GlobalPosition.X − 自己 NCreature.GlobalPosition.X`；停在目标前方 `165` 逻辑像素处（`|dx| − 165`，小于 8 时不移动）；位移按 Saber 父级（`NCreatureVisuals`）的全局变换逆矩阵换算为局部坐标（窗口实测 3 只史莱姆时自己 x=480、中间目标 x=1433，位移 788 → 立绘停在目标左前方约 165 逻辑像素）。
+- 目标：`StrikeArtoria.OnPlay` 与 `StrikeAirCard.OnPlay` 在 `DamageCmd.Attack(...).Execute` 之前同步调用 `ArtoriaAnim.SetAttackTarget(Owner.Creature, cardPlay.Target)`（记录本次选中的敌人，2.5s 有效）；`Attack` 状态机分支命中时用该目标；未设置/过期（如其他来源的攻击牌）则退回「最近的存活敌人」。选第二只（中间）时立绘确实冲向中间那只而不是最近的左侧第一只（`fx2_*`）。
+- 触发时机：`ArtoriaAnimator` 的 `Attack` 两条分支条件改为 `ArtoriaAnim.ConsumeHeavyAttack(creature)`（风王铁槌→`fsm_attack_ex`）与 `ArtoriaAnim.TryDefaultAttack(creature)`（默认 `attack_b`）；条件返回 true 时同时启动对应时序的位移。宝具演出期间两者均返回 false（保持不覆盖宝具）。
+- 时序（从对应 Spine 动画开始播放起算，结束回到原位）：`attack_b` 1.90s → 位移 span **2.00s**（回位 1.58–2.00s，挥砍在约 1.5s 前完成）；`fsm_attack_ex` 3.167s → span **2.95s**；反击三连击 `attack_b + spell02 + spell` = 6.167s → span **5.70s**；四连击再加 `fsm_attack_ex` = 9.334s → span **8.85s**。早期版本 `attack_b` 用 span 1.45s，窗口截图发现挥砍阶段就提前后撤（`fx_atk_03`），已改为 2.00s 并复验（`fx2_*`）。
+- 反击：`CounterPower.Retaliate` 把这次实际打到的 `target`（集火目标或触发反击的攻击者）传给 `ArtoriaAnim.PlayCounter(Owner, target)`；三/四连击整段在目标面前完成再回位。反击架势 `++` 的终结表现 `PlayCounterFinish` 靠近最近的存活敌人施放 `fsm_attack_ex`（`HeavyLungeSpan`）。技能/能力牌（`PlaySpell`/`PlaySpell02`）、宝具、受击/死亡等非攻击动画触发时取消位移并归零（`ArtoriaDeathPatch` 的 Harmony Postfix 统一调用 `ArtoriaAnim.NotifyExternalTrigger`，攻击型触发 `Attack`/反击/重击不在其中取消）。受击 `Hit` 会立即取消位移归位。
+
+**宝具完整演出（`ArtoriaAnim.PlayNoble`）**
+- `NobleFullSeconds = 17.5`（`NP_actor` 最大关键帧时间，解析自 `saber.spine-json`）：`PlayNoble` 不再在 2.4 秒切 `Idle`，而是让 `NP_actor` 完整播放 17.5 秒（举剑蓄力 → 后倾解放姿势 → 收招），到时长后用 `SceneTreeTimer` 清除 `PlayingNoble` 并 `SetAnimationTrigger("Idle")` 回到 `stand` 待机循环。
+- 期间 `Attack` 分支被 `PlayingNoble` 挡住，不会被 `AttackCommand` 的默认攻击动画打断；受击/死亡/其它技能触发会经 `NotifyExternalTrigger` 清除 `PlayingNoble`（`NobleToken` 递增使旧计时器失效，重复触发宝具也不会被旧计时器提前清标记）。
+- 仍是纯表现：伤害、辉光消耗、新牌生成仍按原逻辑即时结算；没有引入参考模组的 FGO 3D 舞台/镜头/语音/粒子，只有 `NP_actor` 自身这一段角色动作与骨架自带特效。
 
 #### 反击阶段动画（本次任务重点）
 
-- 触发位置：`CounterPower.Retaliate` 在 `CreatureCmd.Damage(...)` 实际造成一次反击伤害之后同步调用 `ArtoriaAnim.PlayCounter(Owner)`。**一次 `Retaliate` 调用 = 一次反击事件 = 一段剑技组合**（`attack_b → spell02 → spell`；风王结界 `++` 生效后为 `attack_b → spell02 → spell → fsm_attack_ex`）。
+- 触发位置：`CounterPower.Retaliate` 在 `CreatureCmd.Damage(...)` 实际造成一次反击伤害之后同步调用 `ArtoriaAnim.PlayCounter(Owner, target)`（`target` 是这次实际命中的敌人：集火目标或攻击者）。**一次 `Retaliate` 调用 = 一次反击事件 = 一段剑技组合**（`attack_b → spell02 → spell`；风王结界 `++` 生效后为 `attack_b → spell02 → spell → fsm_attack_ex`）。
 - 动画只负责表现：`PlayCounter` 是同步 `SetAnimationTrigger`，不 await、不改 `_used`/上限、不改伤害数值、不调用 `CounterStancePower.NotifyRetaliate` 或任何 `AfterDamage*`。三/四个 Spine 动作只是 `CreatureAnimator` 的动画队列（`AddAnimation`），**不会被计为新的反击触发**（触发计数只在 `Retaliate` 成功路径里 +1），也不产生额外伤害事件；`CreatureAnimator` 的动画完成回调只切换状态/回到待机，不会回调战斗命令。
 - 风王结界第二次强化：`InvisibleAirCard.OnPlay` 在 `CurrentUpgradeLevel >= 2` 时把当前战斗的表现标记 `WindBlessed` 置位（`ConditionalWeakTable<Creature, State>`，随战斗内 Creature 生命周期）；之后每次反击用 `ArtoriaCounterEx`（四连击）。未打出风王结界 `++` 时用 `ArtoriaCounter`（三连击）——窗口截图对照：无风王结界时反击后约 6.1s 已回到 `stand`；打出风王结界 `++` 后约 7.8s 仍处于 `fsm_attack_ex` 的第四击动作，随后回 `stand`。
-- 集火 / 触发者 / 受击者不同：动画只播放阿尔托莉雅自身的剑技（没有指向性弹道/命中特效），实际受击目标仍由现有 `CounterPower.Retaliate` 的集火逻辑决定（`challenge_a/d`、`combo_a` 回归通过）；因此不存在「动画打到错误对象」的位移或弹道。
+- 集火 / 触发者 / 受击者不同：反击位移靠近的是 `Retaliate` 这次实际命中的 `target`（集火时就是集火目标，否则是触发反击的攻击者），与伤害结算目标一致；没有指向性弹道/命中特效。实际受击目标仍由现有 `CounterPower.Retaliate` 的集火逻辑决定（`challenge_a/d`、`combo_a` 回归通过）。
 - 与现有卡牌/反击机制共存：迎击、王之守护、不动如山的额外反击都走 `Retaliate` → 同一 `PlayCounter` 表现；反击架势 `++` 的终结伤害在 `CounterStancePower.AfterSideTurnEnd` 里先 `PlayCounterFinish`（`fsm_attack_ex`）再对全体敌人造成伤害。`不动如山` 的额外反击与正常迎击反击先后发生时会先后调用 `PlayCounter`（第二次重新开始组合）——这是表现层重播，不影响两次反击各自的伤害/上限计数。
 
 #### 仅用于测试/验证的辅助
@@ -584,7 +603,8 @@
 - 历史版本（2026-12-31 20:32，三张辅助技能牌）：`Artoria.dll` 77,312 字节，SHA-256 `CC84583758A27ACB…`。
 - 历史版本（2026-12-31 21:48，角色动画替换为 FGO Saber Spine 动画）：`Artoria.dll` 88,064 字节，SHA-256 `B2D6DF4EAF6E802B…`（完整值 `B2D6DF4EAF6E802BC739E0CBC710AE31D1D21C338205F9C2AE23C25C2966D91C`）。新增 `src/Anim/*`、`src/Patches/ArtoriaDeathPatch.cs`、`assets/saber/spine/*`。
 - 历史版本（2026-12-31 晚，选人/头像替换 + 占位键修正 + Atlas→Spine 验证探针）：`Artoria.dll` 99,840 字节，SHA-256 `6BF0BBDD5BF08BA408C6E17E18ECA1E9809937236730B139D314B2413E34B8FE`（前缀 `6BF0BBDD5BF08BA4`）。新增 `src/Visuals/ArtoriaUiArt.cs`、`src/Testing/SpineAtlasProbe.cs`、`assets/saber/ui/*`（约 6.1 MB）；修改 `ModEntry.cs`、`Testing/ArtoriaConsoleCmd.cs`（`uidump`/`spinetest`）、卡牌与 Power 的 `ArtKey`、遗物的 `IconKey`（占位键修正为原版真实资源名）。`assets` 合计约 38.2 MB（Spine 32.4 MB + UI 6.1 MB）。
-- **当前版本（2026-12-31 深夜，玩家可见文案二次精简）**：`Artoria.dll` **101,888 字节**，SHA-256 `39B5263809BDA26AAEBAFB8A0F7EB0ADDC23B7E69932B2E11C26F0463ED4A16F`（前缀 `39B5263809BDA26A`）。修改 `src/Cards` 的 10 张卡（`KnightsCounterCard`、`KingsGuardCard`、`InvisibleAirCard`、`StrikeAirCard`、`ManaBurstCard`、`InstinctCard`、`ExcaliburCard`、`KnightsChallengeCard`、`UnmovingCard`、`CounterStanceCard`；`ArtoriaBasicCards.cs` 的打击/防御原文案已符合要求、未改）的 `Localization`/`LevelNote`；8 个 Power（`CounterPower`、`CounterStancePower`、`GlowPower`、`InsightGuardPower`、`KingsGuardPower`、`ManaBurstAuraPower`、`ManaBurstStrengthPower`、`UnmovingPower`）与 3 件遗物（`ExcaliburRelic`、`AvalonRelic`、`FarAvalonRelic`）的 `Localization`；`ArtoriaCharacter.cs` 的角色简介与 `cardsModifierTitle`/`cardsModifierDescription`；`CounterPower` 实现 `IAddDumbVariablesToPowerDescription` 注入 `FullBlockLine`（完全格挡加成说明）；`Testing/ArtoriaConsoleCmd.cs` 新增 DebugOnly `texts` 测试命令。**未改数值、费用、稀有度、强化机制、关键词或战斗逻辑**。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、游戏 `mods\Artoria`、独立实例 `ArtoriaStandalone` 与隔离测试实例；**重开游戏后生效**。
+- 历史版本（2026-12-31 深夜，玩家可见文案二次精简）：`Artoria.dll` 101,888 字节，SHA-256 `39B5263809BDA26AAEBAFB8A0F7EB0ADDC23B7E69932B2E11C26F0463ED4A16F`（前缀 `39B5263809BDA26A`）。修改 `src/Cards` 的 10 张卡（`KnightsCounterCard`、`KingsGuardCard`、`InvisibleAirCard`、`StrikeAirCard`、`ManaBurstCard`、`InstinctCard`、`ExcaliburCard`、`KnightsChallengeCard`、`UnmovingCard`、`CounterStanceCard`；`ArtoriaBasicCards.cs` 的打击/防御原文案已符合要求、未改）的 `Localization`/`LevelNote`；8 个 Power（`CounterPower`、`CounterStancePower`、`GlowPower`、`InsightGuardPower`、`KingsGuardPower`、`ManaBurstAuraPower`、`ManaBurstStrengthPower`、`UnmovingPower`）与 3 件遗物（`ExcaliburRelic`、`AvalonRelic`、`FarAvalonRelic`）的 `Localization`；`ArtoriaCharacter.cs` 的角色简介与 `cardsModifierTitle`/`cardsModifierDescription`；`CounterPower` 实现 `IAddDumbVariablesToPowerDescription` 注入 `FullBlockLine`（完全格挡加成说明）；`Testing/ArtoriaConsoleCmd.cs` 新增 DebugOnly `texts` 测试命令。**未改数值、费用、稀有度、强化机制、关键词或战斗逻辑**。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、游戏 `mods\Artoria`、独立实例 `ArtoriaStandalone` 与隔离测试实例；**重开游戏后生效**。
+- **当前版本（2026-12-31 深夜，战斗动画修复：攻击靠近目标 + Excalibur 完整演出）**：`Artoria.dll` **104,448 字节**，SHA-256 `2439030885C942C0CE8485FD1BA5FBF22A5C75E47624D74BE4E3065A406F8851`（前缀 `2439030885C942C0`）。修改 `src/Anim/ArtoriaAnim.cs`（新增攻击靠近目标位移补间、目标解析/取消、宝具完整 17.5s）、`src/Anim/ArtoriaAnimator.cs`（Attack 条件分支改用 `ConsumeHeavyAttack`/`TryDefaultAttack` 以启动位移）、`src/Patches/ArtoriaDeathPatch.cs`（Postfix 调 `ArtoriaAnim.NotifyExternalTrigger`）、`src/Cards/ArtoriaBasicCards.cs` 与 `src/Cards/StrikeAirCard.cs`（攻击前记录本次目标，纯表现）、`src/Powers/CounterPower.cs`（反击动画传实际命中目标）。**未改任何伤害/数值/出牌/反击次数/回合逻辑**。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、真实游戏 `mods\Artoria` 与隔离测试实例；独立实例 `ArtoriaStandalone` 当时正被运行中的游戏进程占用（未覆盖，其 DLL 为 105,472 字节的 23:21 中间构建），退出后双击 `Play-Artoria-Standalone.cmd` 会自动从成品目录同步本次最终构建（104,448 字节 / `2439030885C942C0…`）。**重开游戏后生效**。
 - 清理确认：`grep Logger.` 仅剩 `ModEntry.cs` 的「模组加载 / 初始化失败」两处；无诊断日志残留。
 
 ---
@@ -740,7 +760,7 @@
 | A1 | `anim_probe.log`（未调用 `artoria model`） | 只有 `ArtoriaCharacter` 才替换为 Saber；其他角色/铁甲战士不受影响 | 玩家仍是 Ironclad 角色 → 画面仍是原铁甲战士视觉（未挂 Saber、未隐藏原视觉）；0 ERROR | 通过（作用域正确） |
 | A2 | `anim_probe2.log`（`a2_idle`、`a2_cast1`、`a2_cast2`、`a2_hit1`…`a2_hit5`） | Saber 待机、施放（骑士王的迎击=spell）、基础反击三连击、结束回待机 | `a2_idle`：阿尔托莉雅（蓝白裙甲持剑）站在原玩家位置，比例/位置正常，原铁甲战士视觉已隐藏；打出骑士王的迎击后 `a2_cast1` 为挥剑施放动作（spell）、`a2_cast2` 回到持剑待机；`artoria hit 5 0 1` 触发反伤后 `a2_hit1` 为前冲剑击（attack_b）、`a2_hit2` 举剑（spell02）、`a2_hit3` 斜斩（spell）、`a2_hit5`（约 +6.1s）已回到 stand（**无第四击**）；敌人血量/伤害不因动画改变 | 通过 |
 | A3 | `anim_wind.log`（`w_guard`、`w_hit_1`…`w_hit_9`） | 风王结界 `++` 生效时反击动画追加第四击；与无强化对照 | 风王结界升两次到 `++` 并打出（`NotifyWindBlessing`）→ 打迎击 → `hit 5 0 1`；`w_hit_1`～`w_hit_4` 依次为 attack_b → spell02 → spell；`w_hit_6`（约 +7.8s）仍处于 `fsm_attack_ex` 的第四击动作且 `w_hit_8` 已回 stand；与 A2 无风王 `++` 时 +6.1s 已回 stand 对照成立；0 ERROR | 通过 |
-| A4 | `anim_excalibur.log`（`e_before`、`e_np1`…`e_np5`） | Excalibur 宝具演出 NP_actor；伤害结算/生成新牌正常；约 2.4s 后回 stand | `e_np2`（约 +1.5s）Saber 举剑发光（NP_actor 开场姿态）；敌人按辉光伤害结算（两只小史莱姆被击杀、剩 2/26 的史莱姆）；手牌出现新的 Excalibur；`e_np4`（约 +3.7s）已回 stand；0 ERROR | 通过 |
+| A4 | `anim_excalibur.log`（`e_before`、`e_np1`…`e_np5`） | （修复前旧版行为，历史记录；现版本完整 17.5s 见 6.10）Excalibur 宝具演出 NP_actor；伤害结算/生成新牌正常；约 2.4s 后回 stand | `e_np2`（约 +1.5s）Saber 举剑发光（NP_actor 开场姿态）；敌人按辉光伤害结算（两只小史莱姆被击杀、剩 2/26 的史莱姆）；手牌出现新的 Excalibur；`e_np4`（约 +3.7s）已回 stand；0 ERROR | 通过 |
 | A5 | `anim_heavy.log`（`h_air1`…`h_air3`、`h_normal1`、`h_normal2`） | 风王铁槌改为有力感的终结剑击（fsm_attack_ex）；普通打击仍为 attack_b | `h_air2` 为大步前冲出剑（fsm_attack_ex）；敌人 26→22（floor(6×75%)=4，数值不变）；`h_normal2` 已回 stand；普通打击走默认 `Attack` → attack_b；0 ERROR | 通过 |
 | A6 | `anim_death.log`（`d_before`、`d_1`…`d_3`） | 死亡表现（无 die 动画时的替代）：受伤定格 + 倾斜倒下 | `artoria hit 999 0 1` → hp 0/80、屏幕变暗；`d_1` 中 Saber 顺时针倒下（约 78°、略下移）并定格；0 ERROR/Exception；未改死亡判定（hp 0/80） | 通过 |
 | A7 | headless 回归（最终构建）：`challenge_a.log`、`counter_g.log`、`guard_a.log`、`unmoving_e.log`、`stance_c.log`、`combo_a.log`、`wind_c.log` | 动画层**不改变**任何卡牌数值、反击规则、触发上限、结算/清理 | 全部 `Scenario completed successfully`、0 ERROR/Exception；last state 与改前逻辑一致：`counter_g` 第 4 次不触发、`used=LEAF_SLIME_M=3`、敌人 33→25；`guard_a` 教主 41→5、共享上限仍 3；`unmoving_e` `used=TWIG_SLIME_S=2`、敌人 10→4（正常 4 + 额外 2）；`stance_c` 终结与手动 2 点同前（33→…→21）；`combo_a` 集火/多牌叠加正常；`wind_c` 铁槌++ 26→20（6 点）、energy 23 不变 | 通过 |
@@ -783,6 +803,22 @@
 | T3 | `texts_desc.log` 中战斗内 `POWER_LIVE` | 实际施加后的 Power 悬浮说明（变量取当前值） | 打出王之守护 `++` 后：`KINGS_GUARD_POWER:15` →「盟友受到的攻击伤害降低 15%，被分担的伤害由你承担。盟友受到敌人攻击时，对攻击者触发一次反击。」；仅由王之守护建立的 `COUNTER_POWER:2` →「你的反击造成 2 点伤害。 / 每名敌人每回合最多触发 3 次。」（不显示「额外增加 0 点」）；直感 `++` 后 `INSIGHT_GUARD_POWER:1` →「阻止指定敌人本次行动添加的负面牌。」；打出迎击 `++` 后 `COUNTER_POWER:5{fullBlockBonus=3,self=True}` →「你的反击造成 5 点伤害。完全格挡时，反击伤害额外增加 3 点。 / 每名敌人每回合最多触发 3 次。」；`MANA_BURST_AURA_POWER:2` →「本回合中，每次攻击后获得 2 点临时力量，持续至敌方回合结束。」；`UNMOVING_POWER:1` →「本回合中，下一次完全格挡敌人攻击时，额外触发一次反击。」；`COUNTER_STANCE_POWER:4` →「本回合中，每次反击额外造成 4 点伤害。」。`MANA_BURST_STRENGTH_POWER` 的 canonical 文本「获得 1 点临时力量。敌方回合结束时失去。」与 3.9 一致（本场景里临时力量当回合已移除，未出现 live 实例） | 通过 |
 | T4 | 回归（**最终构建**重跑）：`counter_g.log`（23s）、`challenge_b.log`（41s）、`stance_c.log`（35s）、`guard_b.log`（33s）、`unmoving_c.log`（23s） | 文案/说明注入改动不影响数值、强化、关键词与反击逻辑 | 全部 `Scenario completed successfully`、`ERROR/Exception lines: 0`；终态与此前记录一致：`counter_g` 迎击基础 2 点反击、完全格挡 +2、每敌每回合 3 次上限、第 4 次不触发；`challenge_b` 集火 +2、`++` 2 阶段后清除；`stance_c` 架势 `++` 终结 1×2=2、之后无架势加成；`guard_b` 王之守护 `++` 无 Exhaust、分担 15→…→40 封顶；`unmoving_c` 不动如山 `++` `bonus=3`、额外反击 5 = 2+3 | 通过 |
 
+### 6.10 战斗动画修复实测（2026-12-31 深夜：攻击靠近 + Excalibur 完整演出，最终构建 `24390308…`）
+
+> 隔离实例窗口模式（`-Windowed`；`artoria model` 把 ScenarioRunner 的 Ironclad 玩家替换为 `ArtoriaCharacter` 以走 Saber 视觉；正常启动、以阿尔托莉雅新档的完整流程见第八节）。所有场景 `Scenario completed successfully`、0 ERROR/Exception。最终构建 104,448 字节 / SHA-256 前缀 `2439030885C942C0`。截图归档 `D:\AI\work\ArtoriaTests\anim_fix_shots\`（原始在隔离实例 `userdata\Roaming\SlayTheSpire2\screenshots\`），日志同名 `.log`。
+
+| # | 场景/证据 | 验证内容 | 实测关键观测 | 结论 |
+|---|---|---|---|---|
+| V1 | `anim_fix_attack.log`（初版，最早时序 1.45s） | 普通攻击/重击位移是否生效 | 打击后 Saber 从原位冲到所选中间史莱姆前（`fx_atk_01`/`fx_atk_02`）；但 `fx_atk_03` 在挥砍阶段已开始后撤（回位过早）→ 调整 `AttackLungeSpan` 1.45→2.00、`HeavyLungeSpan` 2.70→2.95；`fx_heavy_01..06` 在目标前做横斩/前伸突刺，`fx_heavy_07` 已回到原位附近 | 发现回位偏早并已修正 |
+| V2 | `anim_fix_attack2.log`（最终构建复跑，33s） | 普通攻击「打击」：靠近 → 在敌人面前横斩/前倾 → 回位 | 截图 `fx2_02`/`fx2_03`：Saber 位于所选第 2 只史莱姆（中间）面前并完成横斩/前倾；`fx2_04` 已在回位途中；`fx2_05` 回到原位待机；造成的 6 点伤害仍落在所选目标（血量 26→20），不是最近的左侧第一只 | 通过 |
+| V3 | `anim_fix_heavy_probe.log`（33s；临时位移调试日志，最终构建已移除） | 风王铁槌（重击 `fsm_attack_ex`）的目标与位移量 | 窗口日志：`LUNGE target=TWIG_SLIME_M dx=953.0 dist=788.0 localDelta=(788.0,0.0) span=2.95 meGlobal=(480.0,740.0) tgtGlobal=(1433.0,740.0)`；截图 `hp_01..04` 显示 Saber 在中间目标前完成横斩→前伸突刺（伤害 7 落在该目标），`hp_05` 已回原位待机 | 通过 |
+| V4 | `anim_fix_counter.log`（40s） | 反击三连击是否靠近实际命中的敌人并回位 | 打迎击后 `artoria hit 5 1 1`（模拟中间史莱姆攻击，全格挡）→ 反击 4 点伤害落在 TWIG_SLIME_M（26→22）、`used=TWIG_SLIME_M=1`；`ct_01` Saber 已冲到该敌前开始第一击，`ct_03`/`ct_05` 在敌前施放 spell02/spell、`ct_07`/`ct_08` 仍在敌前收招，`ct_after` 已回到原位待机 | 通过 |
+| V5 | `anim_fix_np.log`（54s，修复中间版） | Excalibur 完整播放（初版仅移除了 2.4s 截断） | `np_02`（约 +1s）举剑+红色大剑特效；`np_08`/`np_11`/`np_14`/`np_17`/`np_19`/`np_21` 显示后续动作至 +20s，但 `np_after`（+22s）仍停在斜举剑末姿 → 说明完整播完后需主动回 `Idle` | 发现收尾缺失并已修正 |
+| V6 | `anim_fix_np2.log`（最终构建复跑，60s） | Excalibur 完整 17.5s NP_actor 演出与回 stand | 打出前 `GLOW=9`；`play` 后：`np2_01`（约 +0.5s）举剑发光/红剑特效 → `np2_02..04`（+2~6.5s）举剑 → `np2_05..08`（+9~16.5s）后倾斜举剑（解放姿势保持）→ `np2_09`（+18.9s）仍为演出姿势 → **`np2_10`（+21.4s）与 `np2_after`（+29s）已回到 stand 待机**；结算正常：两只小史莱姆被击杀/剩 `TWIG_SLIME_M:2/26`、手牌出现新 `ARTORIA-EXCALIBUR_CARD`（cost=2、Retain+Exhaust、canplay=False）、旧牌在 exhaust、energy 18、辉光 Power 清除 | 通过（完整演出+回待机） |
+| V7 | 最终构建 headless 回归：`counter_g`（24s）、`challenge_b`（42s）、`stance_c`（35s）、`unmoving_c`（24s）、`texts_desc`（83s） | 动画修复不改数值/反击/文案 | 全部 `Scenario completed successfully`、`ERROR/Exception lines: 0`；`texts_desc` 描述文本与 6.9 一致；各卡数值表现同前 | 通过 |
+
+> 关键截图：`anim_fix_shots\fx2_02.png`（靠近横斩）、`fx2_04.png`（回位中）、`np2_02.png`（宝具举剑）、`np2_08.png`（宝具后段）、`np2_10.png`（已回待机）、`ct_01.png`/`ct_05.png`（反击靠近/三连击）、`hp_01.png`/`hp_04.png`（重击靠近突刺）。`fx2_*` 与 `np2_*` 为最终构建复跑截图；`ct_*`/`hp_*` 为含临时调试日志的同一行为构建截图（行为一致，日志已从最终构建移除）。初版 `fx_atk_*`/`fx_heavy_*`/`np_*` 只作为问题发现与调参过程留档。
+
 ---
 
 ## 七、尚未解决的问题与已知限制
@@ -811,8 +847,8 @@
 22. **新牌的美术占位**：骑士的挑战 / 不动如山 / 反击架势的卡图分别复用原版 `taunt` / `unmovable` / `outrage`，Power 图标复用 `thornspower` / `vigorpower`；没有独立 pck、立绘、音效或英文文案，且原版 `Unmovable` 与本模组「不动如山」可能中文译名重合但 ID 不同（`ARTORIA-UNMOVING_CARD` vs 原版 `UNMOVABLE`）。
 23. **既有卡牌升级与人工验证的边界不变**：两次强化仍依赖原版 `CurrentUpgradeLevel` 的序列化与升级重放；三张新牌的 `+`/`++` 在 ScenarioRunner 中通过 `card` + `upgrade` 两次验证，但未做真实篝火（双锻造选项）里选这三张新牌升两次的人工 UI 测试；`ScenarioRunner` 固定以铁甲战士开局、通过加卡验证，未用阿尔托莉雅真实新档验证新牌进入奖励/商店的流程。
 
-24. **动画资源只有 7 个 FGO 动作**：Saber Spine 只有 stand/hurt/attack_b/spell/spell02/fsm_attack_ex/NP_actor。没有独立的「行走」「防御/格挡」「死亡」「胜利/结束」动作：待机与移动沿用 stand（地图移动/攻击位移由引擎自身位移完成，未新增步行动作）；防御类（迎击/王之守护/不动如山/防御牌/风王结界）用 spell/spell02 的举剑/施法姿态代替；死亡用 hurt 定格 + `ArtoriaDeathPatch` 的 0.5s 倾斜倒下补间；胜利/结束无专属动作（Relaxed 回 stand）。这些是「已有动作的适配」，不是独立的新动画。
-25. **NP_actor 只播前 2.4 秒**：完整 NP_actor 为 17.5s（参考模组的宝具演出依赖它自己的 3D 舞台/配音/黑屏等整套演出资源）。本模组直接在战斗场上播放开场约 2.4s 后切回 stand（避免长时间遮挡战斗与后续动作）；没有接入参考模组的宝具专属镜头/3D 剑阵/语音（未引入 FateSkinsRuntime.dll）。
+24. **动画资源只有 7 个 FGO 动作**：Saber Spine 只有 stand/hurt/attack_b/spell/spell02/fsm_attack_ex/NP_actor。没有独立的「行走」「防御/格挡」「死亡」「胜利/结束」动作：待机与地图移动沿用 stand；防御类（迎击/王之守护/不动如山/防御牌/风王结界）用 spell/spell02 的举剑/施法姿态代替；死亡用 hurt 定格 + `ArtoriaDeathPatch` 的 0.5s 倾斜倒下补间；胜利/结束无专属动作（Relaxed 回 stand）。**攻击靠近敌人/回位不是动画自带**（解析 `saber.spine-json` 确认旧 7 个动作的 root 骨骼没有位移）：2026-12-31 深夜改由本模组表现层对 `ArtoriaSaberSpine` 节点的 `position` 做 Tween（靠近 0.22s → 停留 → 回位 0.42s，停在目标前约 165 逻辑像素），见 3.6「攻击靠近目标与宝具完整演出」。位移只移动立绘节点，不移动角色本体/血条/命中点/布局；敌人站位密集时 Saber 可能与旁边敌人视觉重叠（停在所选目标前）。`BeginLunge` 各时序见 3.6；受击/技能/死亡等会取消位移归位。
+25. **NP_actor 完整播放 17.5 秒（2026-12-31 深夜修复）**：此前只播前 2.4 秒（`NoblePreviewSeconds`）并强切 `Idle`，导致玩家只看到举剑吟唱、没有后续；现 `NobleFullSeconds = 17.5` 完整播放 NP_actor（举剑 → 后倾解放 → 收招），到时长后清除 `PlayingNoble` 并 `SetAnimationTrigger("Idle")` 回 stand（实测 `np2_10`/`np2_after`）。参考模组的宝具演出依赖它自己的 3D 舞台/配音/黑屏等整套演出资源；本模组只有 NP_actor 角色动作与骨架自带特效，没有接入参考模组的宝具专属镜头/3D 剑阵/语音（未引入 FateSkinsRuntime.dll）。宝具仍是纯表现、不阻塞战斗流程；播放期间若被受击/死亡/其它技能动画打断会清标记。完整演出约 18–21 秒（含收招计时），若觉得太长可调整 `NobleFullSeconds`（会截断动作）。
 26. **`ArtoriaSaberSpine` 的位置/比例沿用参考模组的 0.5 倍率与 (0,0) 偏移**；Saber 与铁甲战士的骨架原点不同，视觉上角色站在原位置附近（窗口截图确认位置/比例正常、无跳动/缩放变化）；`%Bounds`/`%IntentPos`/`%CenterPos` 等仍使用原铁甲战士视觉场景的标记（点击区域/意图位置可能与 Saber 立绘略有偏差）。未适配恐惧模式（Phobia Mode）——该模式下原 `%PhobiaModeVisuals` 被隐藏、Saber 仍显示。
 27. **表现层替换范围（2026-12-31 晚更新）**：战斗内 Saber Spine（3.6）、**选人界面背景/角色选择按钮立绘/顶栏与角色图标头像（3.7）已替换为 Saber**；**仍为原版铁甲战士占位**的有：地图行走小人、篝火/商店人物、地图标记（MapMarker）、卡池能量图标、12 张卡图、8 个 Power 图标、3 个遗物图标（占位键已修正、可显示原版图）。「选人界面/头像还是铁甲战士」已在 3.7 处理。
 28. **`artoria model` 是测试专用反射替换**：仅 DebugOnly 控制台命令，把 ScenarioRunner 的 Ironclad 玩家对象的 `Character` backing field 换成 `ArtoriaCharacter` 以验证视觉（不改正式游玩路径）；正式游玩中 `ArtoriaCharacter` 是玩家选择角色后由 `NCreature._Ready` 正常调用 `GenerateAnimator`。本次视觉验证是在窗口模式下用 `artoria model` 完成的（ScenarioRunner 固定 Ironclad 开局），未在窗口里用「真实以阿尔托莉雅开新档」的完整流程再看一遍（属人工验证项）。
@@ -848,7 +884,7 @@
 11. 当前你正在运行的游戏进程（PID 16792，19:46 启动）加载的是旧版 DLL；新 DLL 已覆盖到游戏 `mods\Artoria\`（`CC845837…`），**退出并重新启动游戏后**才会出现三张新牌。旧存档不受影响，三张新牌的临时状态全部是战斗内字段，不新增存档字段。
 
 12. ~~真实 UI~~ 6.7 已用正常启动的隔离实例（不设 `ARTORIA_TEST_SCENARIO`，不用 `artoria model`）走过「主菜单→单人模式→选人界面选阿尔托莉雅→开始新局→地图」；战斗中的 Saber 待机/施放/受击/死亡倒地仍沿用 6.6 的 `artoria model` 窗口验证，待以真实新档进入战斗再看；地图行走小人、篝火/商店等仍为占位（限制 27）。
-13. 真实战斗中观察：三连击与风王结界++ 四连击的节奏/视觉区分是否满意；Excalibur 的 NP_actor 前 2.4 秒观感；风王铁槌的 fsm_attack_ex 是否有力量感；死亡倒地补间方向/幅度是否自然。headless 与窗口截图只验证了关键帧与数值，未做连续录像。
+13. 真实战斗中观察（2026-12-31 深夜修复后）：普通攻击/重击是否靠近所选敌人并在挥击后回到原位（窗口逐帧 `fx2_*`、`hp_*` 已验证）；反击三/四连击在目标面前完成（`ct_*` 验证三连击；风王结界++ 四连击、王守护/反击架势终结的位移未逐一截图）；Excalibur 完整 17.5 秒 NP_actor 演出与收招回待机（`np2_*` 已验证）；三连击与风王结界++ 四连击的节奏/视觉区分；死亡倒地补间方向/幅度是否自然。headless 与窗口截图只验证了关键帧与数值，未做连续录像。
 14. 高帧率/低帧率与多人环境下的动画表现未测。
 15. 非战斗/其它界面复查：地图行走小人、篝火/商店人物、地图标记（MapMarker）、卡池能量图标、卡图/Power/遗物图标仍是原版铁甲战士占位（3.7 只改了选人背景、选人按钮、顶栏/面板头像与角色图标场景）；请肉眼确认是否还有遗漏的「铁甲战士」图像。
 
@@ -858,6 +894,7 @@
 
 - 测试脚本目录 `D:\AI\work\ArtoriaTests\`：`counter_g.txt`（最终反击回归）、`wind_c.txt`（最终铁槌 ++ 验证）、`manaburst_a.txt`、`wind_a.txt`、`wind_b.txt`、`instinct_a.txt`/`instinct_ctrl.txt`、`cultists_a.txt`、`excalibur_a.txt`/`excalibur_b.txt`、`avalon_a.txt`/`avalon_b.txt`、`guard_a.txt`/`guard_b.txt`、`restsite_a.txt` 等；对应 `*.log` 为实机日志。
 - 2026-12-31 文案精简测试：`texts_desc.txt`（`texts_desc.log`）——在战斗中对 12 张卡逐张执行三档 `artoria desc`（含升级预览），并在打出各牌的阶段多次调用 `artoria texts` 输出角色/3 件遗物/8 个 Power 的 canonical 与 live 文本；回归 `counter_g`、`challenge_b`、`stance_c`、`guard_b`、`unmoving_c` 的日志为最终构建重跑（见 6.9）。
+- 2026-12-31 深夜动画修复实测（窗口模式，均加 `-Windowed`）：`anim_fix_attack`（初版时序，观察回位过早）、`anim_fix_heavy_probe`（重击目标/位移量日志）、`anim_fix_attack2`（最终构建复跑普通攻击靠近/挥砍/回位）、`anim_fix_counter`（反击靠近/三连击/回位）、`anim_fix_np`（修复中间版完整 NP 观察收尾缺失）、`anim_fix_np2`（最终构建复跑完整 17.5s 宝具并回待机）；截图归档在 `D:\AI\work\ArtoriaTests\anim_fix_shots\`（`fx2_*`、`np2_*` 为最终构建复跑；`ct_*`、`hp_*` 为含临时调试日志的行为验证；见 6.10）。最终构建另以 headless 重跑 `counter_g`、`challenge_b`、`stance_c`、`unmoving_c`、`texts_desc`（全部 0 ERROR）。
 - 2026-12-31 新增三张牌的测试脚本（均在 `D:\AI\work\ArtoriaTests\`，对应 `*.log` 为最终构建 `CC845837…` 的实机日志）：`challenge_a`~`challenge_e`（集火、+ / `++` 两阶段、目标死亡回退、王之守护、风王结界）、`unmoving_a`~`unmoving_g`（基础 / + / ++、多段完全格挡只触发一次、破防不触发、与迎击共享上限、满上限拦截、玩家攻击不触发）、`stance_a`~`stance_f`（基础 / + / ++ 终结、0 次不触发、全体终结、与王之守护兼容）、`combo_a`（三牌 + 迎击叠加）、`cleanup_a`（战斗结束清理）、`new_desc_a`（三张牌 × 3 档描述与升级预览）。
 - 一次性初始化隔离环境（只需一次；工坊更新 BaseLib/RitsuLib 后重跑以刷新副本；加 `-ResetSettings` 可重置测试设置）：
   `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\setup-artoria-testenv.ps1`
@@ -889,4 +926,5 @@
 | 8. 三张辅助技能牌（2026-12-31）：最终效果与数值、每张牌的强化、复用的现有反击机制、API 限制/边界情况、实际测试结果 | 3.4（效果/数值/强化/复用/边界）、4.1、4.2、第五节（编译）、6.3、6.5（实测与任务要求对照）、第七节 14–23（边界/限制）、第八节 8–11（人工验证） |
 | 9. 角色动画（2026-12-31）：动作资源来源、卡牌/事件→动画映射、复用与适配、限制、实测 | 3.6、4.1/4.2（动画行）、第五节（当前版本）、6.6、第七节 24–31、第八节 12–14 |
 | 10. 选人/头像替换与公开 FGO 动作库验证（2026-12-31 晚）：无专属卡图/技能图清单、选人/头像替换、Atlas 新动作转 Spine 验证 | 3.7、3.8、4.2（UI 行/测试辅助行）、第五节（历史版本 `6BF0BBDD…`）、6.7、6.8、第七节 27/32–38、第八节 1/2/12/15、第九节（uidump/spinetest/ui_shots） |
-| 11. 玩家可见文案精简（2026-12-31 晚二次精简，`任务要求.md`）：全部卡牌/Power/遗物/角色简介与特殊机制的最终文案、强化前后和升级预览、发现的机制差异 | 3.9（全部最终文案 + 机制核对结论）、6.9（实测 T1–T4）、第五节（当前版本 `39B52638…`）、第七节 39–41、第九节（texts_desc） |
+| 11. 玩家可见文案精简（2026-12-31 晚二次精简，`任务要求.md`）：全部卡牌/Power/遗物/角色简介与特殊机制的最终文案、强化前后和升级预览、发现的机制差异 | 3.9（全部最终文案 + 机制核对结论）、6.9（实测 T1–T4）、第五节（历史版本 `39B52638…`）、第七节 39–41、第九节（texts_desc） |
+| 12. 战斗动画修复（2026-12-31 深夜用户反馈）：攻击靠近目标再出剑并收招回位；Excalibur 完整播放 17.5 秒 NP_actor 后回待机 | 3.6「攻击靠近目标与宝具完整演出」、6.10（V1–V7 实测 + 关键截图）、第五节（当前版本 `24390308…`）、第七节 24/25、第八节 13、第九节（anim_fix_*） |

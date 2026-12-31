@@ -48,6 +48,8 @@ public sealed class StrikeAirCard : ArtoriaCard
         // 表现层：让随后 AttackCommand 的「Attack」触发改用 fsm_attack_ex（有力量感的挥剑）；
         // 只设置一个短时的表现标记，不改变伤害、倍率、费用与结算顺序。
         ArtoriaAnim.RequestHeavyAttack(Owner.Creature);
+        // 纯表现：记录本次攻击目标，让随后 fsm_attack_ex 的靠近位移冲向所选敌人（不影响伤害目标/数值）。
+        ArtoriaAnim.SetAttackTarget(Owner.Creature, cardPlay.Target);
         var me = Owner.Creature;
         var combatState = me.CombatState;
         if (combatState == null)

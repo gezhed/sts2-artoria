@@ -51,9 +51,10 @@ internal static class ArtoriaAnimator
         animator.AddAnyState("Revive", idle);
         animator.AddAnyState("Hit", hurt);
         animator.AddAnyState("Dead", dead);
-        // Attack：先看是否处于宝具演出（此时不覆盖动画），再优先消耗「强力剑击」请求，否则默认 attack_b。
+        // Attack：宝具演出期间不覆盖动画；优先消耗「强力剑击」请求，否则默认 attack_b。
+        // 两个条件分支在命中时都会启动「靠近目标再回原位」的纯表现位移（见 ArtoriaAnim.BeginAttackLunge）。
         animator.AddAnyState("Attack", heavy, () => ArtoriaAnim.ConsumeHeavyAttack(creature));
-        animator.AddAnyState("Attack", attack, () => !ArtoriaAnim.IsPlayingNoble(creature));
+        animator.AddAnyState("Attack", attack, () => ArtoriaAnim.TryDefaultAttack(creature));
         animator.AddAnyState("Cast", spell);
         animator.AddAnyState("PowerUp", spell02);
         animator.AddAnyState(ArtoriaAnim.TriggerSpell, spell);

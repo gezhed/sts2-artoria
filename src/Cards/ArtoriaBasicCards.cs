@@ -33,6 +33,8 @@ public sealed class StrikeArtoria : ArtoriaCard
         {
             return;
         }
+        // 纯表现：记录本次攻击目标，让「Attack」动画里的靠近位移冲向所选敌人（不影响伤害目标/数值）。
+        ArtoriaAnim.SetAttackTarget(Owner.Creature, cardPlay.Target);
         await DamageCmd.Attack(DynamicVars.Damage.BaseValue)
             .FromCard(this, cardPlay)
             .Targeting(cardPlay.Target)

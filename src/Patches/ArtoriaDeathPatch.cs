@@ -1,3 +1,4 @@
+using Artoria.Anim;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Combat;
@@ -20,7 +21,14 @@ internal static class ArtoriaDeathPatch
     {
         try
         {
-            if (__instance == null || __instance.Visuals == null)
+            if (__instance == null)
+            {
+                return;
+            }
+            // 先让表现层处理动画切换：非攻击型触发（Idle/Hit/Dead/Revive/Cast/PowerUp/自定义技能等）
+            // 会取消攻击位移并把立绘放回原位，并清除宝具「演出中」标记；攻击型触发的位移由 ArtoriaAnim 自己启动。
+            ArtoriaAnim.NotifyExternalTrigger(__instance, trigger);
+            if (__instance.Visuals == null)
             {
                 return;
             }
