@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Artoria.Cards;
 using Artoria.Powers;
@@ -40,7 +40,7 @@ public sealed class ExcaliburRelic : ArtoriaRelic
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "Excalibur · 誓约胜利之剑"),
-        ("description", "固有遗物。每场战斗开始时，将一张 Excalibur 加入手牌。每当你打出一张卡牌，获得 1 点辉光；如果该牌没有对敌人造成实际生命伤害，额外获得 1 点；如果该牌给予你正面状态增益，再额外获得 1 点。")
+        ("description", "战斗开始时，将一张 Excalibur 加入手牌。\n每当你打出一张牌，获得 1 点辉光；若该牌未造成生命伤害，额外获得 1 点；若该牌给予你增益，再额外获得 1 点。")
     };
 
     private CardStats StatFor(CardModel card)

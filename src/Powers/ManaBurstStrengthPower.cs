@@ -28,7 +28,7 @@ public sealed class ManaBurstStrengthPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "临时力量"),
-        ("description", "阿尔托莉雅获得 {Amount} 点临时力量。敌方回合结束时失去。")
+        ("description", "获得 {Amount} 点临时力量。敌方回合结束时失去。")
     };
 
     public override async Task BeforeApplied(Creature target, decimal amount, Creature? applier, CardModel? cardSource)

@@ -36,7 +36,7 @@ public sealed class UnmovingCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "不动如山"),
-        ("description", "获得 {Block:diff()} 点格挡。本回合中，阿尔托莉雅下一次完全格挡敌人攻击时，额外触发一次反击。{LevelNote}")
+        ("description", "获得 {Block:diff()} 点格挡。本回合中，下一次完全格挡敌人攻击时，额外触发一次反击。{LevelNote}")
     };
 
     protected override string LevelNote
@@ -48,7 +48,7 @@ public sealed class UnmovingCard : ArtoriaCard
                 return "";
             }
             int bonus = (int)DynamicVars["ExtraCounterDamage"].BaseValue;
-            return $"这次额外反击额外造成 {bonus} 点伤害。";
+            return $"这次额外反击造成的伤害提高 {bonus} 点。";
         }
     }
 

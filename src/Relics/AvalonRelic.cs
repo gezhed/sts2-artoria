@@ -35,7 +35,7 @@ public sealed class AvalonRelic : ArtoriaRelic
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "阿瓦隆 · 理想乡"),
-        ("description", "阿尔托莉雅的格挡不会在回合结束时清除。获得一次复活机会：死亡时恢复最大生命值的 25% 并立即获得 2 点敏捷（持续本场战斗）。复活机会使用后进入冷却，可在篝火处恢复。")
+        ("description", "你的格挡不会在回合结束时清除。\n获得一次复活机会：死亡时恢复最大生命值的 25%，并获得 2 点敏捷（持续本场战斗）。\n复活机会使用后进入冷却，在篝火处恢复。")
     };
 
     public override async Task BeforeCombatStart()

@@ -39,11 +39,11 @@ public sealed class InvisibleAirCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "风王结界"),
-        ("description", "获得 {Dexterity:diff()} 点敏捷。获得 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆。{LevelNote}")
+        ("description", "获得 {Dexterity:diff()} 点敏捷和 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆。{LevelNote}")
     };
 
     /// <summary>++ 生成的风王铁槌自带一次强化（+），只有 ++ 的卡面写出这一已生效的机制。</summary>
-    protected override string LevelNote => CurrentUpgradeLevel >= 2 ? "生成的风王铁槌自带一次强化。" : "";
+    protected override string LevelNote => CurrentUpgradeLevel >= 2 ? "生成的「风王铁槌」获得一次强化。" : "";
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {

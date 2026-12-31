@@ -33,7 +33,7 @@ public sealed class UnmovingPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "不动如山"),
-        ("description", "本回合中，阿尔托莉雅下一次完全格挡敌人攻击时，额外触发一次反击。")
+        ("description", "本回合中，下一次完全格挡敌人攻击时，额外触发一次反击。")
     };
 
     /// <summary>++ 的额外伤害：这次额外反击额外增加的伤害（0 = 基础 / +）。</summary>

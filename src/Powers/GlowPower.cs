@@ -20,7 +20,7 @@ public sealed class GlowPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "辉光"),
-        ("description", "阿尔托莉雅积累的誓约之光。当前 {Amount} 点。Excalibur 至少需要 8 点辉光。")
+        ("description", "当前拥有 {Amount} 点辉光。")
     };
 
     /// <summary>读取某个生物身上当前的辉光；没有则 0。</summary>

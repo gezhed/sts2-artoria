@@ -34,7 +34,7 @@ public sealed class KingsGuardPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "王之守护"),
-        ("description", "你的盟友受到的攻击伤害降低 {Amount}%，被减免的部分转移给你（经过你的格挡判定）。盟友受到敌人攻击时，对攻击者触发一次反击（与骑士王的迎击共享每个敌人每回合 3 次的上限）。")
+        ("description", "盟友受到的攻击伤害降低 {Amount}%，被分担的伤害由你承担。盟友受到敌人攻击时，对攻击者触发一次反击。")
     };
 
     private readonly Dictionary<Creature, int> _pendingTransfer = new Dictionary<Creature, int>();

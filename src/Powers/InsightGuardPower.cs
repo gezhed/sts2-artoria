@@ -31,7 +31,7 @@ public sealed class InsightGuardPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "直感的预判"),
-        ("description", "已预判敌人的负面牌企图：该敌人本次行动添加负面牌时将被阻止。")
+        ("description", "阻止指定敌人本次行动添加的负面牌。")
     };
 
     private readonly Dictionary<Creature, int> _blocks = new Dictionary<Creature, int>();

@@ -5,7 +5,7 @@
 - 目标游戏版本：**v0.115.0**（Godot + .NET 9，Windows）
 - 依赖：**BaseLib 3.4.10+**
 - 模组 ID：`Artoria`，版本 `0.1.0`
-- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）；**同日新增选人界面背景/选人立绘/顶栏与角色图标头像的 Saber 替换**（见 3.7 节），并修正了卡图/Power/遗物占位键（全部显示为原版铁甲战士图，仍非专属图）；**同日调研公开 FGO 动作库并验证 Atlas 新版 29 段 Unity 动作可转成 Spine 4.2.40 工程、被游戏内置 spine-godot 加载**（见 3.8 节，尚未接入战斗）。
+- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）；**同日新增选人界面背景/选人立绘/顶栏与角色图标头像的 Saber 替换**（见 3.7 节），并修正了卡图/Power/遗物占位键（全部显示为原版铁甲战士图，仍非专属图）；**同日调研公开 FGO 动作库并验证 Atlas 新版 29 段 Unity 动作可转成 Spine 4.2.40 工程、被游戏内置 spine-godot 加载**（见 3.8 节，尚未接入战斗）。**2026-12-31 晚二次精简全部玩家可见文案**（12 张卡、8 个 Power、3 件遗物、角色简介与「亚瑟王传奇」特殊机制；只改本地化文本与说明注入，见 3.9、6.9）。
 
 ---
 
@@ -93,7 +93,7 @@
 | `Anim/ArtoriaAnimator.cs` | 用原版 `CreatureAnimator`/`AnimState` 构建 Saber 动画状态机：待机 stand、受击 hurt、攻击 attack_b、技能 spell/spell02、强力剑击 fsm_attack_ex、宝具 NP_actor、反击三连击/四连击队列 |
 | `Anim/ArtoriaAnim.cs` | 表现层入口（纯表现、同步、不 await）：卡牌/反击触发的动画切换、强力剑击请求、宝具播放与定时回落、风王结界 `++` 的四连击标记（`ConditionalWeakTable<Creature, State>`） |
 | `Patches/ArtoriaDeathPatch.cs` | 死亡表现补丁：收到原版 `SetAnimationTrigger("Dead")` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（仅阿尔托莉雅视觉） |
-| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人、`uidump` 检查 UI 素材与原版占位资源键、`spinetest` 用内置 Spine 运行时加载 Atlas 转换工程等）；正常游玩不触发 |
+| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人、`uidump` 检查 UI 素材与原版占位资源键、`spinetest` 用内置 Spine 运行时加载 Atlas 转换工程、`texts` 检查角色/遗物/Power 最终显示文本等）；正常游玩不触发 |
 | `Testing/SpineAtlasProbe.cs` | 测试辅助：`artoria spinetest <atlas> <spine-json>` 用游戏内置 spine-godot 运行时尝试加载 model-maker 导出的 Spine 工程（`SpineAtlasResource` / `SpineSkeletonFileResource` / `SpineSkeletonDataResource` / `SpineSprite`），结果写 `ArtoriaTests\spinetest_result.txt`（见 3.8） |
 
 ### 测试资产（不属于模组交付物，位于 `D:\AI\work\ArtoriaTests\`）
@@ -129,10 +129,10 @@
 
 > 说明：原版卡（其他角色或事件给的通用牌）仍遵循原版一次强化上限；「两次强化」只适用于本模组的 `ArtoriaCard` 家族（含 2 张起始基础牌、原 6 张核心牌 + 2026-12-31 新增的 3 张辅助技能牌、3 张生成/宝具牌）。
 
-> **卡面文案规则（2026-12-31 修正）**：早期版本用 `{TierText}` 在每张卡描述末尾固定附加「强化（+）/（++）」说明，导致未强化卡面也直接写出强化后的效果；同时正文手写的「消耗。」与游戏按 `CanonicalKeywords` 自动追加的关键字提示重复（截图中风王铁槌底部出现两次「消耗」）。现已移除 `TierText` 与手写关键字：
-> - 未强化卡面只写基础效果与基础数值；`+`、`++` 卡面由动态变量显示对应等级数值（直感 6→9→9 格挡、迎击 6→9→12 格挡、铁槌 75%→90%→100% 且费用 1→1→0、魔力放出 1→1→2 能量与 1→2→2 临时力量、结界 1→1→2 敏捷与 6→9→9 格挡）。
-> - 只有真正存在机制变化的等级才出现对应文字：直感 `++`「对所有敌人分别生效」；王之守护 `++`「可重复打出，继续叠加分担比例」（且 `++` 关键字中不再有「消耗」）；风王结界 `++`「生成的风王铁槌自带一次强化」。这些文本由每张卡按 `CurrentUpgradeLevel` 返回的 `LevelNote` 注入。
-> - 「消耗」「保留」等关键字由游戏根据 `CanonicalKeywords` 自动追加（卡面金色显示），不再写进正文。
+> **卡面文案规则（2026-12-31 晚二次精简）**：已移除 `{TierText}` 与手写关键字，并按 `任务要求.md` 的最终文案统一精简（完整文本见 3.9）：
+> - 未强化卡面只写基础效果与基础数值；`+`、`++` 卡面由动态变量 `{X:diff()}` 显示当前等级数值（直感 6→9→9 格挡；迎击 6→9→12 格挡、反击 2→3→3、完全格挡额外 2→2→3；铁槌 75%→90%→100% 且费用 1→1→0；魔力放出 1→1→2 能量与 1→2→2 临时力量；结界 1→1→2 敏捷与 6→9→9 格挡；不动如山 8→11→11 格挡；架势每次反击 +2→+4→+4）。
+> - 只有真正存在机制变化的等级才出现对应文字（`LevelNote`，只描述当前等级已生效的机制）：直感 `++`「对所有敌人分别生效。」；风王结界 `++`「生成的「风王铁槌」获得一次强化。」；骑士的挑战 `+` 起「每次反击额外造成 2 点伤害。」、`++` 起「接下来两次反击阶段中……」；不动如山 `++`「这次额外反击造成的伤害提高 3 点。」；反击架势 `++`「反击阶段结束时，对所有敌人造成伤害，每次反击触发造成 2 点伤害。」。王之守护 `++` 只是移除消耗关键字（不再有额外文字说明）。
+> - 「消耗」「保留」等关键字由游戏根据 `CanonicalKeywords` 自动追加（卡面金色显示），不写进正文。
 > - 升级预览（牌组/奖励界面的升级对比、牌组选牌预览等）走原版 `CloneCard` + `UpgradeInternal` + `GetDescriptionForUpgradePreview`：预览卡是下一档模型，因此显示下一档的数值与 `LevelNote`，数值差异为绿色；已满 `++` 的卡不可再预览升级。
 
 ### 3.3 六张核心卡牌（原有，均未改动）
@@ -468,6 +468,68 @@
 - **结论**：Atlas 新版 29 段动作 → `model-maker model-export(spine_version="4.2.40")` → 补单 region atlas + 用 `.spine-json` 后缀 → 游戏内置 spine-godot **4.2 运行时能成功加载并实例化 SpineSprite**。**尚未**：接到 `ArtoriaCharacter` 的战斗动画/替换现在的 7 段旧 Spine、做动作映射编排（walk/格挡/胜利/更多攻击变体/宝具分段）、实机渲染截帧或验证骨骼重定向视觉；属于下一步，不在本轮交付内。
 - 工具链与产物（**不属于模组交付**，只在 research 目录）：`D:\AI\work\research\{FateViewer, fateviewer-animation-export, model-maker, python313, pylibs}`、`research\atlas_saber\100100.bundle`、`research\atlas_saber\spine_project`（4.3.23）、`research\atlas_saber\spine_project_42`（4.2.40；`godot\100100.{atlas,png,spine-json}` 为可直接加载的一套）。FGO 素材版权归原权利人，仅本机个人使用；MIT 是工具代码许可，不含素材。
 
+### 3.9 玩家可见文案精简（2026-12-31 晚二次精简，只改文案）
+
+> 需求：`D:\AI\work\任务要求.md`。本轮只改卡牌、Power、遗物、角色的本地化文本与 `LevelNote`（以及 `CounterPower` 的说明参数注入），**未改**卡牌名称、费用、稀有度、效果数值、强化机制、关键词与代码逻辑。完整实测见 6.9；历史版本测试日志（6.2/6.3 等）中的旧文案不再适用。卡面显示时 `[gold]消耗[/gold]。`、`[gold]保留[/gold]。` 由游戏按 `CanonicalKeywords` 自动追加，下表不再重复。
+
+#### 卡牌（12 张，`Localization.description`；`+`/`++` 数值由 `:diff()` 动态显示）
+
+| 卡牌 | 当前等级显示文本（未强化） | 强化带来的显示变化 |
+|---|---|---|
+| 打击 | 造成 {Damage:diff()} 点伤害。 | 6→9→12 |
+| 防御 | 获得 {Block:diff()} 点格挡。 | 5→8→11 |
+| 骑士王的迎击 | 获得 {Block:diff()} 点格挡。<br>本场战斗中，受到敌人攻击后，对攻击者造成 {CounterDamage:diff()} 点反击伤害。完全格挡时，反击伤害额外增加 {FullBlockBonus:diff()} 点。<br>每名敌人每回合最多触发 3 次。 | 格挡 6→9→12；反击 2→3→3；完全格挡额外 2→2→3 |
+| 王之守护 | 本场战斗中，盟友受到的攻击伤害降低，每次打出使分担比例提高 {SharePerPlay:diff()}%，最多 {ShareCap:diff()}%。盟友受到敌人攻击时，对攻击者触发一次反击。 | 分担 +10%→+15%→+15%；`++` 移除消耗关键字，无额外说明文字 |
+| 风王结界 | 获得 {Dexterity:diff()} 点敏捷和 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆。 | 格挡 6→9→9；敏捷 1→1→2；`++` 追加「生成的「风王铁槌」获得一次强化。」 |
+| 风王铁槌 | 对一名敌人造成相当于当前格挡 {Percent:diff()}% 的伤害（向下取整）。将一张「风王结界」加入抽牌堆。 | 75%→90%→100%；`++` 费用 1→0 |
+| 魔力放出 | 获得 {Energy:diff()} 点能量。本回合中，每当你攻击后，获得 {TempStrength:diff()} 点临时力量，持续至敌方回合结束。 | 能量 1→1→2；临时力量 1→2→2 |
+| 直感 | 选择一名敌人。根据其意图获得对应效果：<br>- 攻击：获得 {Block:diff()} 点格挡。<br>- 防御或强化：获得 {TempStrength:diff()} 点临时力量。<br>- 施加减益：获得 {Artifact:diff()} 层神器。<br>- 添加负面牌：阻止其本次行动添加 {NegateCards:diff()} 张负面牌。 | `+` 四值 6/1/1/1→9/2/2/2；`++` 首句变「对所有敌人分别生效。」（数值同 `+`） |
+| Excalibur · 誓约胜利之剑 | 消耗全部辉光，对所有敌人造成每点辉光 {DamagePerGlow:diff()} 点伤害。至少需要 {GlowCost:diff()} 点辉光。<br>使用后，将一张新的 Excalibur 加入手牌。<br>当前辉光：{GlowNow}（可用：{GlowReady}） | 每点伤害 2→3→3；最低辉光 8→8→6。保留/消耗由关键字自动显示 |
+| 骑士的挑战 | 选择一名敌人。接下来一次反击阶段中，你的反击均攻击该敌人。 | `+` 追加「每次反击额外造成 2 点伤害。」；`++` 改为「选择一名敌人。接下来两次反击阶段中，你的反击均攻击该敌人。每次反击额外造成 2 点伤害。」 |
+| 不动如山 | 获得 {Block:diff()} 点格挡。本回合中，下一次完全格挡敌人攻击时，额外触发一次反击。 | 格挡 8→11→11；`++` 追加「这次额外反击造成的伤害提高 3 点。」 |
+| 反击架势 | 本回合中，每次反击额外造成 {ExtraPerCounter:diff()} 点伤害。 | +2→+4→+4；`++` 追加「反击阶段结束时，对所有敌人造成伤害，每次反击触发造成 2 点伤害。」 |
+
+> 实际换行：直感 4 条列表、Excalibur 的「使用后…」「当前辉光…」以及迎击/遗物文本按原文分段（`\n`）；`artoria desc` 日志用 ` / ` 表示换行。卡牌关键词（消耗/保留）由游戏自动显示（实测：王之守护 `++` 预览与卡面不再有 `[gold]消耗[/gold]`）。
+
+#### Power（8 个，战斗内悬浮说明以 `artoria texts` 的 `POWER_LIVE` 输出为准）
+
+| Power 类 | 标题 | 描述 |
+|---|---|---|
+| `CounterPower` | 骑士王的迎击 | 你的反击造成 {Amount} 点伤害。{FullBlockLine}<br>每名敌人每回合最多触发 3 次。 |
+| `CounterStancePower` | 反击架势 | 本回合中，每次反击额外造成 {Amount} 点伤害。 |
+| `GlowPower` | 辉光 | 当前拥有 {Amount} 点辉光。 |
+| `InsightGuardPower` | 直感的预判 | 阻止指定敌人本次行动添加的负面牌。 |
+| `KingsGuardPower` | 王之守护 | 盟友受到的攻击伤害降低 {Amount}%，被分担的伤害由你承担。盟友受到敌人攻击时，对攻击者触发一次反击。 |
+| `ManaBurstAuraPower` | 魔力放出 | 本回合中，每次攻击后获得 {Amount} 点临时力量，持续至敌方回合结束。 |
+| `ManaBurstStrengthPower` | 临时力量 | 获得 {Amount} 点临时力量。敌方回合结束时失去。 |
+| `UnmovingPower` | 不动如山 | 本回合中，下一次完全格挡敌人攻击时，额外触发一次反击。 |
+
+> `FullBlockLine` 由 `CounterPower` 实现 BaseLib 的 `IAddDumbVariablesToPowerDescription` 注入：`FullBlockBonus > 0`（即已打出「骑士王的迎击」）时为「完全格挡时，反击伤害额外增加 N 点。」（与需求文案一致）；仅由王之守护 / 骑士的挑战 / 不动如山建立的共享反击核心 `SelfRetaliateEnabled=false`、`FullBlockBonus=0`，这时不显示该句，避免出现「额外增加 0 点」。游戏默认只给 Power 描述注入 `{Amount}`；`{FullBlockBonus}` / `{FullBlockLine}` 是本模组自己注入的显示参数。
+
+#### 遗物（3 件）与角色
+
+- **Excalibur · 誓约胜利之剑（遗物）**：`战斗开始时，将一张 Excalibur 加入手牌。` / `每当你打出一张牌，获得 1 点辉光；若该牌未造成生命伤害，额外获得 1 点；若该牌给予你增益，再额外获得 1 点。`
+- **阿瓦隆 · 理想乡**：`你的格挡不会在回合结束时清除。` / `获得一次复活机会：死亡时恢复最大生命值的 25%，并获得 2 点敏捷（持续本场战斗）。` / `复活机会使用后进入冷却，在篝火处恢复。`
+- **遥远的理想城**：`在篝火处锻造时，额外获得一次卡牌强化机会。` / `两次强化可以用于同一张牌，也可以分别用于两张牌。`
+- **角色简介**：`来自不列颠的骑士王。以坚固的防御守护自身与盟友，并以反击击退敌人，最终解放誓约胜利之剑。`
+- **角色特殊机制**（`cardsModifierTitle` / `cardsModifierDescription`，对应原版 `CharacterCards` 角色卡牌修饰项，自定义对局里显示）：`亚瑟王传奇` / `阿尔托莉雅的卡牌可以强化两次。` 旧文「阿尔托莉雅卡牌 / 阿尔托莉雅的卡牌将出现在奖励和商店中。」按需求替换；卡牌上架/奖励逻辑未改。
+
+#### 文案与实际机制的核对结论
+
+- 所有名称、费用、稀有度、动态变量数值与强化分支和文案一致（三档实测见 6.9）。未发现「代码效果与需求文案」相矛盾的硬性不一致；以下是核对时发现的**既有差异 / 文案未写入的限制**（均按需求第 8 条只指出，未擅自改机制，也未超出需求文案擅自加字）：
+  1. **Excalibur 遗物**：代码中 Excalibur 宝具自身不触发辉光获取（`ExcaliburRelic.AfterCardPlayed` 遇到 `ExcaliburCard` 直接返回）；遗物文案按需求写「每当你打出一张牌…」，字面未注明这个例外。
+  2. **王之守护**：被降低的伤害实际是**转移给你承担**并经过你的格挡判定；盟友触发的反击与「骑士王的迎击」**共享每名敌人每回合 3 次的上限**。Power 描述保留了「被分担的伤害由你承担」，但**卡面文案按需求未写这两点**（只写「盟友受到的攻击伤害降低…最多 40%」）。若希望卡面也避免误解，可再补一句。
+  3. **直感的预判 / 直感**：只拦截敌人本次行动新生成的 Status/Curse 牌（`AfterCardGeneratedForCombat` 立即移除）；「负面牌」按这个口径。直感对未知/不适用意图（眩晕、睡眠、逃跑、治疗、召唤等）不触发任何效果，未写入精简文案。
+  4. **旧「辉光」Power 描述曾有误**：旧文案写死「Excalibur 至少需要 8 点辉光」，但 Excalibur `++` 的最低需求是 6 点。新文案按要求改为「当前拥有 {Amount} 点辉光。」，8/6 的需求由卡面动态变量显示（实测 8→6），差异消除。
+  5. **「本回合中」的口径**：直感/不动如山/反击架势/魔力放出的「本回合中」沿用既有实现——从打出起持续到即将到来的敌方回合结束（下一个玩家回合开始前清除）；按要求不展开解释内部流程。
+  6. **风王铁槌**：`{Percent}% × 当前格挡` 向下取整是基础伤害，随后按普通攻击伤害吃力量/易伤等原版修正（与原版「全身撞击」同类）；「不消耗格挡」已按要求删除，机制仍是格挡保持不变。风王结界 `++` 的第四击只是 Spine 表现层动画，不产生额外反击或伤害（`ArtoriaAnim.NotifyWindBlessing` 纯表现），因此不写入文案。
+  7. **阿瓦隆**：复活治疗量实现为 `max(1, floor(MaxHp × 25%))`；篝火处休息或锻造后都会恢复复活机会；同场战斗只能触发一次复活（由 `_revivedThisCombat` 与冷却共同保证）。「在篝火处恢复」已覆盖。
+  8. **遥远的理想城**：实际是篝火锻造选项连续进行两次原生升级（两次都可用于同一张牌或分别用于两张牌；每张牌受 `MaxUpgradeLevel=2` 限制），与文案一致。
+  9. **魔力放出**：实际在整次 `AttackCommand` 结束后触发一次（多段攻击只触发一次），自动反击也会触发临时力量；文案简化为「每当你攻击后」，未展开多段/反击判定细节（按需求删除实现说明）。
+- 数值/机制/关键词/代码逻辑未改：`OnPlay`/`OnUpgrade`/钩子、`CanonicalVars`、`CanonicalKeywords`、`TargetType`、`MaxUpgradeLevel` 等均未触碰；源码变更仅为 `Localization` 文本、`LevelNote` 文本、`CounterPower` 的描述参数注入，以及 DebugOnly `artoria texts` 测试命令。
+
+---
+
 ## 四、使用了哪些原生机制 vs 哪些是自定义实现
 
 ### 4.1 复用的游戏原生机制
@@ -521,7 +583,8 @@
 - 结果：**已成功生成，0 个错误**。仅 1 个非功能性警告 `MSB3539`（`BaseIntermediateOutputPath` 在 csproj 内设置晚于 MSBuild 使用，只影响中间产物缓存位置，不影响产物）。
 - 历史版本（2026-12-31 20:32，三张辅助技能牌）：`Artoria.dll` 77,312 字节，SHA-256 `CC84583758A27ACB…`。
 - 历史版本（2026-12-31 21:48，角色动画替换为 FGO Saber Spine 动画）：`Artoria.dll` 88,064 字节，SHA-256 `B2D6DF4EAF6E802B…`（完整值 `B2D6DF4EAF6E802BC739E0CBC710AE31D1D21C338205F9C2AE23C25C2966D91C`）。新增 `src/Anim/*`、`src/Patches/ArtoriaDeathPatch.cs`、`assets/saber/spine/*`。
-- **当前版本（2026-12-31 晚，选人/头像替换 + 占位键修正 + Atlas→Spine 验证探针）**：`Artoria.dll` **99,840 字节**，SHA-256 `6BF0BBDD5BF08BA408C6E17E18ECA1E9809937236730B139D314B2413E34B8FE`（前缀 `6BF0BBDD5BF08BA4`）。新增 `src/Visuals/ArtoriaUiArt.cs`、`src/Testing/SpineAtlasProbe.cs`、`assets/saber/ui/*`（约 6.1 MB）；修改 `ModEntry.cs`、`Testing/ArtoriaConsoleCmd.cs`（`uidump`/`spinetest`）、卡牌与 Power 的 `ArtKey`、遗物的 `IconKey`（占位键修正为原版真实资源名）。`assets` 合计约 38.2 MB（Spine 32.4 MB + UI 6.1 MB）。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、游戏 `mods\Artoria`（DLL + 完整 `assets`）、独立实例 `ArtoriaStandalone`（`sync-artoria-standalone-mod.ps1` 自动同步）与隔离测试实例；**重开游戏后生效**。
+- 历史版本（2026-12-31 晚，选人/头像替换 + 占位键修正 + Atlas→Spine 验证探针）：`Artoria.dll` 99,840 字节，SHA-256 `6BF0BBDD5BF08BA408C6E17E18ECA1E9809937236730B139D314B2413E34B8FE`（前缀 `6BF0BBDD5BF08BA4`）。新增 `src/Visuals/ArtoriaUiArt.cs`、`src/Testing/SpineAtlasProbe.cs`、`assets/saber/ui/*`（约 6.1 MB）；修改 `ModEntry.cs`、`Testing/ArtoriaConsoleCmd.cs`（`uidump`/`spinetest`）、卡牌与 Power 的 `ArtKey`、遗物的 `IconKey`（占位键修正为原版真实资源名）。`assets` 合计约 38.2 MB（Spine 32.4 MB + UI 6.1 MB）。
+- **当前版本（2026-12-31 深夜，玩家可见文案二次精简）**：`Artoria.dll` **101,888 字节**，SHA-256 `39B5263809BDA26AAEBAFB8A0F7EB0ADDC23B7E69932B2E11C26F0463ED4A16F`（前缀 `39B5263809BDA26A`）。修改 `src/Cards` 的 10 张卡（`KnightsCounterCard`、`KingsGuardCard`、`InvisibleAirCard`、`StrikeAirCard`、`ManaBurstCard`、`InstinctCard`、`ExcaliburCard`、`KnightsChallengeCard`、`UnmovingCard`、`CounterStanceCard`；`ArtoriaBasicCards.cs` 的打击/防御原文案已符合要求、未改）的 `Localization`/`LevelNote`；8 个 Power（`CounterPower`、`CounterStancePower`、`GlowPower`、`InsightGuardPower`、`KingsGuardPower`、`ManaBurstAuraPower`、`ManaBurstStrengthPower`、`UnmovingPower`）与 3 件遗物（`ExcaliburRelic`、`AvalonRelic`、`FarAvalonRelic`）的 `Localization`；`ArtoriaCharacter.cs` 的角色简介与 `cardsModifierTitle`/`cardsModifierDescription`；`CounterPower` 实现 `IAddDumbVariablesToPowerDescription` 注入 `FullBlockLine`（完全格挡加成说明）；`Testing/ArtoriaConsoleCmd.cs` 新增 DebugOnly `texts` 测试命令。**未改数值、费用、稀有度、强化机制、关键词或战斗逻辑**。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、游戏 `mods\Artoria`、独立实例 `ArtoriaStandalone` 与隔离测试实例；**重开游戏后生效**。
 - 清理确认：`grep Logger.` 仅剩 `ModEntry.cs` 的「模组加载 / 初始化失败」两处；无诊断日志残留。
 
 ---
@@ -574,6 +637,8 @@
 
 ### 6.3 三张辅助技能牌实测（2026-12-31 新增，最终构建 `CC845837…`）
 
+> 注：本节 N1/N9/N15/N16 等引用的卡面文字是三张新牌加入时（2026-12-31 晚二次精简前）的历史构建文本；**当前玩家可见文案以 3.9 / 6.9 为准**。
+>
 > 全部在隔离测试实例（AppID 480、私有 APPDATA、只启用 BaseLib / RitsuLib / Artoria）中用 ScenarioRunner 运行，日志在 `D:\AI\work\ArtoriaTests\`；每个场景均 `Scenario completed` 且 `ERROR/Exception lines: 0`。同一种子下史莱姆群的种类/血量会变化，下表按各次日志的实际布局记录（攻击者与集火目标的名字/索引均来自对应日志）。
 
 | # | 场景/日志 | 验证内容 | 实测关键观测 | 结论 |
@@ -707,6 +772,17 @@
 | S4 | `spinetest_42.log` 第一次（负控） | Atlas→Spine 4.2.40，文件仍叫 `100100.json` | `atlasLoad=0 skeletonLoad=30` | 失败：证明 `.spine-json`/`.spjson` 后缀是硬性要求 |
 | S5 | `spinetest_42.log` 最终（`spinetest_42.txt`） | Atlas→Spine 4.2.40 + `100100.atlas` + `100100.png` + `100100.spine-json` | **`atlasLoad=0 skeletonLoad=0 dataReady=True sprite=True get_skeleton=Object`**；`Scenario completed successfully`、0 ERROR/Exception | **通过**：游戏内置 spine-godot 可加载并实例化 Atlas 转出的 Spine 工程 |
 
+### 6.9 玩家可见文案精简实测（2026-12-31 深夜，最终构建 `39B52638…`）
+
+> 隔离测试实例（AppID 480、私有 APPDATA、只启用 BaseLib / RitsuLib / Artoria），最终 DLL 101,888 字节 / SHA-256 前缀 `39B5263809BDA26A`。测试命令 `artoria desc <手牌索引>`（当前卡面 + 克隆升一档的升级预览）与新增 `artoria texts`（角色、3 件遗物、8 个 Power 的 canonical 文本与战斗内 `POWER_LIVE` 实例文本）。日志：`D:\AI\work\ArtoriaTests\texts_desc.log`（另 `counter_g.log`、`challenge_b.log`、`stance_c.log`、`guard_b.log`、`unmoving_c.log` 为最终构建回归重跑）。
+
+| # | 场景/证据 | 验证内容 | 实测观测 | 结论 |
+|---|---|---|---|---|
+| T1 | `texts_desc.log`（`texts_desc.txt`，80s，`Scenario completed successfully`、0 ERROR/Exception） | 12 张卡 × 3 档文字 + 升级预览 | 共 36 条 `ARTORIA_DESC`：打击 6→9→12、防御 5→8→11、直感 6/1/1/1→9/2/2/2、王之守护分担 10%→15%→15%、风王结界 6→9→9 格挡与 1→1→2 敏捷、风王铁槌 75%→90%→100%、迎击格挡 6→9→12 与反击 2→3→3 及完全格挡额外 2→2→3、魔力放出能量 1→1→2 与临时力量 1→2→2、骑士的挑战、不动如山 8→11→11、反击架势 2→4→4、Excalibur 每点 2→3→3 与最低辉光 8→8→6。未强化卡只显示基础文本；数值差异在升级预览中为 `[green]`；机制句只出现在对应等级：直感 `++`「对所有敌人分别生效。」；风王结界 `++`「生成的「风王铁槌」获得一次强化。」；骑士的挑战 `+`「每次反击额外造成 2 点伤害。」、`++`「接下来两次反击阶段中……每次反击额外造成 2 点伤害。」；不动如山 `++`「这次额外反击造成的伤害提高 3 点。」；反击架势 `++`「反击阶段结束时，对所有敌人造成伤害，每次反击触发造成 2 点伤害。」。王之守护 `++` 的预览与卡面已无 `[gold]消耗[/gold]`、也不再出现「可重复打出…」句子。风王铁槌/风王结界/Excalibur 正文不再有「不消耗格挡」「消耗全部辉光」以外的手写关键字；满级卡 `preview=none` | 通过（12 张 × 3 档） |
+| T2 | `texts_desc.log` 中 `ARTORIA_TEXTS`（战斗开始，未施加 Power） | 角色简介/特殊机制、3 件遗物、8 个 Power 的最终文本 | `CHARACTER[ARTORIA-ARTORIA_CHARACTER] desc=[来自不列颠的骑士王。以坚固的防御守护自身与盟友，并以反击击退敌人，最终解放誓约胜利之剑。] modTitle=[亚瑟王传奇] modDesc=[阿尔托莉雅的卡牌可以强化两次。]`；`RELIC[ARTORIA-EXCALIBUR_RELIC]`/`[ARTORIA-AVALON_RELIC]`/`[ARTORIA-FAR_AVALON_RELIC]` 的 title/desc 与 3.9 一致（`/` 为换行）；8 个 `POWER_CANON` 的标题/描述与 3.9 一致 | 通过 |
+| T3 | `texts_desc.log` 中战斗内 `POWER_LIVE` | 实际施加后的 Power 悬浮说明（变量取当前值） | 打出王之守护 `++` 后：`KINGS_GUARD_POWER:15` →「盟友受到的攻击伤害降低 15%，被分担的伤害由你承担。盟友受到敌人攻击时，对攻击者触发一次反击。」；仅由王之守护建立的 `COUNTER_POWER:2` →「你的反击造成 2 点伤害。 / 每名敌人每回合最多触发 3 次。」（不显示「额外增加 0 点」）；直感 `++` 后 `INSIGHT_GUARD_POWER:1` →「阻止指定敌人本次行动添加的负面牌。」；打出迎击 `++` 后 `COUNTER_POWER:5{fullBlockBonus=3,self=True}` →「你的反击造成 5 点伤害。完全格挡时，反击伤害额外增加 3 点。 / 每名敌人每回合最多触发 3 次。」；`MANA_BURST_AURA_POWER:2` →「本回合中，每次攻击后获得 2 点临时力量，持续至敌方回合结束。」；`UNMOVING_POWER:1` →「本回合中，下一次完全格挡敌人攻击时，额外触发一次反击。」；`COUNTER_STANCE_POWER:4` →「本回合中，每次反击额外造成 4 点伤害。」。`MANA_BURST_STRENGTH_POWER` 的 canonical 文本「获得 1 点临时力量。敌方回合结束时失去。」与 3.9 一致（本场景里临时力量当回合已移除，未出现 live 实例） | 通过 |
+| T4 | 回归（**最终构建**重跑）：`counter_g.log`（23s）、`challenge_b.log`（41s）、`stance_c.log`（35s）、`guard_b.log`（33s）、`unmoving_c.log`（23s） | 文案/说明注入改动不影响数值、强化、关键词与反击逻辑 | 全部 `Scenario completed successfully`、`ERROR/Exception lines: 0`；终态与此前记录一致：`counter_g` 迎击基础 2 点反击、完全格挡 +2、每敌每回合 3 次上限、第 4 次不触发；`challenge_b` 集火 +2、`++` 2 阶段后清除；`stance_c` 架势 `++` 终结 1×2=2、之后无架势加成；`guard_b` 王之守护 `++` 无 Exhaust、分担 15→…→40 封顶；`unmoving_c` 不动如山 `++` `bonus=3`、额外反击 5 = 2+3 | 通过 |
+
 ---
 
 ## 七、尚未解决的问题与已知限制
@@ -751,6 +827,9 @@
 36. **测试专用开关**：`artoria uidump`/`artoria spinetest` 是 DebugOnly 命令；`ARTORIA_UI_AUTOSHOT=1` 只控制把视口存 PNG（正常游玩没有该环境变量、不触发）；窗口实测的截图由该钩子完成。
 37. **Atlas 新版 29 段动作尚未接入战斗**：`SaberSpine`/`ArtoriaAnimator` 仍使用参考模组旧 Spine（7 段，3.6）；Atlas 转换工程目前只验证到「可被游戏内置运行时加载并实例化」（S5），没有做战斗内替换/骨骼重定向/动作编排/视觉截帧；行走步、更多攻击变体、第三种技能、宝具 4 段等仍不可用。
 38. **Atlas 转换的边界**：`lockedAnimationChannels=22023`（约 83.6% 的动画通道为只读/受保护，不能像可编辑通道那样改）；`editorImportVerified=false`（生成的 Spine 工程未导入 Spine 编辑器实机核验，只做了游戏运行时加载）；导出依赖外部 Python 3.13 + model-maker + Atlas 静态站资源；4.3.23 在正确 `.spine-json` 后缀下是否能加载**未单独验证**（失败样本与后缀问题叠加）。素材版权归原权利人，工具 MIT 不含素材授权。
+39. **文案精简的边界与差异（2026-12-31 晚二次精简）**：本轮只改玩家可见文案与显示参数注入；已核对的差异/未写入文案的既有限制见 3.9「文案与实际机制的核对结论」（Excalibur 遗物对宝具自身的例外、王之守护卡面未写「由你承担」/与迎击共享 3 次上限、直感的预判仅拦截本次行动新生成的 Status/Curse 牌、旧辉光 Power 写死「至少 8 点」与 `++` 实际 6 点已通过删除该句修正、魔力放出的多段/反击细节未展开等）。未改机制迁就文案。
+40. **Power 说明的注入方式**：`CounterPower` 实现 BaseLib 的 `IAddDumbVariablesToPowerDescription` 注入 `FullBlockLine`；`FullBlockBonus > 0` 才显示完全格挡加成句（避免仅有王之守护/集火核心时显示「额外增加 0 点」）。依赖 BaseLib 对 `PowerModel.AddDumbVariablesToDescription` 的 Harmony Postfix（BaseLib 3.4.10 已存在）；若 BaseLib 或游戏更新该内部方法，需要重新适配。本模组文字为中文，未提供英文。
+41. **文案换行的卡面排版未逐张截图**：`\n` 在旧 Excalibur 卡面已有先例（`当前辉光…` 单独一行）；本次直感改为 4 条列表、迎击为 3 段、遗物为多段。`artoria desc` 只验证文本与换行符，没有窗口截图确认 4 行列表在小卡面上是否溢出；如显示拥挤需调换行或缩短（不改数值）。
 
 ---
 
@@ -778,6 +857,7 @@
 ## 九、复现测试（可选）
 
 - 测试脚本目录 `D:\AI\work\ArtoriaTests\`：`counter_g.txt`（最终反击回归）、`wind_c.txt`（最终铁槌 ++ 验证）、`manaburst_a.txt`、`wind_a.txt`、`wind_b.txt`、`instinct_a.txt`/`instinct_ctrl.txt`、`cultists_a.txt`、`excalibur_a.txt`/`excalibur_b.txt`、`avalon_a.txt`/`avalon_b.txt`、`guard_a.txt`/`guard_b.txt`、`restsite_a.txt` 等；对应 `*.log` 为实机日志。
+- 2026-12-31 文案精简测试：`texts_desc.txt`（`texts_desc.log`）——在战斗中对 12 张卡逐张执行三档 `artoria desc`（含升级预览），并在打出各牌的阶段多次调用 `artoria texts` 输出角色/3 件遗物/8 个 Power 的 canonical 与 live 文本；回归 `counter_g`、`challenge_b`、`stance_c`、`guard_b`、`unmoving_c` 的日志为最终构建重跑（见 6.9）。
 - 2026-12-31 新增三张牌的测试脚本（均在 `D:\AI\work\ArtoriaTests\`，对应 `*.log` 为最终构建 `CC845837…` 的实机日志）：`challenge_a`~`challenge_e`（集火、+ / `++` 两阶段、目标死亡回退、王之守护、风王结界）、`unmoving_a`~`unmoving_g`（基础 / + / ++、多段完全格挡只触发一次、破防不触发、与迎击共享上限、满上限拦截、玩家攻击不触发）、`stance_a`~`stance_f`（基础 / + / ++ 终结、0 次不触发、全体终结、与王之守护兼容）、`combo_a`（三牌 + 迎击叠加）、`cleanup_a`（战斗结束清理）、`new_desc_a`（三张牌 × 3 档描述与升级预览）。
 - 一次性初始化隔离环境（只需一次；工坊更新 BaseLib/RitsuLib 后重跑以刷新副本；加 `-ResetSettings` 可重置测试设置）：
   `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\setup-artoria-testenv.ps1`
@@ -808,4 +888,5 @@
 | 7. 需要人工进入游戏验证的部分 | 第八节 |
 | 8. 三张辅助技能牌（2026-12-31）：最终效果与数值、每张牌的强化、复用的现有反击机制、API 限制/边界情况、实际测试结果 | 3.4（效果/数值/强化/复用/边界）、4.1、4.2、第五节（编译）、6.3、6.5（实测与任务要求对照）、第七节 14–23（边界/限制）、第八节 8–11（人工验证） |
 | 9. 角色动画（2026-12-31）：动作资源来源、卡牌/事件→动画映射、复用与适配、限制、实测 | 3.6、4.1/4.2（动画行）、第五节（当前版本）、6.6、第七节 24–31、第八节 12–14 |
-| 10. 选人/头像替换与公开 FGO 动作库验证（2026-12-31 晚）：无专属卡图/技能图清单、选人/头像替换、Atlas 新动作转 Spine 验证 | 3.7、3.8、4.2（UI 行/测试辅助行）、第五节（当前版本 `6BF0BBDD…`）、6.7、6.8、第七节 27/32–38、第八节 1/2/12/15、第九节（uidump/spinetest/ui_shots） |
+| 10. 选人/头像替换与公开 FGO 动作库验证（2026-12-31 晚）：无专属卡图/技能图清单、选人/头像替换、Atlas 新动作转 Spine 验证 | 3.7、3.8、4.2（UI 行/测试辅助行）、第五节（历史版本 `6BF0BBDD…`）、6.7、6.8、第七节 27/32–38、第八节 1/2/12/15、第九节（uidump/spinetest/ui_shots） |
+| 11. 玩家可见文案精简（2026-12-31 晚二次精简，`任务要求.md`）：全部卡牌/Power/遗物/角色简介与特殊机制的最终文案、强化前后和升级预览、发现的机制差异 | 3.9（全部最终文案 + 机制核对结论）、6.9（实测 T1–T4）、第五节（当前版本 `39B52638…`）、第七节 39–41、第九节（texts_desc） |

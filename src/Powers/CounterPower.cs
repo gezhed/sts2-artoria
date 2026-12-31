@@ -4,11 +4,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using Artoria.Anim;
 using Artoria.Cards;
+using BaseLib.Patches.Localization;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Powers;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.ValueProps;
 
@@ -21,7 +23,7 @@ namespace Artoria.Powers;
 /// 反击伤害通过 CreatureCmd.Damage + ValueProp.Move 结算：吃力量、易伤等常规攻击修正（临时力量可以强化反击），
 /// 但不带 CardSource/CardPlay，不算玩家打出的攻击牌，也不会再次触发“阿尔托莉雅受到敌人攻击”的判定。
 /// </summary>
-public sealed class CounterPower : ArtoriaPower
+public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescription
 {
     public const int MaxPerEnemyPerTurn = 3;
 
@@ -34,8 +36,18 @@ public sealed class CounterPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "骑士王的迎击"),
-        ("description", "每当阿尔托莉雅受到敌人的攻击，在该次攻击结算后对攻击者造成 {Amount} 点反击伤害（完全格挡时额外增加）。每个敌人每回合最多触发 3 次。")
+        ("description", "你的反击造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 3 次。")
     };
+
+    /// <summary>
+    /// 把「完全格挡额外伤害」注入 Power 悬浮说明（游戏默认只注入 Amount）。
+    /// 只有拥有「骑士王的迎击」时 FullBlockBonus 才大于 0；仅由王之守护 / 骑士的挑战 / 不动如山建立的共享反击核心
+    /// 不启用完全格挡加成（值为 0），这时不显示该句，避免出现「额外增加 0 点」。
+    /// </summary>
+    public void AddDumbVariablesToPowerDescription(LocString description)
+    {
+        description.Add("FullBlockLine", FullBlockBonus > 0 ? $"完全格挡时，反击伤害额外增加 {FullBlockBonus} 点。" : "");
+    }
 
     /// <summary>「骑士王的迎击」是否已打出（决定阿尔托莉雅自己受击时是否反击）。</summary>
     public bool SelfRetaliateEnabled;

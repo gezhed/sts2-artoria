@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BaseLib.Abstracts;
@@ -31,7 +31,7 @@ public sealed class FarAvalonRelic : ArtoriaRelic
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "遥远的理想城"),
-        ("description", "在篝火处锻造时，额外获得一次卡牌强化机会。两次强化可以用于同一张卡牌，也可以分别强化两张卡牌（每张牌最多强化两次）。")
+        ("description", "在篝火处锻造时，额外获得一次卡牌强化机会。\n两次强化可以用于同一张牌，也可以分别用于两张牌。")
     };
 
     public override bool TryModifyRestSiteOptions(Player player, ICollection<RestSiteOption> options)

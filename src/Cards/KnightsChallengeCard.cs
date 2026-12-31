@@ -35,21 +35,21 @@ public sealed class KnightsChallengeCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "骑士的挑战"),
-        ("description", "选择一名敌人作为集火目标：在接下来的反击阶段中，阿尔托莉雅造成的所有反击伤害都集中攻击该目标，而不再攻击触发反击的敌人。{LevelNote}")
+        ("description", "选择一名敌人。{LevelNote}")
     };
 
     protected override string LevelNote
     {
         get
         {
-            if (CurrentUpgradeLevel <= 0)
+            string stages = CurrentUpgradeLevel >= 2 ? "两次" : "一次";
+            string text = $"接下来{stages}反击阶段中，你的反击均攻击该敌人。";
+            if (CurrentUpgradeLevel >= 1)
             {
-                return "";
+                int bonus = (int)DynamicVars["FocusBonus"].BaseValue;
+                text += $"每次反击额外造成 {bonus} 点伤害。";
             }
-            int bonus = (int)DynamicVars["FocusBonus"].BaseValue;
-            return CurrentUpgradeLevel >= 2
-                ? $"集火期间，每次反击额外造成 {bonus} 点伤害；集火效果延续至下一次反击阶段。"
-                : $"集火期间，每次反击额外造成 {bonus} 点伤害。";
+            return text;
         }
     }
 

@@ -48,11 +48,11 @@ public sealed class InstinctCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "直感"),
-        ("description", "{LevelNote}根据其当前意图产生效果：攻击意图——获得 {Block:diff()} 点格挡；防御或强化意图——获得 {TempStrength:diff()} 点临时力量；施加减益意图——获得 {Artifact:diff()} 层神器；添加负面牌意图——阻止该敌人本次行动添加的 {NegateCards:diff()} 张负面牌。")
+        ("description", "{LevelNote}根据其意图获得对应效果：\n- 攻击：获得 {Block:diff()} 点格挡。\n- 防御或强化：获得 {TempStrength:diff()} 点临时力量。\n- 施加减益：获得 {Artifact:diff()} 层神器。\n- 添加负面牌：阻止其本次行动添加 {NegateCards:diff()} 张负面牌。")
     };
 
     /// <summary>++ 起改为对所有敌人分别生效；未强化与 + 仍是选择一名敌人。</summary>
-    protected override string LevelNote => CurrentUpgradeLevel >= 2 ? "对所有敌人分别生效，" : "选择一名敌人，";
+    protected override string LevelNote => CurrentUpgradeLevel >= 2 ? "对所有敌人分别生效。" : "选择一名敌人。";
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {

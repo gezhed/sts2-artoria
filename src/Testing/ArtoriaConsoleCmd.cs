@@ -13,8 +13,10 @@ using MegaCrit.Sts2.Core.DevConsole.ConsoleCommands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Powers;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Hooks;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
 using MegaCrit.Sts2.Core.Runs;
@@ -33,13 +35,14 @@ namespace Artoria.Testing;
 ///  · artoria enemyattack &lt;dmg&gt; &lt;enemyIdx&gt; &lt;hits&gt;  让一名敌人以真实 AttackCommand 对玩家侧发动多段攻击（走完整攻击流程与 AfterAttack）
 ///  · artoria kill &lt;enemyIdx&gt;            直接击杀一名存活敌人（验证集火目标在反击阶段前死亡）
 ///  · artoria model                      测试专用：把本地玩家角色模型替换为阿尔托莉雅（ScenarioRunner 固定铁甲战士开局，仅用于验证阿尔托莉雅视觉/动画）
+///  · artoria texts                      打印角色/遗物/自定义 Power 的最终显示文本（含当前战斗中的 Power 实例）
 /// 只是测试辅助，不改变任何游戏规则。
 /// </summary>
 public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
+    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | revive | restsmith | restheal";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -212,6 +215,60 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     }
                     return new CmdResult(true,
                         $"ARTORIA_DESC idx={idx} entry={card.Id.Entry} lvl={card.CurrentUpgradeLevel} title={card.Title} cur=[{cur}] {preview}");
+                }
+
+                case "texts":
+                {
+                    // 测试用：输出角色、全部自定义遗物、全部自定义 Power 的格式化后本地化文本（title/description），
+                    // 便于在 ScenarioRunner 日志里逐条核对玩家最终看到的文字（含 Amount / FullBlockBonus 变量）。
+                    StringBuilder sb = new StringBuilder("ARTORIA_TEXTS ");
+                    string Safe(Func<string> f)
+                    {
+                        try { return f(); }
+                        catch (Exception ex) { return "ERR:" + ex.GetType().Name + ":" + ex.Message; }
+                    }
+
+                    Artoria.Character.ArtoriaCharacter ch = ModelDb.Character<Artoria.Character.ArtoriaCharacter>();
+                    sb.Append(Safe(() => $"CHARACTER[{ch.Id.Entry}] desc=[{OneLine(new LocString("characters", ch.Id.Entry + ".description").GetFormattedText())}] modTitle=[{OneLine(ch.CardsModifierTitle.GetFormattedText())}] modDesc=[{OneLine(ch.CardsModifierDescription.GetFormattedText())}]")).Append(" || ");
+
+                    foreach (RelicModel r in new RelicModel[]
+                    {
+                        ModelDb.Relic<ExcaliburRelic>(),
+                        ModelDb.Relic<AvalonRelic>(),
+                        ModelDb.Relic<FarAvalonRelic>()
+                    })
+                    {
+                        sb.Append(Safe(() => $"RELIC[{r.Id.Entry}] title=[{r.Title.GetFormattedText()}] desc=[{OneLine(r.DynamicDescription.GetFormattedText())}]")).Append(" || ");
+                    }
+
+                    foreach (PowerModel p in new PowerModel[]
+                    {
+                        ModelDb.Power<CounterPower>(),
+                        ModelDb.Power<CounterStancePower>(),
+                        ModelDb.Power<GlowPower>(),
+                        ModelDb.Power<InsightGuardPower>(),
+                        ModelDb.Power<KingsGuardPower>(),
+                        ModelDb.Power<ManaBurstAuraPower>(),
+                        ModelDb.Power<ManaBurstStrengthPower>(),
+                        ModelDb.Power<UnmovingPower>()
+                    })
+                    {
+                        sb.Append(Safe(() =>
+                        {
+                            var tip = p.DumbHoverTip;
+                            return $"POWER_CANON[{p.Id.Entry}] title=[{tip.Title}] desc=[{OneLine(tip.Description)}]";
+                        })).Append(" || ");
+                    }
+
+                    foreach (PowerModel p in me.Creature.Powers.Where(x => x is ArtoriaPower))
+                    {
+                        sb.Append(Safe(() =>
+                        {
+                            var tip = p.DumbHoverTip;
+                            return $"POWER_LIVE[{p.Id.Entry}:{p.Amount}] title=[{tip.Title}] desc=[{OneLine(tip.Description)}]";
+                        })).Append(" || ");
+                    }
+                    return new CmdResult(true, sb.ToString());
                 }
 
                 case "revive":

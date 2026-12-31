@@ -36,7 +36,7 @@ public sealed class KnightsCounterCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "骑士王的迎击"),
-        ("description", "获得 {Block:diff()} 点格挡。本场战斗中，每当阿尔托莉雅受到敌人的攻击，在该次攻击结算后对攻击者造成 {CounterDamage:diff()} 点反击伤害（每个敌人每回合最多触发 3 次）。完全格挡敌人的攻击时，反击伤害额外增加 {FullBlockBonus:diff()} 点。")
+        ("description", "获得 {Block:diff()} 点格挡。\n本场战斗中，受到敌人攻击后，对攻击者造成 {CounterDamage:diff()} 点反击伤害。完全格挡时，反击伤害额外增加 {FullBlockBonus:diff()} 点。\n每名敌人每回合最多触发 3 次。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

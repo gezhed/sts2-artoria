@@ -42,7 +42,7 @@ public sealed class ExcaliburCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "Excalibur · 誓约胜利之剑"),
-        ("description", "消耗全部辉光，对所有敌人造成每点辉光 {DamagePerGlow:diff()} 点伤害。最低需要 {GlowCost:diff()} 点辉光。使用后生成一张新的 Excalibur 加入手牌。\n当前辉光：{GlowNow}（可用：{GlowReady}）")
+        ("description", "消耗全部辉光，对所有敌人造成每点辉光 {DamagePerGlow:diff()} 点伤害。至少需要 {GlowCost:diff()} 点辉光。\n使用后，将一张新的 Excalibur 加入手牌。\n当前辉光：{GlowNow}（可用：{GlowReady}）")
     };
 
     protected override void AddExtraArgsToDescription(LocString description)
