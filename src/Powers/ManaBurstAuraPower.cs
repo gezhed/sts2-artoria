@@ -15,7 +15,8 @@ namespace Artoria.Powers;
 ///  · 主动攻击牌：由原生 Hook.AfterAttack 在每个 AttackCommand 结算完成后触发一次；
 ///    多段攻击是一个 AttackCommand，因此只获得一次临时力量。
 ///  · 自动反击：反击不使用 AttackCommand，由 CounterPower 在反击伤害结算后调用 NotifyAttackCompleted。
-/// 本 Power 在玩家侧回合结束时移除（效果仅限本回合）。
+/// 生命周期：从打出起持续整个玩家回合、敌方回合与随后的反击阶段；不在玩家回合结束时移除，
+/// 而是在统一反击阶段末尾（所有反击请求与架势终结结算完毕之后）由 CounterPhase 清理。
 /// </summary>
 public sealed class ManaBurstAuraPower : ArtoriaPower
 {
@@ -28,7 +29,7 @@ public sealed class ManaBurstAuraPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "魔力放出"),
-        ("description", "本回合中，每次攻击后获得 {Amount} 点临时力量，持续至敌方回合结束。")
+        ("description", "本回合中，每次攻击后获得 {Amount} 点临时力量，持续至反击阶段结束。")
     };
 
     public override async Task AfterAttack(PlayerChoiceContext choiceContext, AttackCommand command)
@@ -43,9 +44,10 @@ public sealed class ManaBurstAuraPower : ArtoriaPower
 
     public override async Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)
     {
-        if (side == CombatSide.Player)
+        // 玩家回合结束时不清理（反击也由本光环触发临时力量）；敌方回合结束进入统一反击阶段，由阶段末尾统一移除。
+        if (side == CombatSide.Enemy && Owner != null)
         {
-            await PowerCmd.Remove(this);
+            await CounterPhase.RunIfNeededAsync(choiceContext, Owner);
         }
     }
 

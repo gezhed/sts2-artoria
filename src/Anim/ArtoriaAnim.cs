@@ -1,17 +1,34 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Bindings.MegaSpine;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Settings;
 
 namespace Artoria.Anim;
 
 /// <summary>
-/// 阿尔托莉雅动画表现层入口（纯表现，不参与任何伤害/反击/牌效数值与流程）。
-/// 所有方法都是同步的、只切换 NCreature 的动画状态与 Saber 立绘的位移；不 await、不改 Creature/Power/卡牌状态。
-/// 场景没有真实视觉节点（如 headless 或 TestMode）时安全地什么也不做。
+/// 阿尔托莉雅战斗演出驱动器（表现层，但带可等待的命中事件）。
+///
+/// 设计：
+///  · 动作与命中时点集中在 <see cref="ArtoriaClips"/>（ClipSpec：Spine 动画名 / 命中事件 / 命中秒数 / 总时长）。
+///    战斗逻辑（卡牌、CounterPhase）只调用本类的异步原语，不直接依赖 Spine 细节，后续替换动作库只改目录表。
+///  · 每次剑击：SetAnimation(clip, loop=false) → 等待 Spine 的 animation_event("ATTACK_HIT") 或动画自身时间轴到达命中时点
+///    → 由调用方在此时结算伤害 → 继续等待片段播完 → 下一击 / 回待机。
+///  · 时间基准一律取 Spine 轨道的 track_time（动画自身时钟），不用固定 wall-clock 延迟：
+///    进度以轨道时间推进为准，游戏暂停（SceneTree.Paused 或 CombatManager.IsPaused）时轨道不走、等待也不走，恢复后继续；
+///    FastMode=Instant（跳过所有动画的设置）时直接跳过动画、由调用方即时结算。
+///  · 异常兜底：轨道停滞超过 StallLimitMs（且非暂停）、活跃等待超过硬上限、动画被别的 trigger 中断、目标/自身死亡、
+///    节点销毁或离开场景树、战斗结束，任何一条都会让等待立即结束并返回（调用方在 finally 中仍结算尚未结算的命中），
+///    因此战斗结算永远不会永久等待。
+///  · 宝具保护：PlayNobleAsync 期间 PlayingNoble=true；Harmony 前缀（ArtoriaDeathPatch）会吞掉除 Death 外的所有
+///    NCreature.SetAnimationTrigger，避免普通技能/受击/攻击覆盖 NP_actor。死亡（Dead）、玩家死亡、节点销毁、战斗结束
+///    仍会终止演出；战斗结束判定被 Patch 在宝具期间挂起（ShouldStopCombatFromEnding），避免“击杀全部敌人导致提前切场景”。
 /// </summary>
 public static class ArtoriaAnim
 {
@@ -21,55 +38,161 @@ public static class ArtoriaAnim
     public const string TriggerSpell02 = "ArtoriaSpell02";     // spell02
     public const string TriggerHeavy = "ArtoriaHeavy";         // fsm_attack_ex
     public const string TriggerNoble = "ArtoriaNoble";         // NP_actor
-    public const string TriggerCounter = "ArtoriaCounter";     // attack_b -> spell02 -> spell
-    public const string TriggerCounterEx = "ArtoriaCounterEx"; // attack_b -> spell02 -> spell -> fsm_attack_ex
+    public const string TriggerCounter = "ArtoriaCounter";     // 兼容旧触发器名（不再由 animator 排队）
+    public const string TriggerCounterEx = "ArtoriaCounterEx"; // 兼容旧触发器名（不再由 animator 排队）
 
-    /// <summary>
-    /// NP_actor 完整时长 17.5 秒（参考模组 saber.spine-json 中 NP_actor 的最大关键帧时间）。
-    /// 宝具演出**完整播放**，不再提前截断；到完整时长后清除「演出中」标记并回到 stand。
-    /// </summary>
+    /// <summary>NP_actor 完整时长 17.5 秒（与 ArtoriaClips.Noble.Duration 一致）。</summary>
     public const double NobleFullSeconds = 17.5;
 
-    // ---- 攻击靠近敌人再回位（纯表现）----
-    // FGO 的旧 Spine 动作本身不含位移（attack_b / fsm_attack_ex 的 root 骨骼位移为 0），
-    // 而原版铁甲战士的「靠近后攻击」来自其自己的 Spine 动画位移；所以这里给 Saber 立绘加一段位移补间。
-    // 时序以各动画的时长为基准：前冲 → 在敌人面前停留完成剑击 → 收招回到原位。
+    // 位移参数（纯表现：只移动 SaberSpine 节点，不动 NCreature 本体）
     private const string SaberNodeName = "ArtoriaSaberSpine";
     private const float LungeApproachSeconds = 0.22f;   // 前冲到位时间
     private const float LungeReturnSeconds = 0.42f;     // 收招回位时间
-    private const float LungeStandOffPx = 165f;         // 停在敌人中心前方多少（逻辑像素，约等于两个立绘不重叠）
-    private const float AttackLungeSpan = 2.00f;        // attack_b 总时长 1.90s：挥击在约 1.5s 完成，随后回位
-    private const float HeavyLungeSpan = 2.95f;         // fsm_attack_ex 总时长 3.167s
-    private const float Counter3LungeSpan = 5.70f;      // attack_b 1.90 + spell02 2.30 + spell 1.967 = 6.167s
-    private const float Counter4LungeSpan = 8.85f;      // 上面 + fsm_attack_ex 3.167 = 9.334s
+    private const float LungeStandOffPx = 165f;         // 停在敌人中心前方多少（逻辑像素）
+
+    // 等待兜底（毫秒）
+    private const ulong StallLimitMs = 1500;            // 轨道时间连续这么久未推进（且非暂停）视为动画卡住
 
     private sealed class State
     {
-        /// <summary>本场战斗中「风王结界++」的第二次强化已生效（纯表现标记：反击动画追加第四击）。</summary>
-        public bool WindBlessed;
-
-        /// <summary>宝具演出播放中：让 AttackCommand 的默认攻击动画不覆盖它。</summary>
         public bool PlayingNoble;
-
-        /// <summary>宝具演出的编号：每次重新播放/被打断都会增加，旧计时器到点后不会误清新演出的标记。</summary>
         public int NobleToken;
 
-        /// <summary>下一次 Attack 触发改用强力剑击（fsm_attack_ex）的截止时刻（毫秒）；0 表示无。</summary>
+        /// <summary>兼容 ArtoriaAnimator 条件分支的「强力剑击请求」（攻击命令直接驱动后不再使用）。</summary>
         public ulong HeavyUntilMs;
 
-        /// <summary>当前攻击位移补间（纯表现）；同一时刻只保留一个。</summary>
+        /// <summary>当前攻击位移补间；同一时刻只保留一个。</summary>
         public Tween? LungeTween;
 
-        /// <summary>本次攻击的目标（由攻击牌 OnPlay 在 AttackCommand 前设置；用于决定冲向哪个敌人）。</summary>
+        /// <summary>本次攻击的目标（Animator fallback 分支使用）。</summary>
         public Creature? PendingTarget;
-
-        /// <summary>PendingTarget 的有效期（毫秒）。</summary>
         public ulong PendingTargetUntilMs;
+
+        // ---- Spine 直控状态 ----
+        public MegaSprite? Sprite;
+        public bool EventHooked;
+        public string LastEventName = "";
+        public int AttackHitEvents;
+        public AnimRun? CurrentClip;
+        public int ClipToken;
+        public int SequenceToken;
+        public int EventsTotal;
     }
 
-    private static readonly ConditionalWeakTable<Creature, State> States = new ConditionalWeakTable<Creature, State>();
+    private sealed class AnimRun
+    {
+        public ClipSpec Spec = null!;
+        public int Token;
+        public int EventBase;
+        public bool Live;
+        public bool Skipped;
+        public bool NoVisual;
+        public bool Interrupted;
+        public bool Stalled;
+    }
+
+    private static readonly ConditionalWeakTable<Creature, State> States = new();
 
     private static State Of(Creature creature) => States.GetValue(creature, _ => new State());
+
+    // ---- 宝具期间挂起战斗结束判定 ----
+    private static ICombatState? _nobleCombat;
+    private static int _nobleActive;
+
+    private static void RegisterNoble(Creature creature)
+    {
+        _nobleCombat = creature.CombatState;
+        _nobleActive++;
+    }
+
+    private static void UnregisterNoble(Creature creature)
+    {
+        if (_nobleActive > 0)
+        {
+            _nobleActive--;
+        }
+        if (_nobleActive == 0)
+        {
+            _nobleCombat = null;
+        }
+    }
+
+    /// <summary>由 ArtoriaNoblePatch 在 Hook.ShouldStopCombatFromEnding 之后调用：宝具演出期间阻止战斗提前结束。</summary>
+    public static bool ShouldProtectCombat(ICombatState? combatState)
+    {
+        try
+        {
+            return _nobleActive > 0 && combatState != null && ReferenceEquals(_nobleCombat, combatState);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsPlayingNoble(Creature? creature)
+    {
+        if (creature == null)
+        {
+            return false;
+        }
+        return Of(creature).PlayingNoble;
+    }
+
+    // ---- 调试追踪（仅当环境变量 ARTORIA_ANIM_TRACE=1 时输出到 godot.log；正常游玩无输出）----
+
+    private static bool? _traceEnabled;
+
+    public static bool TraceEnabled
+    {
+        get
+        {
+            if (_traceEnabled == null)
+            {
+                try
+                {
+                    _traceEnabled = System.Environment.GetEnvironmentVariable("ARTORIA_ANIM_TRACE") == "1";
+                }
+                catch
+                {
+                    _traceEnabled = false;
+                }
+            }
+            return _traceEnabled.Value;
+        }
+    }
+
+    public static void Trace(string message)
+    {
+        if (!TraceEnabled)
+        {
+            return;
+        }
+        try
+        {
+            ModEntry.Logger.Info("[ArtoriaAnim][+ms=" + Time.GetTicksMsec() + "] " + message);
+        }
+        catch
+        {
+            // 日志失败不得影响战斗。
+        }
+    }
+
+    // ---- 供卡牌/反击阶段调用的表现层入口 ----
+
+    /// <summary>魔力放出 / 直感 / 骑士的挑战 / 反击架势 / 骑士王的迎击：举剑、蓄力、应战（spell）。</summary>
+    public static void PlaySpell(Creature? creature)
+    {
+        CancelLunge(creature);
+        Play(creature, TriggerSpell);
+    }
+
+    /// <summary>风王结界 / 王之守护 / 不动如山 / 防御：守护与格挡姿态（spell02）。</summary>
+    public static void PlaySpell02(Creature? creature)
+    {
+        CancelLunge(creature);
+        Play(creature, TriggerSpell02);
+    }
 
     private static void Play(Creature? creature, string trigger)
     {
@@ -88,27 +211,7 @@ public static class ArtoriaAnim
         }
     }
 
-    // ---- 供卡牌 OnPlay 调用的表现层入口 ----
-
-    /// <summary>魔力放出 / 直感 / 骑士的挑战 / 反击架势 / 骑士王的迎击：举剑、蓄力、应战（spell）。</summary>
-    public static void PlaySpell(Creature? creature)
-    {
-        CancelLunge(creature);
-        Play(creature, TriggerSpell);
-    }
-
-    /// <summary>风王结界 / 王之守护 / 不动如山 / 防御：守护与格挡姿态（spell02）。</summary>
-    public static void PlaySpell02(Creature? creature)
-    {
-        CancelLunge(creature);
-        Play(creature, TriggerSpell02);
-    }
-
-    /// <summary>
-    /// 在 AttackCommand 触发 Attack 动画前调用：记录本次攻击选择的目标（敌人），
-    /// 供攻击时的位移补间决定冲向哪个敌人；未设置或已过期时退回「最近的存活敌人」。
-    /// 纯表现，不改变伤害目标、数值与结算。
-    /// </summary>
+    /// <summary>记录本次攻击选择的目标（Animator fallback 分支决定冲向哪个敌人时使用）。</summary>
     public static void SetAttackTarget(Creature? creature, Creature? target)
     {
         if (creature == null || target == null)
@@ -120,7 +223,7 @@ public static class ArtoriaAnim
         state.PendingTargetUntilMs = Time.GetTicksMsec() + 2500;
     }
 
-    /// <summary>风王铁槌：让紧随其后的 AttackCommand 的「Attack」触发改用 fsm_attack_ex（有力量感的终结剑击）。</summary>
+    /// <summary>兼容旧接口：让紧随其后的 Attack 触发改用 fsm_attack_ex（正常路径已由卡牌直接驱动，不走此标记）。</summary>
     public static void RequestHeavyAttack(Creature? creature)
     {
         if (creature == null)
@@ -130,108 +233,297 @@ public static class ArtoriaAnim
         Of(creature).HeavyUntilMs = Time.GetTicksMsec() + 1500;
     }
 
-    /// <summary>风王结界第二次强化（++）已打出：本场战斗内反击画面追加第四击（只影响表现）。</summary>
-    public static void NotifyWindBlessing(Creature? creature)
-    {
-        if (creature != null)
-        {
-            Of(creature).WindBlessed = true;
-        }
-    }
+    // ---- 普通攻击 / 风王铁槌：先播动画 → 靠近 → 命中帧结算 → 收招回位 ----
 
     /// <summary>
-    /// Excalibur：完整播放 NP_actor（宝具解放演出，17.5 秒）。
-    /// 期间忽略 AttackCommand 的默认攻击动画（不让后续普通攻击打断演出）；演出完整播完后由动画状态机自然回到 stand。
-    /// 若被受击/死亡/其它技能动画打断，NotifyExternalTrigger 会清除「演出中」标记。
+    /// 播放一次普通剑击（attack_b）或风王铁槌重击（fsm_attack_ex）并驱动整段演出：
+    /// 启动动画并靠近目标 → 等待 Spine 命中事件/时间轴命中点 → 调用 onHit 结算伤害 → 等待片段播完 → 回待机。
+    /// onHit 保证恰好被调用一次：即使动画被中断、停滞、跳过或没有视觉节点，也会执行。
     /// </summary>
-    public static void PlayNoble(Creature? creature)
+    public static async Task PerformAttackAsync(Creature? creature, Creature? target, bool heavy, Func<Task>? onHit)
     {
-        if (creature == null)
+        if (onHit == null)
         {
             return;
         }
+        ClipSpec spec = heavy ? ArtoriaClips.AttackEx : ArtoriaClips.Attack;
+        if (creature == null)
+        {
+            await onHit();
+            return;
+        }
+        State state = Of(creature);
+        if (state.PlayingNoble || IsInstant() || GetSprite(creature) == null)
+        {
+            await onHit();
+            return;
+        }
+        int seq = ++state.SequenceToken;
+        bool hitDone = false;
+        bool controlled = true;
         try
         {
-            NCreature? node = creature.GetCreatureNode();
-            if (node == null)
+            BeginLunge(creature, target, spec.Duration);
+            Trace($"ATTACK-START clip={spec.Clip} target={DescribeCreature(target)}");
+            (AnimRun run, bool reached) = await PlayToHitAsync(creature, spec);
+            controlled = !run.Interrupted;
+            hitDone = true;
+            Trace($"ATTACK-HIT clip={spec.Clip} reached={reached} runLive={run.Live}");
+            await onHit();
+            if (reached)
             {
-                return;
+                bool ended = await WaitEndAsync(creature, run);
+                controlled = !run.Interrupted;
+                Trace($"ATTACK-END clip={spec.Clip} ended={ended} interrupted={run.Interrupted} stalled={run.Stalled}");
             }
-            State state = Of(creature);
-            CancelLunge(creature);
-            state.PlayingNoble = true;
-            int token = ++state.NobleToken;
-            node.SetAnimationTrigger(TriggerNoble);
-            SceneTree? tree = node.GetTree();
-            if (tree == null)
+        }
+        finally
+        {
+            if (!hitDone)
+            {
+                hitDone = true;
+                await onHit();
+            }
+            if (state.SequenceToken == seq)
+            {
+                CancelLunge(creature);
+                if (controlled)
+                {
+                    state.CurrentClip = null;
+                    BackToIdle(creature);
+                }
+            }
+        }
+    }
+
+    // ---- 反击：一组可包含 1 / 3 / 4 次独立剑击，每一击各自等待命中后由回调结算 ----
+
+    /// <summary>
+    /// 播放一组反击剑技：totalHits = 1（基础 attack_b）/ 3（attack_b → spell02 → spell）/ 4（+ fsm_attack_ex）。
+    /// 每一击：播放该段 → 等待该段命中时点 → 调用 onHit(hitIndex) 结算这一击的独立伤害 → 等该段播完。
+    /// onHit 返回 false 表示停止（目标已死亡/自身死亡等），剩余击不再播放也不再造成伤害。
+    /// 整组期间只保留一段动画在播（后一段只在前一段结束后开始），不会重叠或覆盖。
+    /// onHit 在动画异常时仍会被依次调用（保证伤害不丢、不永久等待）。
+    /// </summary>
+    public static async Task PerformCounterAsync(Creature? creature, Creature? target, int totalHits, Func<int, Task<bool>>? onHit)
+    {
+        if (onHit == null)
+        {
+            return;
+        }
+        if (totalHits < 1)
+        {
+            totalHits = 1;
+        }
+        if (totalHits > 4)
+        {
+            totalHits = 4;
+        }
+        if (creature == null)
+        {
+            for (int i = 0; i < totalHits; i++)
+            {
+                if (!await onHit(i))
+                {
+                    break;
+                }
+            }
+            return;
+        }
+        State state = Of(creature);
+        if (state.PlayingNoble || IsInstant() || GetSprite(creature) == null)
+        {
+            for (int i = 0; i < totalHits; i++)
+            {
+                if (!creature.IsAlive)
+                {
+                    break;
+                }
+                if (!await onHit(i))
+                {
+                    break;
+                }
+            }
+            return;
+        }
+        int seq = ++state.SequenceToken;
+        bool controlled = true;
+        try
+        {
+            BeginLunge(creature, target, ArtoriaClips.CounterDuration(totalHits));
+            Trace($"COUNTER-START hits={totalHits} target={DescribeCreature(target)} duration={ArtoriaClips.CounterDuration(totalHits):0.###}");
+            for (int i = 0; i < totalHits; i++)
+            {
+                if (!creature.IsAlive)
+                {
+                    break;
+                }
+                ClipSpec clip = ArtoriaClips.CounterClip(i, totalHits);
+                (AnimRun run, bool reached) = await PlayToHitAsync(creature, clip);
+                controlled = !run.Interrupted;
+                Trace($"COUNTER-HIT hits={totalHits} hit={i + 1} clip={clip.Clip} reached={reached} runLive={run.Live}");
+                bool continueNext = await onHit(i);
+                if (reached)
+                {
+                    bool ended = await WaitEndAsync(creature, run);
+                    controlled = !run.Interrupted;
+                    Trace($"COUNTER-END hit={i + 1} clip={clip.Clip} ended={ended} interrupted={run.Interrupted} stalled={run.Stalled}");
+                }
+                if (!reached && run.Interrupted)
+                {
+                    // 当前片段被外部动画打断：后续击不再依赖动画，直接由 onHit 结算（不等待、不覆盖外部动画）。
+                    for (int j = i + 1; j < totalHits && continueNext; j++)
+                    {
+                        if (!creature.IsAlive)
+                        {
+                            break;
+                        }
+                        Trace($"COUNTER-HIT-FALLBACK hit={j + 1}");
+                        continueNext = await onHit(j);
+                    }
+                    break;
+                }
+                if (!continueNext)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            if (state.SequenceToken == seq)
+            {
+                CancelLunge(creature);
+                if (controlled)
+                {
+                    state.CurrentClip = null;
+                    BackToIdle(creature);
+                }
+            }
+        }
+    }
+
+    // ---- 宝具：完整 17.5s NP_actor，伤害在 12.2s 的 FGO 结算事件节点结算 ----
+
+    /// <summary>
+    /// 完整播放 NP_actor（17.5 秒）：在动画真正到达伤害节点（12.2s，FGO 原始 Damage 事件时点）时调用 onHit；
+    /// 继续等待到 17.5 秒收招演出结束才返回；结束后回 stand 待机。onHit 保证恰好调用一次（动画缺失/被中断时立即补调用）。
+    /// 演出期间由 ArtoriaNoblePatch 挂起战斗结束判定、由前缀拦截其它动画触发覆盖宝具（见 ShouldSwallowTrigger）。
+    /// 返回 true 表示 17.5 秒演出完整播完；false 表示跳过/中断/超时（调用方仍已完成 onHit）。
+    /// </summary>
+    public static async Task<bool> PlayNobleAsync(Creature? creature, Func<Task>? onHit)
+    {
+        if (onHit == null)
+        {
+            return false;
+        }
+        if (creature == null)
+        {
+            await onHit();
+            return false;
+        }
+        State state = Of(creature);
+        ClipSpec spec = ArtoriaClips.Noble;
+        int token = ++state.NobleToken;
+        state.PlayingNoble = true;
+        RegisterNoble(creature);
+        bool hitDone = false;
+        bool completed = false;
+        try
+        {
+            bool hasVisual = !IsInstant() && GetSprite(creature) != null;
+            Trace($"NOBLE-START visual={hasVisual} token={token}");
+            if (hasVisual)
+            {
+                AnimRun run = StartClip(creature, spec);
+                if (run.Live)
+                {
+                    bool reached = await WaitCoreAsync(creature, run, spec.HitSeconds, null, token);
+                    Trace($"NOBLE-HITPOINT reached={reached} live={run.Live} stalled={run.Stalled} interrupted={run.Interrupted}");
+                }
+            }
+            if (!hitDone)
+            {
+                hitDone = true;
+                Trace("NOBLE-DAMAGE-NODE onHit");
+                await onHit();
+            }
+            if (hasVisual && state.NobleToken == token && state.PlayingNoble)
+            {
+                AnimRun? run = state.CurrentClip;
+                if (run != null && run.Live)
+                {
+                    completed = await WaitCoreAsync(creature, run, spec.Duration, null, token);
+                    Trace($"NOBLE-COMPLETE reachedEnd={completed} interrupted={run.Interrupted} stalled={run.Stalled} tokenNow={state.NobleToken}");
+                }
+            }
+        }
+        finally
+        {
+            if (!hitDone)
+            {
+                hitDone = true;
+                await onHit();
+            }
+            UnregisterNoble(creature);
+            if (state.NobleToken == token)
             {
                 state.PlayingNoble = false;
-                return;
+                state.NobleToken++;
+                Trace($"NOBLE-END completed={completed}");
+                if (creature.IsAlive)
+                {
+                    state.CurrentClip = null;
+                    BackToIdle(creature);
+                }
             }
-            // 完整演出（17.5 秒）结束后清除「演出中」标记并回到 stand 待机循环。
-            // 不再使用旧的 2.4 秒截断：NP_actor 的后续动作（举剑蓄力 → 后倾解放 → 收招）会完整播放。
-            SceneTreeTimer timer = tree.CreateTimer(NobleFullSeconds);
-            timer.Timeout += () =>
+        }
+        return completed;
+    }
+
+    // ---- 外部触发 / 宝具保护（由 ArtoriaDeathPatch 的 Harmony Prefix/Postfix 调用）----
+
+    /// <summary>
+    /// Harmony Prefix（NCreature.SetAnimationTrigger 之前）：宝具演出进行中时吞掉除 Dead / 宝具自身触发之外的所有动画触发，
+    /// 避免受击、普通技能（Cast/PowerUp/自定义 spell/spell02）或攻击动画覆盖 NP_actor。只对挂载 Saber Spine 的角色生效。
+    /// </summary>
+    public static bool ShouldSwallowTrigger(NCreature? node, string trigger)
+    {
+        try
+        {
+            if (node == null || trigger == "Dead" || trigger == TriggerNoble)
             {
-                try
-                {
-                    if (state.NobleToken != token)
-                    {
-                        return; // 演出已被受击/死亡/其它动作打断，或已开始新一次宝具演出。
-                    }
-                    state.PlayingNoble = false;
-                    if (GodotObject.IsInstanceValid(node) && node.IsInsideTree())
-                    {
-                        node.SetAnimationTrigger(TriggerIdle);
-                    }
-                }
-                catch
-                {
-                    // 忽略计时器回调时的状态异常。
-                }
-            };
+                return false;
+            }
+            Creature? creature = node.Entity;
+            if (creature == null)
+            {
+                return false;
+            }
+            State state = Of(creature);
+            if (!state.PlayingNoble)
+            {
+                return false;
+            }
+            if (FindSaberNode(creature) == null)
+            {
+                return false;
+            }
+            Trace($"SWALLOW-TRIGGER trigger={trigger}");
+            return true;
         }
         catch
         {
-            // 表现层失败不得影响战斗结算。
+            return false;
         }
-    }
-
-    /// <summary>
-    /// 一次实际反击完成后的剑技表现：三连击；风王结界++ 已生效时追加第四击（四连击）。纯表现，不计入任何触发次数。
-    /// target 为这次反击实际打到的敌人（集火目标或攻击者），立绘在整段剑技期间靠近该敌人，收招时回到原位。
-    /// </summary>
-    public static void PlayCounter(Creature? creature, Creature? target = null)
-    {
-        if (creature == null)
-        {
-            return;
-        }
-        State state = Of(creature);
-        bool ex = state.WindBlessed;
-        Creature? tgt = target ?? ResolveAttackTarget(creature, state);
-        BeginLunge(creature, tgt, ex ? Counter4LungeSpan : Counter3LungeSpan);
-        Play(creature, ex ? TriggerCounterEx : TriggerCounter);
-    }
-
-    /// <summary>反击架势++ 回合结束的终结伤害表现（fsm_attack_ex），靠近最近的存活敌人施放。</summary>
-    public static void PlayCounterFinish(Creature? creature)
-    {
-        if (creature == null)
-        {
-            return;
-        }
-        State state = Of(creature);
-        Creature? target = ResolveAttackTarget(creature, state);
-        BeginLunge(creature, target, HeavyLungeSpan);
-        Play(creature, TriggerHeavy);
     }
 
     /// <summary>
     /// 由 ArtoriaDeathPatch 在每次 NCreature.SetAnimationTrigger 之后调用：
-    /// 遇到非攻击型触发（Idle/Hit/Dead/Revive/Cast/PowerUp/自定义技能等）时取消攻击位移并把立绘归位，
-    /// 同时清除宝具「演出中」标记；攻击型触发（Attack / 反击 / 重击）的位移由对应的动画分支或 PlayCounter 自己启动。
-    /// 只对挂载了 Saber Spine 的角色生效。
+    ///  · Dead / Revive 等真正的终止：清除宝具状态、终止任何正在等待的演出并取消位移（死亡补间随后自行设置倒下位置）。
+    ///  · 宝具演出期间：不清理（普通触发已被 ShouldSwallowTrigger 拦截）。
+    ///  · 其它普通触发（Idle/Hit/Cast/PowerUp/自定义技能等）：取消位移、把立绘归位；正在等待的片段会因轨道名改变而自行中断。
+    /// 攻击型触发的位移由 ArtoriaAnimator 条件分支或本类驱动。
     /// </summary>
     public static void NotifyExternalTrigger(NCreature node, string trigger)
     {
@@ -250,21 +542,28 @@ public static class ArtoriaAnim
             {
                 return;
             }
-            if (trigger == "Attack" || trigger == TriggerCounter || trigger == TriggerCounterEx || trigger == TriggerHeavy)
-            {
-                // 攻击类：位移在动画状态机条件分支或 PlayCounter/PlayCounterFinish 中启动，此处不动。
-                return;
-            }
             State state = Of(creature);
-            if (trigger == TriggerNoble)
+            if (trigger == "Dead")
             {
-                // 宝具演出刚开始：PlayingNoble 已由 PlayNoble 设置，保留标记，仅确保不在位移途中。
+                state.PlayingNoble = false;
+                state.NobleToken++;
+                state.SequenceToken++;
+                state.CurrentClip = null;
                 CancelLunge(creature);
                 return;
             }
-            // 其他任何触发都会替换/打断当前动画：取消宝具标记与残留位移。
-            state.NobleToken++;
-            state.PlayingNoble = false;
+            if (state.PlayingNoble)
+            {
+                // 宝具演出进行中：普通动画已被吞掉；此处不清演出状态，由 PlayNobleAsync 自己收尾。
+                return;
+            }
+            if (trigger == "Attack" || trigger == TriggerCounter || trigger == TriggerCounterEx || trigger == TriggerHeavy)
+            {
+                // 攻击类：位移由 ArtoriaAnimator 条件分支或 PlayCounter/PerformAttack 驱动，此处不动。
+                return;
+            }
+            // 其它任何触发都会替换/打断当前动画：清掉当前直控片段标记并取消残留位移。
+            state.CurrentClip = null;
             CancelLunge(creature);
         }
         catch
@@ -273,11 +572,11 @@ public static class ArtoriaAnim
         }
     }
 
-    // ---- 供 ArtoriaAnimator 的条件分支使用 ----
+    // ---- 供 ArtoriaAnimator 条件分支使用的兼容 fallback ----
 
-    internal static bool IsPlayingNoble(Creature creature) => Of(creature).PlayingNoble;
+    internal static bool IsPlayingNobleForAnimator(Creature creature) => Of(creature).PlayingNoble;
 
-    /// <summary>Attack 触发：若本次是风王铁槌（记录了强力剑击请求）则改用 fsm_attack_ex 并靠近目标；返回 true 表示选这个分支。</summary>
+    /// <summary>Attack 触发（Animator fallback）：风王铁槌请求 → fsm_attack_ex 并靠近目标。</summary>
     internal static bool ConsumeHeavyAttack(Creature creature)
     {
         State state = Of(creature);
@@ -295,7 +594,7 @@ public static class ArtoriaAnim
         return true;
     }
 
-    /// <summary>Attack 触发（默认 attack_b）：宝具演出期间返回 false（不覆盖宝具）；否则靠近目标后播放普通剑击。</summary>
+    /// <summary>Attack 触发（Animator fallback）：宝具演出期间返回 false（不覆盖宝具）；否则靠近目标后播放普通剑击。</summary>
     internal static bool TryDefaultAttack(Creature creature)
     {
         State state = Of(creature);
@@ -311,10 +610,35 @@ public static class ArtoriaAnim
     {
         State state = Of(creature);
         Creature? target = ResolveAttackTarget(creature, state);
-        BeginLunge(creature, target, heavy ? HeavyLungeSpan : AttackLungeSpan);
+        BeginLunge(creature, target, heavy ? ArtoriaClips.AttackEx.Duration : ArtoriaClips.Attack.Duration);
     }
 
-    // ---- 位移实现（纯表现）----
+    // ---- Spine 直控：启动片段 / 等待命中 / 等待结束 ----
+
+    private static bool IsInstant()
+    {
+        try
+        {
+            return SaveManager.Instance?.PrefsSave?.FastMode == FastModeType.Instant;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsNodeUsable(MegaSprite sprite)
+    {
+        try
+        {
+            GodotObject bound = sprite.BoundObject;
+            return GodotObject.IsInstanceValid(bound) && bound is Node node && node.IsInsideTree();
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private static Node2D? FindSaberNode(Creature creature)
     {
@@ -333,9 +657,300 @@ public static class ArtoriaAnim
         }
     }
 
+    /// <summary>取（并缓存）Saber SpineSprite 的 MegaSprite 包装；第一次成功时订阅 animation_event（ATTACK_HIT 计数）。</summary>
+    private static MegaSprite? GetSprite(Creature creature)
+    {
+        try
+        {
+            State state = Of(creature);
+            if (state.Sprite != null && IsNodeUsable(state.Sprite))
+            {
+                return state.Sprite;
+            }
+            state.Sprite = null;
+            state.EventHooked = false;
+            NCreature? node = creature.GetCreatureNode();
+            if (node == null || node.Visuals == null)
+            {
+                return null;
+            }
+            Node2D? sabre = node.Visuals.FindChild(SaberNodeName, true, false) as Node2D;
+            if (sabre == null || !GodotObject.IsInstanceValid(sabre) || !sabre.IsInsideTree())
+            {
+                return null;
+            }
+            var sprite = new MegaSprite((Variant)sabre);
+            state.Sprite = sprite;
+            if (!state.EventHooked)
+            {
+                state.EventHooked = true;
+                try
+                {
+                    sprite.ConnectAnimationEvent(Callable.From<GodotObject, GodotObject, GodotObject, GodotObject>(
+                        (_, _, _, spineEvent) => OnSpineAnimationEvent(creature, spineEvent)));
+                }
+                catch
+                {
+                    // 事件订阅失败时仍可凭轨道时间轴等待命中。
+                }
+            }
+            return sprite;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void OnSpineAnimationEvent(Creature creature, GodotObject spineEvent)
+    {
+        try
+        {
+            if (spineEvent == null || !GodotObject.IsInstanceValid(spineEvent))
+            {
+                return;
+            }
+            string eventName = new MegaEvent(spineEvent).GetData().GetEventName();
+            State state = Of(creature);
+            state.LastEventName = eventName;
+            state.EventsTotal++;
+            if (eventName == ArtoriaClips.EventAttackHit)
+            {
+                state.AttackHitEvents++;
+            }
+            if (eventName == ArtoriaClips.EventAttackHit || eventName == "ATTACK_START" || eventName == "ATTACK_END")
+            {
+                Trace($"SPINE-EVENT {eventName} count={state.AttackHitEvents}");
+            }
+        }
+        catch
+        {
+            // 事件回调解码失败忽略。
+        }
+    }
+
+    /// <summary>启动一个 Spine 片段（不循环、1x 速度）并记录事件基线。</summary>
+    private static AnimRun StartClip(Creature creature, ClipSpec spec)
+    {
+        State state = Of(creature);
+        int token = ++state.ClipToken;
+        var run = new AnimRun { Spec = spec, Token = token };
+        if (IsInstant())
+        {
+            run.Skipped = true;
+            return run;
+        }
+        MegaSprite? sprite = GetSprite(creature);
+        MegaAnimationState? st = sprite?.TryGetAnimationState();
+        if (st == null)
+        {
+            run.NoVisual = true;
+            return run;
+        }
+        try
+        {
+            st.SetAnimation(spec.Clip, false, 0);
+            using (MegaTrackEntry? cur = st.GetCurrent(0))
+            {
+                if (cur != null)
+                {
+                    cur.SetTimeScale(1f);
+                }
+            }
+            run.EventBase = state.AttackHitEvents;
+            run.Live = true;
+            state.CurrentClip = run;
+        }
+        catch
+        {
+            run.NoVisual = true;
+            run.Live = false;
+        }
+        return run;
+    }
+
+    private static async Task<(AnimRun run, bool reached)> PlayToHitAsync(Creature creature, ClipSpec spec)
+    {
+        AnimRun run = StartClip(creature, spec);
+        if (!run.Live)
+        {
+            return (run, false);
+        }
+        bool reached = await WaitCoreAsync(creature, run, spec.HitSeconds, spec.HitEvent, 0);
+        return (run, reached);
+    }
+
+    private static async Task<bool> WaitEndAsync(Creature creature, AnimRun run)
+    {
+        if (!run.Live)
+        {
+            return false;
+        }
+        return await WaitCoreAsync(creature, run, run.Spec.Duration, null, 0);
+    }
+
     /// <summary>
-    /// 决定这次攻击该靠近哪个敌人：优先用攻击牌通过 SetAttackTarget 记录的目标（仍存活且未过期），
-    /// 否则取距离阿尔托莉雅最近的存活敌人。
+    /// 等待当前片段到达 targetSeconds（或先收到 hitEvent 事件 / 轨道完成）。时间基准为 Spine 轨道自身时间。
+    /// 返回 true 表示到达；false 表示跳过/无动画/被打断/停滞/死亡/战斗结束（调用方应继续结算，不可再等待）。
+    /// </summary>
+    private static async Task<bool> WaitCoreAsync(Creature creature, AnimRun run, float targetSeconds, string? hitEvent, int nobleToken)
+    {
+        State state = Of(creature);
+        MegaSprite? sprite = GetSprite(creature);
+        SceneTree? tree = (sprite?.BoundObject as Node)?.GetTree();
+        if (sprite == null || tree == null)
+        {
+            run.Live = false;
+            run.NoVisual = true;
+            return false;
+        }
+        ulong now = Time.GetTicksMsec();
+        ulong lastNow = now;
+        ulong lastProgress = now;
+        ulong activeMs = 0;
+        double lastT = -1;
+        double hardLimitMs = Math.Max(4000.0, targetSeconds * 3000.0 + 4000.0);
+        while (true)
+        {
+            if (nobleToken != 0 && (state.NobleToken != nobleToken || !state.PlayingNoble))
+            {
+                run.Live = false;
+                run.Interrupted = true;
+                return false;
+            }
+            if (!creature.IsAlive || !CombatManager.Instance.IsInProgress)
+            {
+                run.Live = false;
+                run.Interrupted = true;
+                return false;
+            }
+            if (state.CurrentClip != run)
+            {
+                run.Live = false;
+                run.Interrupted = true;
+                return false;
+            }
+            if (!IsNodeUsable(sprite))
+            {
+                run.Live = false;
+                run.Interrupted = true;
+                return false;
+            }
+            double t;
+            try
+            {
+                MegaAnimationState? st = sprite.TryGetAnimationState();
+                if (st == null)
+                {
+                    run.Live = false;
+                    run.Interrupted = true;
+                    return false;
+                }
+                using (MegaTrackEntry? cur = st.GetCurrent(0))
+                {
+                    if (cur == null)
+                    {
+                        run.Live = false;
+                        run.Interrupted = true;
+                        return false;
+                    }
+                    string name = cur.GetAnimationName();
+                    t = cur.GetTrackTime();
+                    if (!string.Equals(name, run.Spec.Clip, StringComparison.Ordinal))
+                    {
+                        // 被别的动画（受击 / 外部触发）覆盖：本片段已被打断。
+                        run.Live = false;
+                        run.Interrupted = true;
+                        Trace($"WAIT-INTERRUPTED expect={run.Spec.Clip} got={name} t={t:0.###}");
+                        return false;
+                    }
+                    bool reached = t >= (double)targetSeconds - 0.0005 || cur.IsComplete();
+                    if (!reached && hitEvent != null && state.AttackHitEvents > run.EventBase)
+                    {
+                        reached = true; // Spine animation_event（ATTACK_HIT）优先
+                    }
+                    if (reached)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                run.Live = false;
+                run.Interrupted = true;
+                return false;
+            }
+            now = Time.GetTicksMsec();
+            bool paused = tree.Paused || CombatManager.Instance.IsPaused;
+            if (!paused)
+            {
+                activeMs += now - lastNow;
+                if (t > lastT + 0.0005)
+                {
+                    lastT = t;
+                    lastProgress = now;
+                }
+                if (now - lastProgress > StallLimitMs || activeMs > (ulong)hardLimitMs)
+                {
+                    // 轨道时间长时间不推进（动画回调/节点更新异常）或活跃等待超限：立即放弃等待，由调用方结算，避免卡死。
+                    run.Live = false;
+                    run.Stalled = true;
+                    if (state.CurrentClip == run)
+                    {
+                        state.CurrentClip = null;
+                    }
+                    Trace($"WAIT-STALL clip={run.Spec.Clip} target={targetSeconds:0.###} t={t:0.###} activeMs={activeMs}");
+                    return false;
+                }
+            }
+            lastNow = now;
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    private static void BackToIdle(Creature creature)
+    {
+        try
+        {
+            State state = Of(creature);
+            if (state.PlayingNoble)
+            {
+                return;
+            }
+            MegaSprite? sprite = GetSprite(creature);
+            MegaAnimationState? st = sprite?.TryGetAnimationState();
+            if (st != null)
+            {
+                st.SetAnimation(SaberSpine.Idle, true, 0);
+            }
+        }
+        catch
+        {
+            // 节点销毁时忽略。
+        }
+    }
+
+    private static string DescribeCreature(Creature? creature)
+    {
+        if (creature == null)
+        {
+            return "-";
+        }
+        try
+        {
+            return creature.Monster?.Id.Entry ?? (creature.IsPlayer ? "PLAYER" : "?");
+        }
+        catch
+        {
+            return "?";
+        }
+    }
+
+    // ---- 位移实现（纯表现）----
+
+    /// <summary>
+    /// 决定这次攻击该靠近哪个敌人：优先用 SetAttackTarget 记录的目标（仍存活且未过期），否则取最近的存活敌人。
     /// </summary>
     private static Creature? ResolveAttackTarget(Creature creature, State state)
     {
@@ -478,6 +1093,24 @@ public static class ArtoriaAnim
         catch
         {
             // 节点销毁时忽略。
+        }
+    }
+
+    /// <summary>测试状态输出：当前演出/事件计数摘要（仅供 artoria state 调试，不影响规则）。</summary>
+    public static string Describe(Creature? creature)
+    {
+        if (creature == null)
+        {
+            return "-";
+        }
+        try
+        {
+            State s = Of(creature);
+            return $"noble={s.PlayingNoble},clip={s.CurrentClip?.Spec.Clip ?? "-"},hitEvents={s.AttackHitEvents},events={s.EventsTotal},lastEvent={s.LastEventName},tokens={{n:{s.NobleToken},c:{s.ClipToken},s:{s.SequenceToken}}},nobleActive={_nobleActive}";
+        }
+        catch
+        {
+            return "ERR";
         }
     }
 }

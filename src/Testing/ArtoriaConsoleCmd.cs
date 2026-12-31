@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using Artoria.Relics;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.DevConsole;
 using MegaCrit.Sts2.Core.DevConsole.ConsoleCommands;
@@ -42,7 +44,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | revive | restsmith | restheal";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | revive | restsmith | restheal";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -64,6 +66,121 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             {
                 case "state":
                     return new CmdResult(true, StateLine(me));
+
+                case "phase":
+                {
+                    // 统一反击阶段 / 动画驱动的调试摘要（请求组数、独立伤害次数、队列、演出状态、Spine 事件计数）。
+                    return new CmdResult(true, "ARTORIA_PHASE " + CounterPhase.Describe(me.Creature) + " anim={" + ArtoriaAnim.Describe(me.Creature) + "}");
+                }
+
+                case "phaserun":
+                {
+                    // 测试用：在当前（玩家）回合内立即运行统一反击阶段，处理此前由 enemyattack/allyattack 收集的请求。
+                    // 真实流程中阶段由敌方回合结束的 Hook.AfterSideTurnEnd 触发（见 CounterPower/CounterStancePower 等）。
+                    Task tR = CounterPhase.RunIfNeededAsync(new BlockingPlayerChoiceContext(), me.Creature);
+                    return new CmdResult(tR, true, "ARTORIA_PHASERUN " + CounterPhase.Describe(me.Creature));
+                }
+
+                case "phaserunbg":
+                {
+                    // 测试用（窗口截图）：启动统一反击阶段但不让 ScenarioRunner 等待其 Task，
+                    // 这样随后的 wait/screenshot 命令能在剑击动画播放期间抓帧。
+                    Task tBg = CounterPhase.RunIfNeededAsync(new BlockingPlayerChoiceContext(), me.Creature);
+                    _ = tBg.ContinueWith(t =>
+                    {
+                        if (t.IsFaulted)
+                        {
+                            ModEntry.Logger.Info("[ArtoriaPhase] phaserunbg faulted: " + t.Exception);
+                        }
+                    }, TaskScheduler.Default);
+                    return new CmdResult(true, "ARTORIA_PHASERUNBG started " + CounterPhase.Describe(me.Creature));
+                }
+
+                case "phasereset":
+                {
+                    // 测试用：仅清「本回合阶段已完成」标记与队列（不影响正常规则；正常玩法不会执行）。
+                    CounterPhase.DebugResetForTest(me.Creature);
+                    return new CmdResult(true, "ARTORIA_PHASERESET " + CounterPhase.Describe(me.Creature));
+                }
+
+                case "nextturn":
+                {
+                    // 测试用：模拟“新的敌方回合开始”——清空每个敌人的本回合反击组数计数并开启新一轮请求收集。
+                    // 不改变玩家回合数/能量/手牌/敌人意图（正常玩法由 CounterPower.AfterSideTurnStart(Enemy) 做同样的事）。
+                    if (me.Creature.Powers.OfType<CounterPower>().Any())
+                    {
+                        foreach (CounterPower cp in me.Creature.Powers.OfType<CounterPower>())
+                        {
+                            cp.ResetUsedForTest();
+                        }
+                        CounterPhase.NotifyEnemyTurnStarted(me.Creature);
+                    }
+                    return new CmdResult(true, "ARTORIA_NEXTTURN " + CounterPhase.Describe(me.Creature));
+                }
+
+                case "clearblock":
+                {
+                    // 测试用：把玩家的格挡清零（脱离危险值以精确验证反击每击数值；正常玩法不会执行）。
+                    int had = me.Creature.Block;
+                    Task tB = CreatureCmd.LoseBlock(new BlockingPlayerChoiceContext(), me.Creature, (decimal)had, me.Creature);
+                    return new CmdResult(tB, true, $"ARTORIA_CLEARBLOCK from={had} to={me.Creature.Block}");
+                }
+
+                case "trigger":
+                {
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria trigger <triggerName>");
+                    }
+                    // 测试用：直接对角色节点调用原版 SetAnimationTrigger（模拟受击/Hit、Cast、自定义技能等外部动画触发），
+                    // 用于验证宝具演出期间 ShouldSwallowTrigger 会拦下它们而不覆盖 NP_actor。
+                    me.Creature.GetCreatureNode()?.SetAnimationTrigger(args[1]);
+                    return new CmdResult(true, $"ARTORIA_TRIGGER trigger={args[1]}");
+                }
+
+                case "allyattack":
+                {
+                    if (args.Length < 5)
+                    {
+                        return new CmdResult(false, "usage: artoria allyattack <dmg> <enemyIdx> <allyIdx> <hits>");
+                    }
+                    int dmg = int.Parse(args[1]);
+                    int idx = int.Parse(args[2]);
+                    int allyIdx = int.Parse(args[3]);
+                    int hits = int.Parse(args[4]);
+                    ICombatState? csA = me.Creature.CombatState;
+                    if (csA == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> enemiesA = csA.Enemies.Where(e => e.IsAlive).ToList();
+                    if (idx < 0 || idx >= enemiesA.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad enemy index {idx}; alive={enemiesA.Count}");
+                    }
+                    Creature enemyA = enemiesA[idx];
+                    if (enemyA.Monster == null)
+                    {
+                        return new CmdResult(false, "ARTORIA enemy has no monster model");
+                    }
+                    List<Creature> alliesA = csA.Creatures.Where(x => x.Side == me.Creature.Side && x != me.Creature && x.IsAlive).ToList();
+                    if (allyIdx < 0 || allyIdx >= alliesA.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad ally index {allyIdx}; allies={alliesA.Count}");
+                    }
+                    // 真实 AttackCommand 只以该盟友为目标（多段 WithHitCount），用于验证王之守护（仅盟友受击）只记录一组请求。
+                    // FromMonster 会预设「全体对手」目标而无法再 Targeting 单个盟友，所以这里用反射设置 Attacker 与私有 _sourceType=Monster(2)。
+                    AttackCommand cmdA = new AttackCommand((decimal)dmg);
+                    typeof(AttackCommand).GetProperty(nameof(AttackCommand.Attacker))?.SetValue(cmdA, enemyA);
+                    var sourceField = typeof(AttackCommand).GetField("_sourceType", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    if (sourceField != null)
+                    {
+                        sourceField.SetValue(cmdA, Enum.ToObject(sourceField.FieldType, 2));
+                    }
+                    cmdA.WithHitCount(hits).Targeting(alliesA[allyIdx]);
+                    Task tA = cmdA.Execute(null);
+                    return new CmdResult(tA, true, $"ARTORIA_ALLYATTACK enemy={enemyA.Monster?.Id.Entry} ally={alliesA[allyIdx].Monster?.Id.Entry ?? "ALLY"} dmg={dmg} hits={hits}");
+                }
 
                 case "hit":
                 {
@@ -120,6 +237,40 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         .WithHitCount(hits)
                         .Execute(null);
                     return new CmdResult(t, true, $"ARTORIA_ENEMYATTACK enemy={enemy.Monster?.Id.Entry} dmg={dmg} hits={hits}");
+                }
+
+                case "enemyattackall":
+                {
+                    if (args.Length < 4)
+                    {
+                        return new CmdResult(false, "usage: artoria enemyattackall <dmg> <enemyIdx> <hits>");
+                    }
+                    int dmgAll = int.Parse(args[1]);
+                    int idxAll = int.Parse(args[2]);
+                    int hitsAll = int.Parse(args[3]);
+                    ICombatState? csAll = me.Creature.CombatState;
+                    if (csAll == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> enemiesAll = csAll.Enemies.Where(e => e.IsAlive).ToList();
+                    if (idxAll < 0 || idxAll >= enemiesAll.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad enemy index {idxAll}; alive={enemiesAll.Count}");
+                    }
+                    Creature enemyAll = enemiesAll[idxAll];
+                    // 真实 AttackCommand：目标 = 攻击者的全部对手（GetOpponentsOf → 玩家侧全体，含通过 artoria ally 加入的盟友）。
+                    // FromMonster 的 _sourceType=Monster 只选 PlayerCreatures（不含盟友），所以这里用反射设置 Attacker、_sourceType=None(0)。
+                    AttackCommand cmdAll = new AttackCommand((decimal)dmgAll);
+                    typeof(AttackCommand).GetProperty(nameof(AttackCommand.Attacker))?.SetValue(cmdAll, enemyAll);
+                    var sourceFieldAll = typeof(AttackCommand).GetField("_sourceType", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    if (sourceFieldAll != null)
+                    {
+                        sourceFieldAll.SetValue(cmdAll, Enum.ToObject(sourceFieldAll.FieldType, 0));
+                    }
+                    cmdAll.WithHitCount(hitsAll).TargetingAllOpponents(csAll);
+                    Task tAll = cmdAll.Execute(null);
+                    return new CmdResult(tAll, true, $"ARTORIA_ENEMYATTACKALL enemy={enemyAll.Monster?.Id.Entry} dmg={dmgAll} hits={hitsAll}");
                 }
 
                 case "kill":
@@ -247,6 +398,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         ModelDb.Power<CounterStancePower>(),
                         ModelDb.Power<GlowPower>(),
                         ModelDb.Power<InsightGuardPower>(),
+                        ModelDb.Power<InvisibleAirPower>(),
                         ModelDb.Power<KingsGuardPower>(),
                         ModelDb.Power<ManaBurstAuraPower>(),
                         ModelDb.Power<ManaBurstStrengthPower>(),
@@ -382,6 +534,8 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
         Creature c = me.Creature;
         sb.Append($"char={me.Character.Id.Entry} hp={c.CurrentHp}/{c.MaxHp} block={c.Block} energy={(me.PlayerCombatState?.Energy ?? -1)} ");
         sb.Append("powers=[" + DumpPowers(c) + "] ");
+        sb.Append(CounterPhase.Describe(c) + " ");
+        sb.Append("anim={" + ArtoriaAnim.Describe(c) + "} ");
         sb.Append("relics=[" + string.Join(",", me.Relics.Select(r => r.Id.Entry)) + "] ");
         foreach (AvalonRelic a in me.Relics.OfType<AvalonRelic>())
         {
@@ -431,6 +585,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
         => string.Join(",", c.Powers.Select(p => $"{p.Id.Entry}:{p.Amount}"
             + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled},focus={(cp.FocusTarget == null ? "-" : cp.FocusTarget.Monster?.Id.Entry + ":" + cp.FocusTarget.CurrentHp)},focusStages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus},used={cp.UsedCountText()}}}" : "")
             + (p is CounterStancePower sp ? $"{{retaliates={sp.RetaliateCount},finish={sp.FinishPerTrigger}}}" : "")
+            + (p is InvisibleAirPower ip ? $"{{level={ip.BestLevel},hits={ip.Hits}}}" : "")
             + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")));
 
     private static string OneLine(string s) => (s ?? "").Replace("\r", "").Replace("\n", " / ");

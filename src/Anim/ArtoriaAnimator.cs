@@ -10,10 +10,11 @@ namespace Artoria.Anim;
 ///  - Idle / Relaxed / Revive → stand（循环）
 ///  - Hit → hurt → stand
 ///  - Dead → hurt 停在最后一帧（Saber 没有 die 动画；见 README 说明）
-///  - Attack → attack_b → stand；风王铁槌等 RequestHeavyAttack 时改用 fsm_attack_ex → stand
+///  - Attack → attack_b → stand；风王铁槌等 RequestHeavyAttack 时改用 fsm_attack_ex → stand（兜底分支）
 ///  - Cast → spell → stand；PowerUp → spell02 → stand（原版通用触发）
-///  - 自定义触发：ArtoriaSpell / ArtoriaSpell02 / ArtoriaHeavy / ArtoriaNoble / ArtoriaCounter / ArtoriaCounterEx
-/// 动画只负责显示：所有触发都由现有卡牌/反击/伤害流程同步调用，不 await、不产生伤害或额外反击事件。
+///  - 自定义触发：ArtoriaSpell / ArtoriaSpell02 / ArtoriaHeavy / ArtoriaNoble
+/// 说明：普通攻击/风王铁槌/反击/宝具由 ArtoriaAnim 直接驱动 Spine 动画并按命中时点结算（可等待，见 ArtoriaClips/CounterPhase）；
+/// 这里的分支只服务非攻击技能牌的同步表现，以及别处直接触发 Attack 时的兜底。宝具期间条件返回 false，不覆盖 NP_actor。
 /// </summary>
 internal static class ArtoriaAnimator
 {
@@ -41,10 +42,6 @@ internal static class ArtoriaAnimator
         noble.AddNextState(idle);
         var dead = new AnimState(SaberSpine.Hurt); // 无后继：受伤姿势定格（无 die 动画时的替代）
 
-        // 反击剑技：三连击 = attack_b → spell02 → spell；四连击 = + fsm_attack_ex（仅风王结界++ 已生效时）。
-        AnimState counter3 = Chain(idle, SaberSpine.Attack, SaberSpine.Spell02, SaberSpine.Spell);
-        AnimState counter4 = Chain(idle, SaberSpine.Attack, SaberSpine.Spell02, SaberSpine.Spell, SaberSpine.AttackEx);
-
         var animator = new CreatureAnimator(idle, controller);
         animator.AddAnyState("Idle", idle);
         animator.AddAnyState("Relaxed", idle);
@@ -61,23 +58,6 @@ internal static class ArtoriaAnimator
         animator.AddAnyState(ArtoriaAnim.TriggerSpell02, spell02);
         animator.AddAnyState(ArtoriaAnim.TriggerHeavy, heavy);
         animator.AddAnyState(ArtoriaAnim.TriggerNoble, noble);
-        animator.AddAnyState(ArtoriaAnim.TriggerCounter, counter3);
-        animator.AddAnyState(ArtoriaAnim.TriggerCounterEx, counter4);
         return animator;
-    }
-
-    /// <summary>建立一段按顺序播放、结束后回到 stand 的动画链（由原版 AnimState.AddNextState / CreatureAnimator 排队播放）。</summary>
-    private static AnimState Chain(AnimState idle, params string[] clips)
-    {
-        AnimState first = new AnimState(clips[0]);
-        AnimState previous = first;
-        for (int i = 1; i < clips.Length; i++)
-        {
-            var next = new AnimState(clips[i]);
-            previous.AddNextState(next);
-            previous = next;
-        }
-        previous.AddNextState(idle);
-        return first;
     }
 }

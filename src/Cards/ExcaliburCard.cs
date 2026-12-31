@@ -13,11 +13,19 @@ namespace Artoria.Cards;
 
 /// <summary>
 /// Excalibur 宝具卡（固有遗物 Excalibur 在每场战斗开始时固定加入手牌；使用后立即生成一张新的）。
-/// 费用 2；最低辉光要求 8 点；使用时消耗全部辉光，对所有敌人造成每点辉光 2 点伤害；
-/// 使用后立即生成一张新的 Excalibur 加入手牌（同样具有保留效果）。
-/// 不能触发自身的辉光获取；不足 8 点辉光时不可打出。
-/// 强化（+）：每点辉光的伤害 2 -> 3。
-/// 强化（++）：最低辉光要求 8 -> 6。
+/// 强化方案（2027-01-01 最新确定）：
+///  · 基础：费用 2，每点辉光伤害 2，最低辉光 8；
+///  · +：费用 1，每点辉光伤害 2，最低辉光 8；
+///  · ++：费用 1，每点辉光伤害 3，最低辉光 8（不再降低最低辉光要求）。
+/// 使用时消耗全部辉光，对所有敌人造成每点辉光 X 点伤害；使用后生成一张新的 Excalibur 加入手牌（同样具有保留）。
+///
+/// 演出与结算时序（2027-01-01 重做）：
+///  · ExcaliburCard.OnPlay 现在会 await ArtoriaAnim.PlayNobleAsync，宝具卡牌动作直到完整 NP_actor（17.5 秒）收招结束才完成；
+///  · 在 NP_actor 的伤害节点（动画自身 12.2 秒，来自 FGO 原始 USFGOActorBattleActionEvent(Actor/Damage)）才结算：
+///    消耗全部辉光 → DamageCmd.Attack(FromCard + WithNoAttackerAnim) 对全体敌人结算 → 生成新的 Excalibur；
+///  · 演出期间 ArtoriaNoblePatch 挂起战斗结束判定（即使一击击杀全部敌人也不会提前切场景），
+///    Harmony 前缀吞掉受击/普通技能等动画触发，避免覆盖正在播放的 NP_actor；死亡/节点销毁/战斗结束才终止演出；
+///  · 17.5 秒完整演出播完后回到 stand 待机；无论动画是否异常中断，消耗/伤害/生成新牌都恰好执行一次。
 /// </summary>
 public sealed class ExcaliburCard : ArtoriaCard
 {
@@ -61,14 +69,19 @@ public sealed class ExcaliburCard : ArtoriaCard
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         var player = Owner;
-        var combatState = player.Creature.CombatState;
+        if (player == null)
+        {
+            return;
+        }
+        var me = player.Creature;
+        var combatState = me.CombatState;
         if (combatState == null)
         {
             return;
         }
 
         int need = (int)DynamicVars["GlowCost"].BaseValue;
-        int glow = GlowPower.GetAmount(player.Creature);
+        int glow = GlowPower.GetAmount(me);
         if (glow < need)
         {
             return;
@@ -77,34 +90,38 @@ public sealed class ExcaliburCard : ArtoriaCard
         int perGlow = (int)DynamicVars["DamagePerGlow"].BaseValue;
         int damage = glow * perGlow;
 
-        // 表现层：宝具解放 NP_actor（约 2.4 秒后切回 stand）；只切换动画，不改伤害/辉光/生成新牌的逻辑。
-        ArtoriaAnim.PlayNoble(player.Creature);
-
-        // 使用：消耗全部辉光。
-        await PowerCmd.Remove<GlowPower>(player.Creature);
-
-        if (damage > 0)
+        // 完整的异步宝具演出：等待 NP_actor 到伤害节点（12.2s）→ 结算 → 等到 17.5s 收招播完 → 回待机。
+        // onHit 只在命中节点调用一次；即使动画缺失/被中断，PlayNobleAsync 也保证恰好调用一次，不会丢失宝具效果。
+        await ArtoriaAnim.PlayNobleAsync(me, async () =>
         {
-            await DamageCmd.Attack((decimal)damage)
-                .FromCard(this, cardPlay)
-                .TargetingAllOpponents(combatState)
-                .Execute(choiceContext);
-        }
+            // 消耗全部辉光（清除整个 GlowPower，一次性清空全部层数）。
+            await PowerCmd.Remove<GlowPower>(me);
 
-        // 使用后立即生成一张新的 Excalibur 进入手牌（保留效果由卡牌自身关键字提供）。
-        CardModel regenerated = combatState.CreateCard<ExcaliburCard>(player);
-        await CardPileCmd.AddGeneratedCardToCombat(regenerated, PileType.Hand, player, CardPilePosition.Top);
+            // 伤害在命中时点通过 AttackCommand 结算（吃力量/易伤等原生修正），但动画由上面的 NP_actor 演出负责，不再触发默认 Attack 动画。
+            if (damage > 0)
+            {
+                await DamageCmd.Attack((decimal)damage)
+                    .FromCard(this, cardPlay)
+                    .WithNoAttackerAnim()
+                    .TargetingAllOpponents(combatState)
+                    .Execute(choiceContext);
+            }
+
+            // 使用后在命中时点立即生成一张新的 Excalibur 进入手牌（保留效果由卡牌自身关键字提供）。
+            CardModel regenerated = combatState.CreateCard<ExcaliburCard>(player);
+            await CardPileCmd.AddGeneratedCardToCombat(regenerated, PileType.Hand, player, CardPilePosition.Top);
+        });
     }
 
     protected override void OnUpgrade()
     {
         if (CurrentUpgradeLevel == 1)
         {
-            DynamicVars["DamagePerGlow"].UpgradeValueBy(1m); // 2 -> 3
+            EnergyCost.UpgradeBy(-1); // 费用 2 -> 1；每点辉光伤害仍为 2，最低辉光仍为 8
         }
         else if (CurrentUpgradeLevel >= 2)
         {
-            DynamicVars["GlowCost"].UpgradeValueBy(-2m); // 8 -> 6
+            DynamicVars["DamagePerGlow"].UpgradeValueBy(1m); // 2 -> 3；费用保持 1，最低辉光仍为 8（不再降低）
         }
     }
 }

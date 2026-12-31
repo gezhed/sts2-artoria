@@ -92,15 +92,9 @@ public sealed class KingsGuardPower : ArtoriaPower
             }
         }
 
-        // 2) 盟友受到敌人攻击时，对攻击者触发一次反击（CounterPower 统一检查共享上限）。
-        if (dealer.IsAlive)
-        {
-            CounterPower? counter = Owner.Powers.OfType<CounterPower>().FirstOrDefault();
-            if (counter != null)
-            {
-                await counter.Retaliate(choiceContext, dealer, false);
-            }
-        }
+        // 2) 反击请求不再在逐段伤害钩子里产生：整次 AttackCommand 结束后，由 CounterPower.AfterAttack / UnmovingPower.AfterAttack
+        //    统一进入 CounterPhase.CollectFromAttackAsync（盟友受击且王之守护生效 → 与迎击合并为同一组请求；多段只记录一组）。
+        //    本钩子只负责把被减免的伤害转移给阿尔托莉雅（上面的第 1 步）。
     }
 
     public override Task AfterSideTurnStart(CombatSide side, IReadOnlyList<Creature> participants, ICombatState combatState)

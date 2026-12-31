@@ -20,6 +20,8 @@ namespace Artoria.Cards;
 /// 强化（++）：伤害倍率 90% -> 100%，并额外降低 1 点费用（费用 1 -> 0）。
 /// 伤害按“打出时的格挡值”计算，然后作为一次普通的攻击伤害（DamageCmd.Attack）结算：
 /// 会照常吃力量、易伤等原生攻击修正，不会在此基础上再乘第二遍倍率；不消耗格挡。
+/// 动画与伤害同步（2027-01-01）：播放 fsm_attack_ex 并靠近所选目标 → 等待 Spine 的 ATTACK_HIT 事件（@1.5s，轨道时间兜底）
+/// 在命中帧才结算伤害（上条伤害值作为 AttackCommand 的数值）→ 等片段播完收招回位 → 再生成风王结界。
 /// </summary>
 public sealed class StrikeAirCard : ArtoriaCard
 {
@@ -45,11 +47,6 @@ public sealed class StrikeAirCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
-        // 表现层：让随后 AttackCommand 的「Attack」触发改用 fsm_attack_ex（有力量感的挥剑）；
-        // 只设置一个短时的表现标记，不改变伤害、倍率、费用与结算顺序。
-        ArtoriaAnim.RequestHeavyAttack(Owner.Creature);
-        // 纯表现：记录本次攻击目标，让随后 fsm_attack_ex 的靠近位移冲向所选敌人（不影响伤害目标/数值）。
-        ArtoriaAnim.SetAttackTarget(Owner.Creature, cardPlay.Target);
         var me = Owner.Creature;
         var combatState = me.CombatState;
         if (combatState == null)
@@ -64,10 +61,16 @@ public sealed class StrikeAirCard : ArtoriaCard
 
         if (cardPlay.Target != null && damage > 0)
         {
-            await DamageCmd.Attack((decimal)damage)
-                .FromCard(this, cardPlay)
-                .Targeting(cardPlay.Target)
-                .Execute(choiceContext);
+            var target = cardPlay.Target;
+            // 重击（fsm_attack_ex）与伤害同步：靠近所选中敌人 → 等到命中事件 ATTACK_HIT（@1.5s）→ 在命中帧结算 → 收招回位。
+            await ArtoriaAnim.PerformAttackAsync(me, target, heavy: true, onHit: async () =>
+            {
+                await DamageCmd.Attack((decimal)damage)
+                    .FromCard(this, cardPlay)
+                    .WithNoAttackerAnim()
+                    .Targeting(target)
+                    .Execute(choiceContext);
+            });
         }
 
         // 不消耗格挡：这里不调用任何 LoseBlock。

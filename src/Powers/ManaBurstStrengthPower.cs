@@ -13,9 +13,9 @@ namespace Artoria.Powers;
 
 /// <summary>
 /// 临时力量：施加时把等量力量加给持有者（原生 StrengthPower），
-/// 并在**敌方回合结束时**（side == Enemy 且持有者在参与者中）移除并扣回等量力量。
-/// 之所以不复用原版 TemporaryStrengthPower：原版在持有者自己所在方回合结束时就会清除（即玩家回合结束），
-/// 不符合“持续至敌方回合结束”的规则。
+/// 并在统一反击阶段结束时（所有反击请求与反击架势 ++ 的追加伤害都结算完毕之后）移除并扣回等量力量。
+/// 之所以不复用原版 TemporaryStrengthPower：原版在持有者所在方回合结束时清除（玩家回合结束触发），
+/// 而魔力放出还要覆盖整个敌方回合与随后的反击阶段，因此由 CounterPhase 统一清理。
 /// </summary>
 public sealed class ManaBurstStrengthPower : ArtoriaPower
 {
@@ -28,7 +28,7 @@ public sealed class ManaBurstStrengthPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "临时力量"),
-        ("description", "获得 {Amount} 点临时力量。敌方回合结束时失去。")
+        ("description", "获得 {Amount} 点临时力量。反击阶段结束时失去。")
     };
 
     public override async Task BeforeApplied(Creature target, decimal amount, Creature? applier, CardModel? cardSource)
@@ -46,14 +46,29 @@ public sealed class ManaBurstStrengthPower : ArtoriaPower
 
     public override async Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)
     {
-        // 注意：side == Enemy 时 Hook 传入的 participants 只含敌方一侧的生物，不包含玩家（Owner）。
-        // 所以这里只判断 side == Enemy：敌方回合结束时，清除阿尔托莉雅身上的全部临时力量。
-        if (side == CombatSide.Enemy)
+        // 不再在钩子里自行清除：敌方回合结束时进入统一反击阶段，阶段末尾由 CounterPhase 调用 ExpireAsync。
+        if (side == CombatSide.Enemy && Owner != null)
         {
-            Flash();
-            int amount = Amount;
-            await PowerCmd.Remove(this);
-            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, (decimal)(-amount), Owner, null, true);
+            await CounterPhase.RunIfNeededAsync(choiceContext, Owner);
+        }
+    }
+
+    /// <summary>
+    /// 反击阶段结束后统一移除本 Power 并扣回对应的力量（仅由 CounterPhase.CleanupAsync 调用，可重复调用安全）。
+    /// </summary>
+    public async Task ExpireAsync(PlayerChoiceContext choiceContext)
+    {
+        Creature? owner = Owner;
+        if (owner == null || !owner.Powers.OfType<ManaBurstStrengthPower>().Contains(this))
+        {
+            return;
+        }
+        Flash();
+        int amount = Amount;
+        await PowerCmd.Remove(this);
+        if (amount != 0)
+        {
+            await PowerCmd.Apply<StrengthPower>(choiceContext, owner, (decimal)(-amount), owner, null, true);
         }
     }
 }

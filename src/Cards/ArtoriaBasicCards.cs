@@ -33,12 +33,19 @@ public sealed class StrikeArtoria : ArtoriaCard
         {
             return;
         }
-        // 纯表现：记录本次攻击目标，让「Attack」动画里的靠近位移冲向所选敌人（不影响伤害目标/数值）。
-        ArtoriaAnim.SetAttackTarget(Owner.Creature, cardPlay.Target);
-        await DamageCmd.Attack(DynamicVars.Damage.BaseValue)
-            .FromCard(this, cardPlay)
-            .Targeting(cardPlay.Target)
-            .Execute(choiceContext);
+        var me = Owner.Creature;
+        var target = cardPlay.Target;
+        decimal baseDamage = DynamicVars.Damage.BaseValue;
+        // 攻击动画与伤害同步：先播放 attack_b 并靠近目标 → 等到 Spine 命中事件（ATTACK_HIT @0.933s，轨道时间兜底）
+        // 才在命中帧通过 AttackCommand 结算伤害（WithNoAttackerAnim：不再由 AttackCommand 提前触发默认攻击动画）→ 收招回位。
+        await ArtoriaAnim.PerformAttackAsync(me, target, heavy: false, onHit: async () =>
+        {
+            await DamageCmd.Attack(baseDamage)
+                .FromCard(this, cardPlay)
+                .WithNoAttackerAnim()
+                .Targeting(target)
+                .Execute(choiceContext);
+        });
     }
 
     protected override void OnUpgrade()

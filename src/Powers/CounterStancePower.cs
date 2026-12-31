@@ -1,25 +1,21 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Artoria.Anim;
 using MegaCrit.Sts2.Core.Combat;
-using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Powers;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
-using MegaCrit.Sts2.Core.ValueProps;
 
 namespace Artoria.Powers;
 
 /// <summary>
 /// 反击架势（本回合光环）。
-/// Amount = 本回合每次反击额外增加的伤害（「反击架势」打出时施加；多次打出按 Counter 叠层累加）。
-/// 额外伤害由 CounterPower.Retaliate 统一读取并加入反击伤害，不在这里重复实现反击逻辑。
-/// ++ 追加终结效果：RetaliateCount 记录本回合实际触发的反击事件次数，
-/// 敌方回合结束时（= 本回合的反击阶段结束），若 FinishPerTrigger > 0 且 RetaliateCount > 0，
-/// 对所有敌人造成 RetaliateCount × FinishPerTrigger 的一次额外伤害，然后清除本 Power。
-/// 计数发生在 CounterPower.Retaliate 真正完成一次反击之后 —— 一次反击事件只计 1 次，
-/// 与该次反击的动画段数或伤害段数无关。
+/// Amount = 本回合每次反击攻击额外增加的伤害（「反击架势」打出时施加；多次打出按 Counter 叠层累加）。
+/// 额外伤害由 CounterPhase 在处理每组反击请求时读取并加入每一击的伤害，不在这里重复实现反击逻辑。
+/// ++ 追加终结效果：RetaliateCount 记录本回合实际触发的反击组数（一组请求 = 一次反击事件，与这组有几击无关），
+/// 在统一反击阶段里、所有请求都处理完之后（CounterPhase.ResolveStanceFinishAsync），若 FinishPerTrigger &gt; 0 且 RetaliateCount &gt; 0，
+/// 播放 fsm_attack_ex 并在命中时点对所有敌人造成 RetaliateCount × FinishPerTrigger 的一次额外伤害，然后清除本 Power。
+/// 本 Power 的 AfterSideTurnEnd 不再自行结算/清除，只作为统一反击阶段的入口之一（幂等）。
 /// </summary>
 public sealed class CounterStancePower : ArtoriaPower
 {
@@ -38,7 +34,7 @@ public sealed class CounterStancePower : ArtoriaPower
     /// <summary>++ 的终结倍率：本回合每累计触发 1 次反击，结束时对每名敌人造成的伤害；0 = 没有终结效果。</summary>
     public int FinishPerTrigger;
 
-    /// <summary>本回合累计实际触发的反击次数（由 CounterPower 在每次反击造成伤害后调用 NotifyRetaliate 计数）。</summary>
+    /// <summary>本回合累计实际触发的反击组数（由 CounterPhase 在每组实际造成第一击时调用 NotifyRetaliate 计数一次）。</summary>
     public int RetaliateCount;
 
     /// <summary>读取当前每次反击的架势额外伤害；没有架势时为 0。</summary>
@@ -52,7 +48,7 @@ public sealed class CounterStancePower : ArtoriaPower
         return stance?.Amount ?? 0;
     }
 
-    /// <summary>CounterPower.Retaliate 每实际完成一次反击后调用：累计一次反击触发。</summary>
+    /// <summary>CounterPhase 每实际开始结算一组反击后调用：累计一次反击触发（一组只计一次）。</summary>
     public static void NotifyRetaliate(Creature owner)
     {
         if (owner == null)
@@ -66,42 +62,19 @@ public sealed class CounterStancePower : ArtoriaPower
         }
     }
 
-    public override async Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)
+    /// <summary>闪烁反馈（供统一反击阶段在架势终结命中时调用；PowerModel.Flash 为 protected）。</summary>
+    public void FlashNow()
     {
-        // 敌方回合结束 = 本回合的反击阶段结束。注意 side == Enemy 时 participants 只含敌方一侧，不含 Owner。
+        Flash();
+    }
+
+    public override Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)
+    {
+        // 敌方回合结束 = 统一反击阶段入口（幂等）。终结伤害、清除时机统一由 CounterPhase 决定。
         if (side != CombatSide.Enemy || Owner == null)
         {
-            return;
+            return Task.CompletedTask;
         }
-
-        ICombatState? combatState = Owner.CombatState;
-        int finishPerTrigger = FinishPerTrigger;
-        int count = RetaliateCount;
-
-        if (finishPerTrigger > 0 && count > 0 && Owner.IsAlive && combatState != null)
-        {
-            int damage = count * finishPerTrigger;
-            // 表现层：终结伤害的强力剑击（fsm_attack_ex）；只切换动画。
-            ArtoriaAnim.PlayCounterFinish(Owner);
-            foreach (Creature enemy in combatState.Enemies.Where(e => e.IsAlive).ToList())
-            {
-                if (!enemy.IsAlive || Owner.IsDead || enemy.CombatState != combatState)
-                {
-                    continue;
-                }
-                if (!CombatManager.Instance.IsInProgress)
-                {
-                    break;
-                }
-                Flash();
-                await CreatureCmd.Damage(choiceContext, enemy, (decimal)damage, ValueProp.Move, Owner, null, null);
-            }
-        }
-
-        // 结算完毕（或本回合没有触发反击 / 没有终结效果）后清除架势状态。
-        if (Owner.Powers.OfType<CounterStancePower>().Contains(this))
-        {
-            await PowerCmd.Remove(this);
-        }
+        return CounterPhase.RunIfNeededAsync(choiceContext, Owner);
     }
 }

@@ -6,16 +6,33 @@ using MegaCrit.Sts2.Core.Nodes.Combat;
 namespace Artoria.Patches;
 
 /// <summary>
-/// 阿尔托莉雅的死亡表现适配（纯表现层）：
-/// Saber 的 FGO 动画集（stand/hurt/attack_b/spell/spell02/fsm_attack_ex/NP_actor）没有 die 动画，
-/// 动画器用 hurt 定格作为替代；这里再在收到原版 "Dead" 触发时，对 Saber 的 SpineSprite 做一个
-/// 0.5 秒的倾斜倒下补间（绕脚底顺时针倒约 78°并略下移），让死亡表现更像「倒下」。
-/// 只对挂着 ArtoriaSaberSpine 的阿尔托莉雅视觉生效，不影响铁甲战士或其他角色；
-/// 不修改任何血量、死亡判定、战斗流程。
+/// 阿尔托莉雅的动画触发补丁（纯表现层保护 + 死亡表现）：
+///  · Prefix：宝具演出进行中（ArtoriaAnim.ShouldSwallowTrigger）时吞掉除 Dead / 宝具自身触发之外的所有 SetAnimationTrigger，
+///    避免受击、普通技能（Cast/PowerUp/自定义 spell/spell02）或其它动画覆盖正在播放的 NP_actor。
+///    只对挂着 ArtoriaSaberSpine 的阿尔托莉雅视觉生效，不影响其他角色；不修改任何血量、死亡判定、战斗流程。
+///  · Postfix：把触发通知给 ArtoriaAnim（Dead 真正终止宝具演出；普通触发取消位移归位）；
+///    Saber 的 FGO 动画集没有 die 动画，收到原版 "Dead" 触发时对 Saber 的 SpineSprite 做一个 0.5 秒倾斜倒下补间。
 /// </summary>
 [HarmonyPatch(typeof(NCreature), nameof(NCreature.SetAnimationTrigger))]
 internal static class ArtoriaDeathPatch
 {
+    [HarmonyPrefix]
+    private static bool Prefix(NCreature __instance, string trigger)
+    {
+        try
+        {
+            if (__instance != null && ArtoriaAnim.ShouldSwallowTrigger(__instance, trigger))
+            {
+                return false; // 宝具演出中：跳过原版动画切换，保留 NP_actor（死亡 Dead 不会被吞）
+            }
+        }
+        catch
+        {
+            // 表现层异常不得影响战斗流程。
+        }
+        return true;
+    }
+
     [HarmonyPostfix]
     private static void Postfix(NCreature __instance, string trigger)
     {
@@ -25,8 +42,7 @@ internal static class ArtoriaDeathPatch
             {
                 return;
             }
-            // 先让表现层处理动画切换：非攻击型触发（Idle/Hit/Dead/Revive/Cast/PowerUp/自定义技能等）
-            // 会取消攻击位移并把立绘放回原位，并清除宝具「演出中」标记；攻击型触发的位移由 ArtoriaAnim 自己启动。
+            // 表现层通知：Dead 终止宝具演出并取消位移归位；宝具期间不清演出状态；其它普通触发取消位移归位。
             ArtoriaAnim.NotifyExternalTrigger(__instance, trigger);
             if (__instance.Visuals == null)
             {
