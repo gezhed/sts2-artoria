@@ -60,7 +60,7 @@ internal static class ArtoriaDeathPatch
                 tween.TweenProperty(sabre, "rotation", Mathf.DegToRad(78.0), 0.5)
                     .SetTrans(Tween.TransitionType.Cubic)
                     .SetEase(Tween.EaseType.Out);
-                tween.TweenProperty(sabre, "position", new Vector2(0f, 22f), 0.5)
+                tween.TweenProperty(sabre, "position", SaberSpine.HomePosition + new Vector2(0f, 22f), 0.5)
                     .SetTrans(Tween.TransitionType.Cubic)
                     .SetEase(Tween.EaseType.Out);
             }
@@ -70,9 +70,9 @@ internal static class ArtoriaDeathPatch
                 {
                     sabre.Rotation = 0f;
                 }
-                if (sabre.Position != Vector2.Zero)
+                if (sabre.Position != SaberSpine.HomePosition)
                 {
-                    sabre.Position = Vector2.Zero;
+                    sabre.Position = SaberSpine.HomePosition;
                 }
             }
         }

@@ -32,11 +32,11 @@ internal static class ArtoriaAnimator
         hurt.AddNextState(idle);
         var attack = new AnimState(SaberSpine.Attack);
         attack.AddNextState(idle);
-        var heavy = new AnimState(SaberSpine.AttackEx);
+        var heavy = new AnimState(SaberSpine.Heavy);
         heavy.AddNextState(idle);
-        var spell = new AnimState(SaberSpine.Spell);
+        var spell = new AnimState(SaberSpine.SpellName);
         spell.AddNextState(idle);
-        var spell02 = new AnimState(SaberSpine.Spell02);
+        var spell02 = new AnimState(SaberSpine.Spell02Name);
         spell02.AddNextState(idle);
         var noble = new AnimState(SaberSpine.Noble);
         noble.AddNextState(idle);

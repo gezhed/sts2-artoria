@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
+using BaseLib.Extensions;
 using Godot;
 using MegaCrit.Sts2.Core.Bindings.MegaSpine;
 using MegaCrit.Sts2.Core.Combat;
@@ -422,6 +423,12 @@ public static class ArtoriaAnim
             await onHit();
             return false;
         }
+        if (SaberSpine.UsingAtlas)
+        {
+            // 新 Atlas 库：完整宝具 = 新 Atlas treasureArms1..4 角色动作（0–9.07s，NobleTheater 舞台 Actor）
+            // + np.geom 逐帧网格（参考模组完整 Saber 宝具序列：释放/光炮/最终光线在 9.07s 之后由网格呈现）。
+            return await PlayNobleAtlasAsync(creature, onHit);
+        }
         State state = Of(creature);
         ClipSpec spec = ArtoriaClips.Noble;
         int token = ++state.NobleToken;
@@ -479,6 +486,184 @@ public static class ArtoriaAnim
             }
         }
         return completed;
+    }
+
+    /// <summary>新 Atlas 宝具演出（含光炮）的关键时间线（参考模组 events.fate 的原始事件秒数）。</summary>
+    public const float NobleAtlasHitSeconds = 12.2f;   // USFGOActorBattleActionEvent(Actor/Damage) @12.2s
+    public const float NobleAtlasEndSeconds = 17.5f;   // events.fate duration / np.geom 526 帧 @30fps
+
+    /// <summary>
+    /// 新 Atlas 版 Excalibur 完整演出：
+    ///  · 创建一个覆盖战斗画面的宝具舞台（NobleTheater）：0–9.07s 由新 Atlas 的 wait02 → treasureArms1_a → 2_a → 3_a → 4_a
+    ///    按 events.fate 时间线（0 / 0.5836 / 1.8784 / 4.6398 / 8.7s）驱动角色；同时逐帧绘制 np.geom 网格（1.3s 起的法阵/粒子、
+    ///    9.07s 后的 3D 角色与光炮、12.2s 命中、13.48s final_ray、16.35s 淡出、17.0s 收尾）。
+    ///  · 演出时钟 showTime 以“游戏时间 × Fast 倍率”推进（游戏时间 = 墙钟 × Engine.TimeScale，含 NHitStop 命中停顿）；
+    ///    暂停时时钟停住。Spine Actor 的轨道以 1:1 跟随 showTime（state timeScale=1）。
+    ///  · 命中节点 12.2s（光炮已经发射并命中敌人的原始伤害事件）才调用 onHit：消耗辉光 → 伤害 → 生成新 Excalibur；
+    ///    之后继续到 17.5s 收招结束才返回，游戏此时才检查战斗结束。onHit 用 hitDone + finally 保证恰好一次。
+    ///  · 中止条件：token 失效（再次宝具）、死亡、战斗不再进行、节点销毁/离树、舞台渲染失败；中止时立即在 finally 补结算并释放舞台。
+    /// </summary>
+    private static async Task<bool> PlayNobleAtlasAsync(Creature creature, Func<Task> onHit)
+    {
+        State state = Of(creature);
+        int token = ++state.NobleToken;
+        state.PlayingNoble = true;
+        RegisterNoble(creature);
+        bool hitDone = false;
+        bool completed = false;
+        NobleTheater? theater = null;
+        Node2D? sabre = null;
+        try
+        {
+            bool hasVisual = !IsInstant() && GetSprite(creature) != null;
+            Trace($"NOBLE-START visual={hasVisual} token={token} lib=atlas");
+            if (hasVisual)
+            {
+                sabre = FindSaberNode(creature);
+                SceneTree? tree = sabre?.GetTree();
+                if (sabre != null && tree != null)
+                {
+                    theater = NobleTheater.TryCreate(creature, Trace);
+                }
+                if (theater != null && sabre != null && tree != null)
+                {
+                    // 战斗中原来的 Saber 立绘节点先藏起来；舞台内 Actor 与 np.geom 网格接管画面。
+                    sabre.Visible = false;
+                    float speed = PlaybackSpeed();
+                    float show = 0f;
+                    ulong lastTick = Time.GetTicksMsec();
+                    bool valid = true;
+                    Trace($"NOBLE-THEATER start speed={speed:0.###}");
+                    while (show < NobleAtlasHitSeconds)
+                    {
+                        if (!NobleStillValid(creature, state, token, sabre, theater))
+                        {
+                            valid = false;
+                            break;
+                        }
+                        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                        ulong now = Time.GetTicksMsec();
+                        float dt = (now - lastTick) / 1000f;
+                        lastTick = now;
+                        if (!tree.Paused && !CombatManager.Instance.IsPaused)
+                        {
+                            show += dt * (float)Engine.TimeScale * speed;
+                        }
+                        theater.Render(show);
+                    }
+                    Trace($"NOBLE-HITPOINT reached={valid && show >= NobleAtlasHitSeconds} live={valid} show={show:0.###} stalled=False interrupted={!valid}");
+                    if (!hitDone)
+                    {
+                        hitDone = true;
+                        Trace("NOBLE-DAMAGE-NODE onHit");
+                        await onHit();
+                    }
+                    if (valid && state.NobleToken == token && state.PlayingNoble)
+                    {
+                        lastTick = Time.GetTicksMsec();
+                        while (show < NobleAtlasEndSeconds)
+                        {
+                            if (!NobleStillValid(creature, state, token, sabre, theater))
+                            {
+                                valid = false;
+                                break;
+                            }
+                            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                            ulong now = Time.GetTicksMsec();
+                            float dt = (now - lastTick) / 1000f;
+                            lastTick = now;
+                            if (!tree.Paused && !CombatManager.Instance.IsPaused)
+                            {
+                                show += dt * (float)Engine.TimeScale * speed;
+                            }
+                            theater.Render(Mathf.Min(show, NobleAtlasEndSeconds));
+                        }
+                        completed = valid && show >= NobleAtlasEndSeconds;
+                        Trace($"NOBLE-COMPLETE reachedEnd={completed} show={show:0.###} interrupted={!valid}");
+                    }
+                }
+            }
+            if (!hitDone)
+            {
+                hitDone = true;
+                Trace("NOBLE-DAMAGE-NODE onHit (no theater)");
+                await onHit();
+            }
+        }
+        finally
+        {
+            if (!hitDone)
+            {
+                hitDone = true;
+                try
+                {
+                    await onHit();
+                }
+                catch
+                {
+                    // 异常兜底：保证结算调用恰好一次，不掩盖原始异常。
+                }
+            }
+            if (theater != null)
+            {
+                try
+                {
+                    theater.Dispose();
+                }
+                catch
+                {
+                    // 节点可能已随场景释放。
+                }
+            }
+            if (sabre != null)
+            {
+                try
+                {
+                    if (GodotObject.IsInstanceValid(sabre))
+                    {
+                        sabre.Visible = true;
+                    }
+                }
+                catch
+                {
+                    // 节点销毁时忽略。
+                }
+            }
+            UnregisterNoble(creature);
+            if (state.NobleToken == token)
+            {
+                state.PlayingNoble = false;
+                state.NobleToken++;
+                Trace($"NOBLE-END completed={completed}");
+                if (creature.IsAlive)
+                {
+                    state.CurrentClip = null;
+                    BackToIdle(creature);
+                }
+            }
+        }
+        return completed;
+    }
+
+    private static bool NobleStillValid(Creature creature, State state, int token, Node2D sabre, NobleTheater theater)
+    {
+        if (state.NobleToken != token || !state.PlayingNoble)
+        {
+            return false;
+        }
+        if (!creature.IsAlive || !CombatManager.Instance.IsInProgress)
+        {
+            return false;
+        }
+        if (!GodotObject.IsInstanceValid(sabre) || !sabre.IsInsideTree())
+        {
+            return false;
+        }
+        if (theater.Disposed)
+        {
+            return false;
+        }
+        return true;
     }
 
     // ---- 外部触发 / 宝具保护（由 ArtoriaDeathPatch 的 Harmony Prefix/Postfix 调用）----
@@ -557,6 +742,9 @@ public static class ArtoriaAnim
                 // 宝具演出进行中：普通动画已被吞掉；此处不清演出状态，由 PlayNobleAsync 自己收尾。
                 return;
             }
+            // 非宝具期间：原版 CreatureAnimator 驱动的动画（Hit/Cast/PowerUp/spell/spell02/Attack 兜底…）与
+            // 直接驱动的片段共用同一个 SpineAnimationState，统一在此把 state.timeScale 同步成游戏 Fast Mode 倍率。
+            SyncPlaybackSpeed(creature);
             if (trigger == "Attack" || trigger == TriggerCounter || trigger == TriggerCounterEx || trigger == TriggerHeavy)
             {
                 // 攻击类：位移由 ArtoriaAnimator 条件分支或 PlayCounter/PerformAttack 驱动，此处不动。
@@ -624,6 +812,55 @@ public static class ArtoriaAnim
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 自定义 Spine 动画的播放速度倍率（与游戏 Fast Mode 对齐）：
+    ///  · Normal：1x；
+    ///  · Fast：直接复用当前版本 BaseLib（游戏兼容库）的 <c>FloatExtensions.OrFast()</c> 时间换算——
+    ///    它把“1 秒动画时间”压缩为 0.3 秒（Fast），所以播放速度 = 1 / 0.3 ≈ 3.333x；不自行拍一个倍率；
+    ///  · Instant：不播放动画（调用方走直接跳过分支），这里仍返回 OrFast 的 0.01 换算值仅作防御。
+    /// 时间基准仍是 Spine 轨道自身的 track_time 与 ClipSpec.HitSeconds/Duration（动画时间），
+    /// 因此速度越快，轨道时间到命中秒数越早，伤害随动画一起提前，命中始终落在同一个动画关键帧上。
+    /// （游戏原版 NHitStop 通过 Engine.TimeScale 下调全局时间，Spine 轨道同样被其减速，与 hitstop 保持同步。）
+    /// 说明：sts2 自身的 CreatureAnimator 并不按 FastMode 调 Spine 速度，原版只是用 Cmd.CustomScaledWait 缩短等待；
+    /// 本模组需要完整播放 FGO 较长动作，因此把 Fast 的时间压缩真正应用在 SpineAnimationState.timeScale 上。
+    /// </summary>
+    public static float PlaybackSpeed()
+    {
+        try
+        {
+            FastModeType mode = SaveManager.Instance?.PrefsSave?.FastMode ?? FastModeType.Normal;
+            if (mode == FastModeType.Fast)
+            {
+                float compressed = 1f.OrFast(); // Fast → 0.3（动画时间被压缩为 0.3 倍）
+                return 1f / Mathf.Max(0.01f, compressed);
+            }
+            if (mode == FastModeType.Instant)
+            {
+                return 1f / Mathf.Max(0.01f, 1f.OrFast()); // 0.01 → 100x（正常不会走到，Instant 由 IsInstant 直接跳过）
+            }
+            return 1f;
+        }
+        catch
+        {
+            return 1f;
+        }
+    }
+
+    /// <summary>把当前播放速度倍率同步到 Saber 的 SpineAnimationState（状态级：直接驱动的片段与 CreatureAnimator 驱动的片段都生效）。</summary>
+    private static void SyncPlaybackSpeed(Creature creature)
+    {
+        try
+        {
+            MegaSprite? sprite = GetSprite(creature);
+            MegaAnimationState? st = sprite?.TryGetAnimationState();
+            st?.SetTimeScale(PlaybackSpeed());
+        }
+        catch
+        {
+            // 表现层失败不得影响战斗结算。
         }
     }
 
@@ -729,7 +966,8 @@ public static class ArtoriaAnim
         }
     }
 
-    /// <summary>启动一个 Spine 片段（不循环、1x 速度）并记录事件基线。</summary>
+    /// <summary>启动一个 Spine 片段（不循环）并记录事件基线。播放速度 = 游戏 Fast Mode 倍率（Normal 1x / Fast 1/0.3x），
+    /// entry.timeScale 固定为 1，实际速度由 state.timeScale 决定；轨道时间仍按动画时间计，命中/结束判定不变。</summary>
     private static AnimRun StartClip(Creature creature, ClipSpec spec)
     {
         State state = Of(creature);
@@ -749,6 +987,7 @@ public static class ArtoriaAnim
         }
         try
         {
+            st.SetTimeScale(PlaybackSpeed());
             st.SetAnimation(spec.Clip, false, 0);
             using (MegaTrackEntry? cur = st.GetCurrent(0))
             {
@@ -922,6 +1161,7 @@ public static class ArtoriaAnim
             MegaAnimationState? st = sprite?.TryGetAnimationState();
             if (st != null)
             {
+                st.SetTimeScale(PlaybackSpeed());
                 st.SetAnimation(SaberSpine.Idle, true, 0);
             }
         }
@@ -1043,7 +1283,11 @@ public static class ArtoriaAnim
                 localDelta = parent.GlobalTransform.AffineInverse().BasisXform(deltaGlobal);
             }
             Tween tween = sabre.CreateTween();
-            tween.TweenProperty(sabre, "position", localDelta, LungeApproachSeconds)
+            // 位移必须与 Spine 动画按同一倍率加速（Fast Mode 下动画 3.33x，位移 Tween 也 3.33x），否则会脱节。
+            // 注意：Godot Tween 已自动受 Engine.TimeScale（游戏 hitstop）影响，这里只叠加 Fast Mode 倍率。
+            tween.SetSpeedScale(PlaybackSpeed());
+            Vector2 home = SaberSpine.HomePosition; // 新 Atlas 立绘基准站位 (-20,-30)；旧库为 (0,0)
+            tween.TweenProperty(sabre, "position", home + localDelta, LungeApproachSeconds)
                 .SetTrans(Tween.TransitionType.Sine)
                 .SetEase(Tween.EaseType.Out);
             float hold = spanSeconds - LungeApproachSeconds - LungeReturnSeconds;
@@ -1051,7 +1295,7 @@ public static class ArtoriaAnim
             {
                 tween.TweenInterval(hold);
             }
-            tween.TweenProperty(sabre, "position", Vector2.Zero, LungeReturnSeconds)
+            tween.TweenProperty(sabre, "position", home, LungeReturnSeconds)
                 .SetTrans(Tween.TransitionType.Sine)
                 .SetEase(Tween.EaseType.InOut);
             Of(creature).LungeTween = tween;
@@ -1085,9 +1329,10 @@ public static class ArtoriaAnim
                 state.LungeTween = null;
             }
             Node2D? sabre = FindSaberNode(creature);
-            if (sabre != null && GodotObject.IsInstanceValid(sabre) && sabre.Position != Vector2.Zero)
+            Vector2 home = SaberSpine.HomePosition;
+            if (sabre != null && GodotObject.IsInstanceValid(sabre) && sabre.Position != home)
             {
-                sabre.Position = Vector2.Zero;
+                sabre.Position = home;
             }
         }
         catch

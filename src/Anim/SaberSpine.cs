@@ -16,17 +16,85 @@ namespace Artoria.Anim;
 /// </summary>
 internal static class SaberSpine
 {
-    // FGO Saber 的 7 个 Spine 动画名（来自参考模组的 saber.spine-json）
-    public const string Idle = "stand";          // 持剑站立（循环，约 5.17s）
-    public const string Hurt = "hurt";           // 受击（约 0.53s）
-    public const string Attack = "attack_b";     // 剑击（约 1.9s）
-    public const string Spell = "spell";         // 举剑/蓄力/施放（约 1.97s）
-    public const string Spell02 = "spell02";     // 第二种技能/守护姿态（约 2.3s）
-    public const string AttackEx = "fsm_attack_ex"; // 强力连斩/终结剑击（约 3.17s）
-    public const string Noble = "NP_actor";      // 宝具解放演出（完整约 17.5s）
+    // ---- 旧库（参考模组 saber.spine-json，7 段；仅作新库缺失时的回退）----
+    public const string LegacyIdle = "stand";
+    public const string LegacyHurt = "hurt";
+    public const string LegacyAttack = "attack_b";
+    public const string LegacySpell = "spell";
+    public const string LegacySpell02 = "spell02";
+    public const string LegacyAttackEx = "fsm_attack_ex";
+    public const string LegacyNoble = "NP_actor";
+
+    // ---- 新 Atlas 库（research atlas_saber → model-maker 转出的 Spine 4.2.40 工程，29 段真实骨骼动画）----
+    public const string AtlasDir = "atlas";
+    public const string AtlasBaseName = "100100";
+    public const string Wait = "wait";
+    public const string Wait02 = "wait02";
+    public const string Damage01 = "damage_01";
+    public const string Damage02 = "damage_02";
+    public const string StepFront = "step_front";
+    public const string StepBack = "step_back";
+    public const string StepFront02 = "step_front02";
+    public const string StepBack02 = "step_back02";
+    public const string AttackA = "attack_a";
+    public const string AttackA02 = "attack_a02";
+    public const string AttackA03 = "attack_a03";
+    public const string AttackB = "attack_b";
+    public const string AttackB02 = "attack_b02";
+    public const string AttackB03 = "attack_b03";
+    public const string AttackQ = "attack_q";
+    public const string AttackQ02 = "attack_q02";
+    public const string AttackEx = "attack_ex";
+    public const string AttackEx02 = "attack_ex02";
+    public const string AttackEx03 = "attack_ex03";
+    public const string AttackEx04 = "attack_ex04";
+    public const string Spell = "spell";
+    public const string Spell02 = "spell02";
+    public const string Spell03 = "spell03";
+    public const string TreasureArms1 = "treasureArms1_a";
+    public const string TreasureArms2 = "treasureArms2_a";
+    public const string TreasureArms3 = "treasureArms3_a";
+    public const string TreasureArms4 = "treasureArms4_a";
+
+    /// <summary>新 Atlas 库文件是否就位（两个资源文件都在即启用新库；加载失败会自动回退旧库）。</summary>
+    public static bool AtlasFilesPresent
+    {
+        get
+        {
+            try
+            {
+                string b = Path.Combine(ModDirectory(), "assets", "saber", AtlasDir, AtlasBaseName);
+                return File.Exists(b + ".atlas") && File.Exists(b + ".spine-json");
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    private static bool _usingAtlas = AtlasFilesPresent;
+
+    /// <summary>当前实际加载的动画库：true = 新 Atlas 29 段；false = 旧库回退。</summary>
+    public static bool UsingAtlas => _usingAtlas;
+
+    // 兼容名：按当前库给出动画名（新库：wait / damage_01 / attack_b / spell / spell02 / attack_ex / treasureArms…）
+    public static string Idle => _usingAtlas ? Wait : LegacyIdle;
+    public static string Hurt => _usingAtlas ? Damage01 : LegacyHurt;
+    public static string Attack => _usingAtlas ? AttackB : LegacyAttack;
+    public static string SpellName => _usingAtlas ? Spell : LegacySpell;
+    public static string Spell02Name => _usingAtlas ? Spell02 : LegacySpell02;
+    public static string Heavy => _usingAtlas ? AttackEx : LegacyAttackEx;
+    public static string Noble => _usingAtlas ? TreasureArms1 : LegacyNoble;
 
     /// <summary>参考模组对 Saber 战斗立绘使用的缩放（其 SpineBattle.Attach 用 0.5）。</summary>
-    public const float SpriteScale = 0.5f;
+    public static float SpriteScale => _usingAtlas ? AtlasSpriteScale : LegacySpriteScale;
+
+    public const float LegacySpriteScale = 0.5f;
+    /// <summary>新 Atlas 工程为 Unity 模型转换的 Spine 4.2.40 骨架（坐标单位与旧库不同）：实测 1.3 时角色高度与旧版 0.5 立绘相当。</summary>
+    public const float AtlasSpriteScale = 1.3f;
+    /// <summary>新 Atlas 立绘相对 NCreatureVisuals 的基准站位（实测：脚落在血条上方 (-20,-30)）；旧库为 (0,0)。</summary>
+    public static Vector2 HomePosition => _usingAtlas ? new Vector2(-20f, -30f) : Vector2.Zero;
 
     private const string NodeName = "ArtoriaSaberSpine";
     private const string AtlasNodeName = "ArtoriaSaberAtlas";
@@ -34,7 +102,7 @@ internal static class SaberSpine
     private static GodotObject? _skeletonData;
     private static bool _loadAttempted;
 
-    private static string ModDirectory()
+    internal static string ModDirectory()
     {
         try
         {
@@ -46,19 +114,13 @@ internal static class SaberSpine
         }
     }
 
-    private static GodotObject? SkeletonData()
+    /// <summary>加载一套 Spine 工程（atlas + spine-json）；失败返回 null 并记录原因。</summary>
+    internal static GodotObject? LoadSkeleton(string basePath)
     {
-        if (_loadAttempted)
-        {
-            return _skeletonData;
-        }
-        _loadAttempted = true;
         try
         {
-            string basePath = Path.Combine(ModDirectory(), "assets", "saber", "spine", "saber");
             if (!File.Exists(basePath + ".atlas") || !File.Exists(basePath + ".spine-json"))
             {
-                ModEntry.Logger.Warn("[Artoria] Saber spine assets not found: " + basePath);
                 return null;
             }
             var atlas = (GodotObject)ClassDB.Instantiate("SpineAtlasResource");
@@ -78,17 +140,65 @@ internal static class SaberSpine
             data.Set("skeleton_file_res", (Variant)file);
             if (!data.Call("is_skeleton_data_loaded").AsBool())
             {
-                ModEntry.Logger.Warn("[Artoria] Saber spine skeleton data not ready");
+                ModEntry.Logger.Warn("[Artoria] Saber spine skeleton data not ready: " + basePath);
                 return null;
             }
-            _skeletonData = data;
             return data;
+        }
+        catch (Exception ex)
+        {
+            ModEntry.Logger.Warn("[Artoria] Saber spine load failed: " + basePath + " " + ex.GetType().Name + ": " + ex.Message);
+            return null;
+        }
+    }
+
+    private static GodotObject? SkeletonData()
+    {
+        if (_loadAttempted)
+        {
+            return _skeletonData;
+        }
+        _loadAttempted = true;
+        try
+        {
+            if (_usingAtlas)
+            {
+                string atlasBase = Path.Combine(ModDirectory(), "assets", "saber", AtlasDir, AtlasBaseName);
+                GodotObject? atlasData = LoadSkeleton(atlasBase);
+                if (atlasData != null)
+                {
+                    _skeletonData = atlasData;
+                    ModEntry.Logger.Info("[Artoria] Saber animation library = Atlas (100100, 29 clips)");
+                    return atlasData;
+                }
+                ModEntry.Logger.Warn("[Artoria] Atlas animation library failed to load, falling back to legacy 7-clip spine");
+                _usingAtlas = false;
+            }
+            string basePath = Path.Combine(ModDirectory(), "assets", "saber", "spine", "saber");
+            GodotObject? legacy = LoadSkeleton(basePath);
+            if (legacy == null)
+            {
+                ModEntry.Logger.Warn("[Artoria] Saber spine assets not found: " + basePath);
+                return null;
+            }
+            _skeletonData = legacy;
+            return legacy;
         }
         catch (Exception ex)
         {
             ModEntry.Logger.Warn("[Artoria] Saber spine load failed: " + ex.GetType().Name + ": " + ex.Message);
             return null;
         }
+    }
+
+    /// <summary>供 NobleTheater 复用已加载的新 Atlas 骨架数据（不重复解析 47MB JSON）。</summary>
+    internal static GodotObject? SkeletonDataForStage()
+    {
+        if (!_usingAtlas)
+        {
+            return null;
+        }
+        return SkeletonData();
     }
 
     /// <summary>
@@ -134,6 +244,7 @@ internal static class SaberSpine
             actor.Name = NodeName;
             actor.Call("set_skeleton_data_res", (Variant)data);
             actor.Scale = Vector2.One * SpriteScale;
+            actor.Position = HomePosition;
             actor.TextureFilter = CanvasItem.TextureFilterEnum.Linear;
             parent.AddChild(actor);
 

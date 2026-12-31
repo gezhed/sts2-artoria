@@ -1106,3 +1106,105 @@
 | 11. 玩家可见文案精简（2026-12-31 晚二次精简，`任务要求.md`）：全部卡牌/Power/遗物/角色简介与特殊机制的最终文案、强化前后和升级预览、发现的机制差异 | 3.9（全部最终文案 + 机制核对结论）、6.9（实测 T1–T4）、第五节（历史版本 `39B52638…`）、第七节 39–41、第九节（texts_desc） |
 | 12. 战斗动画修复（2026-12-31 深夜用户反馈）：攻击靠近目标再出剑并收招回位；Excalibur 完整播放 17.5 秒 NP_actor 后回待机 | 3.6「攻击靠近目标与宝具完整演出」、6.10（V1–V7 实测 + 关键截图）、第五节（当前版本 `24390308…`）、第七节 24/25、第八节 13、第九节（anim_fix_*） |
 | 13. 战斗机制与动画同步重做（2027-01-01，`任务要求.md`；交付要求 1–8） | ① 修改文件清单：第二节源码表（新增 `ArtoriaClips.cs`/`CounterPhase.cs`/`InvisibleAirPower.cs`/`ArtoriaNoblePatch.cs`）与第五节当前版本行。② 新的反击阶段执行流程：3.10.2 的 1–8 步（收集→队列→逐组出剑命中→架势终结→统一清理→正常玩家回合，`Hook.AfterSideTurnEnd(Enemy)` 内可等待）。③ 统计方式：3.10.2「三个独立概念」表（请求组 `_used`/`collected`/`resolved`、独立攻击/伤害 `HitsDealt`/`CounterHits`、动画段 `CounterClip` + trace）。④ 每种动画命中时点与同步方式：3.10.4 命中表 + 等待原语（Spine `ATTACK_HIT` 事件/轨道时间、无事件动作的关键帧、暂停/变速/Instant/中断/停滞超时）；实测 `w0/w1/w3/w4/w5/w6`。⑤ Excalibur 演出与伤害时序：3.10.5 的 1–9 步（`PlayNobleAsync` 17.5s、12.2s onHit 消耗辉光+伤害+新牌、ShouldStop 保护、SWALLOW、回待机；`w2/w7`）。⑥ 各强化等级机制：3.10.1（魔力放出 0/0/0 费、力量 1/2/3）、3.10.3（风王结界 1/3/4 击、`++` 移除消耗）、3.10.5 强化表（Excalibur 2/1/1 费、每点 2/2/3、最低 8）。⑦ 编译与实测：第五节当前版本行（0 错误）、6.11（M1–M8、W1–W8）。⑧ 未解决问题：3.10.5 边界、第七节 42–50、第八节 16–19。 |
+
+## 3.11 第二轮动画/机制修复（2027-01-01，新 Atlas 接入、完整宝具、连击、Fast Mode、魔力放出能量）
+
+> 触发：用户反馈 Excalibur 仍只举剑、反击各段彼此独立、Fast Mode 不加速、魔力放出丢了回能。先检查最新提交 `b6ef871` 与实际调用链，再改。未改 `CounterPhase` 的收集/队列/目标/上限/清理逻辑，未改伤害公式。
+
+### 3.11.1 资源检查结论（旧 Spine vs 新 Atlas vs 参考模组宝具实现）
+
+| 资源 | 实际内容（解析 + 游戏内渲染预览） |
+|---|---|
+| 旧库 `assets/saber/spine/saber.spine-json`（7 段） | `NP_actor` 17.5s：538 骨骼、163 个 `USFGO*`/`sound_*` 事件，但只有 **1 个 slot「stance」**，皮肤里是 20 个静态姿态网格附件（`NP_actor0/30/156/203` 在 0 / 1.0 / 5.2 / 6.7667s 切换，其余为攻击/受击姿态），**没有任何光炮/光效附件或节点**。事件只是 FGO 原始时间线数据，模组没有对应渲染器。所以旧 NP_actor 只能表现角色本体姿态，举剑后必然停住 |
+| 新库 `assets/saber/atlas/100100.spine-json`（29 段） | Atlas 100100 → model-maker → Spine 4.2.40：287 骨骼、1253 附件、1 皮肤；每个动画有 219–273 根骨骼逐帧关键帧（原 30fps 烘焙）；**没有 `animation_event`、没有 slots 显隐轨道、没有 deform**；是纯角色骨骼动画，不含光炮/法阵 |
+| `treasureArms1_a..4_a` 实际预览 | 1_a（1.30s）：回身举剑至竖直；2_a（3.30s）：高举圣剑蓄力（骨架几乎静止）；3_a（4.0667s）：保持高举、细微前倾；4_a（0.9667s）：前倾横剑前举。预览拼图 `ArtoriaTests\atlas_sheets2\treasureArms*.png`。**4 段都不含光炮发射** |
+| 参考模组 `events.fate`（17.5s，163 事件） | 角色本体：0.0 `wait02` → 0.5836 `treasureArms1_a`（1.30s）→ 1.8784 `treasureArms2_a`（2.76s）→ 4.6398 `treasureArms3_a`（4.0667s）→ 8.7 `treasureArms4_a`（2.0s）；9.07/10.1587 `USFGOPlayAnimationEvent` 用 `treasureArms4_a/treasureArms5_a`（3.9667s）驱动 chr_100100/100101（3D 宝具序列里的另一套角色网格，新 Atlas 里没有 `treasureArms5_a`）；12.2 `USFGOActorBattleActionEvent(Actor/Damage)` 伤害；12.1 target `damage_01`；13.484 `final_ray`；16.35 fade；17.0 收尾；17.5 结束。另含 25 个 `USFGOPlayEffectEvent`、光效对象启用/颜色/镜头/音频事件 |
+| 参考模组 `np.geom`（17,962,744 字节）+ `np_100100` 材质贴图 | **完整 Saber 宝具序列的逐帧网格数据**：fps=30、526 帧；offsets[526]；每帧 raw-Deflate 压缩：相机 x/y/z/f + 部件数；每部件：材质索引(byte)、Front(bool)、顶点数、索引数、顶点(x,y,uv.x,uv.y,R,G,B,A)、uint16 索引。`materials.fate` 9 种材质（贴图 100100_tex01/02、Start_nf_tex，mix/add/mul，gain）。参考模组 `FateSkinsRuntime.dll` 的 `SpineBattle.Cast` → 隐藏 Spine Actor → `UnityMeshStage` 逐帧渲染 np.geom（0–9.07s 另显示旧 Spine NP_actor 作为 Actor，由帧的 x/y/z/f 驱动位置/缩放；9.07s 后隐藏 Actor 由网格接管角色与光炮），并在 `Render(clock)` 中驱动伤害结算 |
+| 结论 | 新 Atlas 提供**角色本体**的 4 段真实宝具动作（蓄力/举剑/释放前倾），光炮/法阵/最终光线只存在于 np.geom 网格序列；因此两者一起接入：Actor = 新 Atlas treasureArms 按 events 时间线切换，舞台逐帧渲染 np.geom 覆盖 0–17.5s（9.07s 后网格角色与光炮接管）。单靠新 Atlas 4 段无法构成光炮演出 |
+
+### 3.11.2 新 Atlas 接入（`SaberSpine.cs` / `ArtoriaAnimator.cs` / `ArtoriaCategories.cs` 等）
+
+- `SaberSpine` 新增新库 29 个动画常量；`SkeletonData()` 优先加载 `assets/saber/atlas/100100.{atlas,spine-json}`（日志 `Saber animation library = Atlas (100100, 29 clips)`），失败才回退旧 `assets/saber/spine/saber.*`。`UsingAtlas`、`Idle/Hurt/Attack/SpellName/Spell02Name/Heavy/Noble` 属性按库给名。
+- 新 Atlas 战斗立绘缩放 `AtlasSpriteScale=1.3`（与旧库 0.5 时角色高度相当，实测对比 wait_00 截图）、基准站位 `HomePosition=(-20,-30)`；`Attach` 设置 position/scale；lunge 的 Tween 归位与死亡补丁（Dead 的 (0,22) 偏移、Idle/Revive 复位）均以 `HomePosition` 为锚点；`CancelLunge` 归位到 `HomePosition`。
+- `ArtoriaAnimator`：Idle=wait、Hurt=damage_01、Attack=attack_b、Heavy=attack_ex（回退库时为旧名）；`ArtoriaClips.Idle/Hurt/Attack/AttackEx/ComboSecond/ComboFourth` 按 `UsingAtlas` 选择新/旧规格。
+- 新库无 `ATTACK_HIT` 事件：命中秒数由 `research\analyze_atlas_motion.py` 对剑骨 `b0056_joint_sword`/`b0057_joint_sword_EX` 求世界角速度峰值 + 剑位轨迹得出（报告 `research\atlas_motion_report.txt`）。保留 `WaitCoreAsync` 的 `track_time >= HitSeconds` 判定（事件优先级对无事件动作为空）。
+- 调试命令（DebugOnly）：`artoria atlaslib` 打印当前库；`artoria atas <clip> <startMs> <intervalMs> <count> [scale] [x] [y] [label]` 在 Saber 节点直接播指定 clip 并按真实毫秒批量截图到 `ArtoriaTests\atlas_shots\`，日志 `[ArtoriaPreview] ATLAS-SHOT ... track=... now=...`。
+
+### 3.11.3 反击连击（`ArtoriaClips.cs` / `ArtoriaAnim.PerformCounterAsync` 保持不变）
+
+实测新 Atlas 12 个攻击动作（预览拼图 `ArtoriaTests\atlas_sheets2\attack_*.png`）：
+`attack_a` 回身回旋斩（躯干最大位移 70 骨架单位，剑角速度峰 5094°/s@0.933s）；`attack_a02` 大回旋重斩（位移 113.7，双峰 7520°/s@0.650、6008@0.467，0.60s 剑伸到最右 x=+148）；`attack_a03` 横剑平斩（位移 56，总转 720°、两峰 6057@0.267/5461@0.650，动画内两次横斩）；`attack_b` 回身竖劈（位移仅 28.3，5007°/s@0.900s）；`attack_b02` 举剑蓄势下劈（位移 116.5，4538@1.100）；`attack_b03` 腾空跃劈（位移 359.5，剑 y 到 502，会飞出当前立绘画面）；`attack_q`/`attack_q02` 空翻回旋/后跃翻转（位移 116/134，剑 y 到 245/253）；`attack_ex` 蓄势→前倾横剑前指（位移 112.9，3709@0.433，之后保持前指到收招，收招不回普通战斗待机姿）；`attack_ex02`/`attack_ex04` 跃空落地大位移（228.6/665.1，ex04 剑 x 到 -570）；`attack_ex03` 4.633s 长时间蓄力后劈（5321°/s@3.617，节奏太慢）。
+
+**姿态衔接量化**：全部 `attack_*` 的起手骨架姿态彼此一致、收势也几乎一致（末帧(A)→首帧(B) 的可见骨骼平均距离 0.0–0.2 单位，除 `attack_ex` 收势不同；它们与 `wait` 待机的距离都是 60.7）；`treasureArms1_a` 末→`treasureArms2_a` 首=0.1、2→3=0.1、3→4=0.1。因此连击只需“连续播放不同攻击段，中间不回 wait，结束后才回待机”。
+
+采用组合（`ArtoriaClips.CounterClip`）：
+- 1 击（未强化/无风王）：`attack_b`（0.900s 命中，1.900s 结束）
+- 3 击（风王结界 +）：`attack_b` → `attack_a` → `attack_a02`（命中 0.900 / 0.933 / 0.600，总动画时长 5.833s）
+- 4 击（风王结界 ++）：再加 `attack_ex`（命中 0.433，总 8.300s）作横剑前指收势
+- 风王铁槌（重击）：`attack_a02`（命中 0.600，总 2.233s，大回旋重斩）。`attack_b03/attack_q/attack_q02/attack_ex02/attack_ex04` 因大幅位移出框未采用；`attack_ex03` 过长未采用；`attack_a03` 动画内含两斩（总转 720°）未作为单次命中段。未改 `CounterPhase` 的请求组数/每敌 3 组上限/集火/架势终结/清理/每击独立 `CreatureCmd.Damage` 与魔力放出逐击触发。
+
+### 3.11.4 Excalibur 完整演出（`ArtoriaAnim.PlayNobleAtlasAsync` + 新增 `src/Anim/NobleTheater.cs`）
+
+- `PlayNobleAsync` 在 `SaberSpine.UsingAtlas` 时走 `PlayNobleAtlasAsync`：
+  1. `NobleTheater.TryCreate`：在 `SceneTree.Root` 挂 `CanvasLayer(86)` → `Node2D` 舞台（每帧按 viewport 计算 `scale=(-k,k)`、`position`，把 1280×720 宝具坐标系镜像铺到屏幕）→ 全屏深色底 + `SpineSprite` Actor（复用 `SaberSpine.SkeletonDataForStage()` 的已加载新 Atlas 数据，不重复解析 JSON）+ 部件批次节点池。
+  2. 演出时钟 `show`：每帧 `show += 墙钟dt × Engine.TimeScale × PlaybackSpeed()`；`tree.Paused/CombatManager.IsPaused` 时不推进。Actor 轨道以 1:1 跟随 show（state.timeScale=1，本地时间对齐到 show−clipStart）。
+  3. Actor 动作按 events.fate：0.0 `wait02`(循环) → 0.5836 `treasureArms1_a` → 1.8784 `treasureArms2_a` → 4.6398 `treasureArms3_a` → 8.700 `treasureArms4_a`；帧 x/y/z/f 驱动 Actor 位置 `(x,y)`、缩放 `(-(f/z)*2.0, (f/z)*2.0)`（`ActorScaleFactor=2.0` 为舞台内新 Atlas 基准缩放）；`show ≥ 9.0667` 或帧无效时隐藏 Actor，由 np.geom 网格接管角色与光效。
+  4. `NobleTheater.Render(time)`：帧号 `round(time*30)` → `Decode`（raw Deflate → x/y/z/f + parts）→ 逐部件用 `RenderingServer.CanvasItemAddTriangleArray` 绘制（RGBA×gain、UV、贴图 RID、索引）；材质：mix/add 用 `CanvasItemMaterial`（Unshaded），mul 用 `ShaderMaterial`（`blend_mul; COLOR=mix(vec4(1.0),COLOR,COLOR.a)`），`Start_nf_tex_add` 为加法粒子；back 部件 ZIndex −1、front +1（移植自参考 `UnityMeshStage.Render` 的 Saber 有效逻辑，未移植 muramasa/gil 专属分支）。
+  5. Saber 专属移植：帧 189–212（约 6.30–7.07s）材质 3、非 front、4 顶点且 uv0=(0.3125,0) 的面片做 `1−smoothstep(189,194,f)+smoothstep(209,212,f)` 淡化；帧 ≥405（约 13.5s 最终光线受光）且 85 顶点的材质 0/1/3 部件改 ZIndex 0、材质换 `materials[1?6:3]`（对应贴图的叠加混合）。
+  6. 伤害节点：`show ≥ 12.2`（events 的 Actor/Damage 事件；此时光炮段落 10.16s 已开始、11.68s 敌方光柱、12.1s 目标受击动画、12.2s 伤害）调用 onHit 一次：清辉光 → `DamageCmd.Attack(glow×perGlow).FromCard(this,cardPlay).WithNoAttackerAnim().TargetingAllOpponents(combatState).Execute` → `CreateCard<ExcaliburCard>` 加入 Hand 顶部。保留 `ExcaliburCard.OnPlay` 与 `ArtoriaNoblePatch`（宝具期间 `ShouldStopCombatFromEnding`、吞普通触发）。onHit 后 `lastTick` 重置，继续到 `show ≥ 17.5`（events duration / 526 帧）才 `completed=true` 返回；`finally` 释放舞台、恢复战斗中 Saber 节点可见、`BackToIdle`（wait 循环）。
+  7. 中止：token 失效/再次宝具、`!creature.IsAlive`、`!CombatManager.IsInProgress`、Saber 节点失效/离树、舞台 `Disposed`（渲染异常）→ 立即跳出并在 finally 保证 onHit 恰好一次。`IsInstant()`（Instant 模式）或无视觉（headless）→ `hasVisual=false`：直接 onHit、无舞台（`NOBLE-END completed=False`）。计时说明：Instant 下旧 17.5s 等待不存在；Fast 下整个 show 时钟按 3.333× 推进，命中随动画提前。
+- 未移植的参考附加演出：UnityCutin 特写（actors.geom）、UnityBackground、ScrollStage 卷轴字幕、NobleFigure/血条、NobleDigits 伤害数字、NobleEnemies 敌人受击、NobleSubtitles 字幕、NobleMusic/BGM/语音/音频事件、NobleFade 黑屏淡出、NobleTint、bg/scroll 切换。当前舞台为深色底 + np.geom 网格（角色+法阵+光炮+光线）+ 新 Atlas Actor（0–9.07s 角色动作）。新 Atlas 缺 `treasureArms5_a`，10.16s 后的释放动作由 np.geom 网格提供。
+
+### 3.11.5 Fast Mode（`ArtoriaAnim.PlaybackSpeed/SyncPlaybackSpeed/StartClip/BeginLunge`）
+
+- 游戏实现调查（反编译 `sts2.decompiled.cs` + `BaseLib.decompiled.cs`）：`FastModeType { None, Normal, Fast, Instant }`；sts2 的 `CreatureAnimator.AnimState` 直接 `SetAnimation`，**不按 FastMode 调 Spine timeScale**；原版 Fast 是缩短等待：`Cmd.CustomScaledWait(fast, standard)`、`CreatureCmd.TriggerAnim` 的 `Mathf.Min(waitTime*0.5f, 0.25f)`；`NHitStop` 用 `Engine.SetTimeScale(0.1~1)` 做命中停顿（对 Spine 同样生效）；`BaseLib.Extensions.FloatExtensions.OrFast(float time)`（BaseLib 3.4.10，当前版本）：Normal→time，Fast→time×0.3，Instant→time×0.01。未发现其它游戏内动画速度倍率。
+- 模组 `ArtoriaAnim.PlaybackSpeed()` 直接调用 `1f.OrFast()` 换算：Normal 1f、Fast `1/0.3≈3.3333f`、Instant `1/0.01=100f`（Instant 不会真的用它，由 `IsInstant()` 直接跳过动画）。非猜测的固定倍率。
+- `StartClip`：`st.SetTimeScale(PlaybackSpeed()); st.SetAnimation(...); cur.SetTimeScale(1f)`——速度应用在 `SpineAnimationState.timeScale`（状态级），entry 乘数 1；轨道时间 `GetTrackTime()` 仍按动画时间计，`HitSeconds/Duration` 判定不变 → 伤害随动画命中帧一起提前。`BeginLunge` 的 Tween `SetSpeedScale(PlaybackSpeed())` 让位置位移与动画同倍率；hitstop 通过 `Engine.TimeScale` 自动同时作用于两者。
+- CreatureAnimator 驱动的动画（受击 hurt、Cast/PowerUp、`ArtoriaSpell/ArtoriaSpell02` 等）：所有 `NCreature.SetAnimationTrigger` 之后 Harmony Postfix → `ArtoriaAnim.NotifyExternalTrigger` → 非宝具时 `SyncPlaybackSpeed(creature)` 设置同一个 state 的 timeScale；`BackToIdle` 也先设速度。宝具期间退出（由舞台自己的 show 时钟推进）；`ShouldSwallowTrigger` 不变。
+- Instant：`IsInstant()` 时 `PerformAttackAsync/PerformCounterAsync/PlayNobleAtlasAsync` 全部走直接结算、不 StartClip/不建舞台。普通 Fast 是真正 3.333× 播放 + 关键帧同步，不是 Instant。
+
+### 3.11.6 魔力放出（`ManaBurstCard.cs`）
+
+| 等级 | 费用 | 打出时回能 `GainEnergy` | 每次攻击后临时力量 `TempStrength` |
+|---|---:|---:|---:|
+| 基础 | 0 | 1 | 1 |
+| `+` | 0 | 1（不变） | 2 |
+| `++` | 0 | 2 | 2（保持，不再升 3） |
+
+- `CanonicalVars`：`TempStrength=1`、`GainEnergy=1`；文案：`打出时恢复 {GainEnergy:diff()} 点能量。/ 本回合中，每当你攻击后，获得 {TempStrength:diff()} 点临时力量，持续至反击阶段结束。`
+- `OnPlay`：`await PlayerCmd.GainEnergy((decimal)gain, Owner); await PowerCmd.Apply<ManaBurstAuraPower>(..., perAttack, ...)`——0 费时真实加能量。
+- `OnUpgrade`：lvl1 → `TempStrength.UpgradeValueBy(1)`；lvl≥2 → `GainEnergy.UpgradeValueBy(1)`。攻击触发（主动/反击逐击）、阶段末清除（`ManaBurstStrengthPower.ExpireAsync`）未改。
+
+### 3.11.7 新增/修改文件（本轮）
+
+新增：`src/Anim/NobleTheater.cs`；`assets/saber/atlas/{100100.atlas,100100.png,100100.spine-json}`（Atlas 新 29 段库）；`assets/saber/noble/{np.geom,materials.fate,100100_tex01.png,100100_tex02.png,Start_nf_tex.png,events.fate}`。修改：`src/Anim/SaberSpine.cs`、`src/Anim/ArtoriaAnimator.cs`、`src/Anim/ArtoriaClips.cs`、`src/Anim/ArtoriaAnim.cs`、`src/Cards/ManaBurstCard.cs`、`src/Patches/ArtoriaDeathPatch.cs`、`src/Testing/ArtoriaConsoleCmd.cs`、`README.md`、`Artoria.dll`。未改：`CounterPhase.cs`、`CounterPower.cs`、`ExcaliburCard.cs`（伤害/辉光/新牌/保护逻辑原样）、`InvisibleAirCard.cs` 等。
+
+### 3.11.8 未解决/限制（本轮）
+
+1. 附加宝具演出未移植：特写 cutin、卷轴字幕、BGM/语音、伤害数字、敌人受击、背景切换、黑屏淡出。舞台只有 np.geom 帧（含角色+法阵+光炮+最终光线）与 0–9.07s 的新 Atlas Actor；画面较参考模组朴素但核心“蓄力→举剑→释放→光炮→淡出收招”完整。
+2. 新 Atlas 缺 `treasureArms5_a`（参考事件 10.16s 的释放动作）；10.16s 之后由 np.geom 网格呈现角色，不使用该缺失动作。
+3. np.geom 渲染按 30fps 取整帧（未做参考模组的奇偶半帧 Tween 插值），光效为逐帧 30fps；舞台 Actor 初始 ready 若晚于第一帧，会按当前 show 跳到对应段落（p7 Fast 首次在 show=2.293 启动 2_a，画面不错位）。
+4. 未移植 UnityCutin 等意味着 `Actor.Visible` 不包含 cutin 判断；9.07s 后 Actor 一律隐藏（与参考 Saber 行为一致）。
+5. 新 Atlas 的 `attack_a03/attack_ex03/attack_b03/attack_q*/attack_ex02/ex04` 未作为反击段（原因见 3.11.3）；它们仍可手动播放但大位移动作在 ST2 单独立绘里会出框。
+6. Fast 倍率来自 BaseLib `OrFast`（时间 ×0.3）；如游戏未来版本改该值，自动跟随。原版只缩短等待不加速 Spine，本模组为了让长动作完整播完选择真正设置 state.timeScale（3.333×）——这是对“继承 Fast 设置”的实现方式说明。
+7. 测试仍为 ScenarioRunner（窗口 `artoria model`，Ironclad 开局替换角色）+ DebugOnly 命令；未重做真实新档完整 UI 流程/联机/宝具中真实死亡等（与前一轮同一边界）。
+
+## 6.12 第二轮实测记录（2027-01-01）
+
+环境：隔离测试实例窗口 800×450（渲染 2419×1361 截屏）、`ARTORIA_ANIM_TRACE=1`；日志 `ArtoriaTests\<name>.log` / `<name>.godot.log`。
+
+| 场景 | 结论 |
+|---|---|
+| `p0_atlas_probe` / `p1_tune` | 新 Atlas 加载成功 `Saber animation library = Atlas (100100, 29 clips)`；`ATLAS-SHOT clip=wait track=0.833 now=wait`；1.9 倍偏大、0.5 倍偏小 → 定 1.3；截图 `atlas_shots/wait_00.png` |
+| `p2_atlas_all`（窗口，113s，成功） | 实际预览全部 29 段：每段等间隔 6 帧（eye 1 帧）共 164 张到 `atlas_shots\`，合成 `atlas_sheets2\<clip>.png`（3×2 大格）。首跑一次 D3D12 device lost（环境偶发），重跑成功 |
+| `p3_noble`（窗口 Normal，62s，成功） | 新宝具：`NOBLE-START lib=atlas +35290` → `NOBLE-THEATER speed=1` → Actor `wait02@0.469`、`treasureArms1_a@0.594`、`2_a@1.887`、`3_a@4.64`、`4_a@8.702` → `NOBLE-HITPOINT reached=True show=12.201`（+47625）→`onHit` →`NOBLE-COMPLETE reachedEnd=True show=17.514`（+54079）→`NOBLE-END completed=True`；整段墙钟 18.8s。9 辉光 → 每敌 18：TWIG_SLIME_S 10 死、LEAF_SLIME_S 11 死、TWIG_SLIME_M 26→8；能量 102→100；旧牌进 exhaust、手牌顶新 Excalibur(cost2,Exhaust,Retain)；结束 `noble=False,nobleActive=0,tokens.n=2`，Saber 回战斗左侧原位（np_19/20）。截图归档 `ArtoriaTests\noble_new_shots\20270101-021353-296-np_01.png`（起手举剑）、`…021354-188-np_02.png`（竖剑法阵）、`…021355-266-np_03.png`（蓄力）、`…021356-457-np_04.png`（金色爆发）、`…021359-786-np_07.png`（横剑+剑光）、`…021403-684-np_10.png`（光束）、`…021404-694-np_11.png`（白光）、`…021404-…`、`…021408-573-np_15.png` / `…021410-031-np_16.png`（Excalibur 中央光柱+光环）、`…021414-100-np_19.png`（回战斗，TWIG_SLIME_M 8/26） |
+| `p4_combo3`（窗口 Normal，51s，成功） | 风王+：`COUNTER-START hits=3 duration=5.833`；`COUNTER-HIT hit=1 clip=attack_b reached=True` → 伤害 +36718（hp 40→38）；`hit=2 clip=attack_a reached=True` → +39607（38→36）；`hit=3 clip=attack_a02 reached=True` → +42024（36→34）；`COUNTER-END` 各段 ended=True、`GROUP-DONE delivered=3/3`、`PHASE-END` 无异常、能量/手牌不变。截图 `combo_new_shots\*-c3_*.png`，`c3_sheet_A/B.png`：三击姿态连续（无中间回待机），结束回原位 wait |
+| `p5_combo4`（窗口 Normal，52s，成功） | 风王++：`hits=4 duration=8.3`，四段 clip attack_b/attack_a/attack_a02/attack_ex 均 reached=True，伤害 40→38→36→34→32，`GROUP-DONE delivered=4/4`，`PHASE-END` 正常 |
+| `p6_attack_normal`（窗口，35s，成功） | `ATTACK-START attack_b +24868 → ATTACK-HIT reached=True +26392（墙钟 1524ms）→ ATTACK-END ended=True +28394（总 3526ms）`；伤害 6（敌人 HP 40→34，见 state） |
+| `p6_attack_fast`（窗口 Fast，32s，成功） | 同场景：`+21908 → +22171（263ms）→ +22834（926ms）`；命中提前 5.8×、总时长 3.8× 快；reached=True 不丢命中；state 敌人 40→34 |
+| `p7_noble_fast`（窗口 Fast，62s，成功） | `NOBLE-THEATER start speed=3.333`；Actor 2_a/3_a/4_a 按 show 2.293/5.583/9.703 切换；`NOBLE-HITPOINT reached=True show=12.203 +36157`（从 START +32345 计 3812ms vs Normal 12335ms）；`NOBLE-COMPLETE reachedEnd=True +38699`，总 6355ms vs Normal 18789ms；伤害/辉光/新牌/结束状态与 Normal 相同 |
+| `p8_attack_instant`（窗口 Instant，32s，成功） | 无任何 ATTACK-START/HIT/END trace（跳过动画），敌人立即 40→34，能量 53→52 |
+| `p9_noble_instant`（窗口 Instant，59s，成功） | `NOBLE-START visual=False` → `NOBLE-DAMAGE-NODE onHit (no theater)` +31192 → `NOBLE-END completed=False` +31253；godot.log 出现 `has won against encounter ENCOUNTER.SLIMES_WEAK`（宝具立即击杀并进入下一遭遇，之后 state 为新遭遇的满血敌人 energy=3，属场景在 Instant 下推进过快，不是丢伤害） |
+| `t10_mana2`（headless，41s，成功） | 初始 energy 53；基础：desc「打出时恢复 1 点能量/获得 1 点临时力量」cost=0 → 打后 energy 54、AURA 1；`+`：desc 回能 1/力量 2 → energy 55、AURA 1→3；`++`：desc 回能 2/力量 2、cost 0 → energy 57、AURA 3→5；STRIKE（1 费）后 energy 56、STRENGTH 5、TEMP 5（+5=1+2+2 一次）；TWIN_STRIKE 两段后 STRENGTH/TEMP 10（只 +5 一次）；enemyattack + phaserun 后反伤正常、阶段末 AURA/STRENGTH/TEMP 清空 |
+| `t5_wind`（headless，73s，成功） | 新连击序列下数值与旧版一致：1 击 40→38 hits1；风王+ 3 击 38→32 hits4；风王++ 4 击 32→24 hits8；两敌同阶段各 8（hits16）；DAMP 三组 → 第 4 组被拒（collected 7 不变、hits24）；力量+易伤下 3 击击杀（stoppedEarly=1、hits27） |
+| `t2_phase_basic`（headless，36s，成功） | collected 4 / resolved 4 / hits 4；组上限、多段只 1 组等与旧版一致；最终 CALCIFIED 40→38（其余状态同旧日志） |

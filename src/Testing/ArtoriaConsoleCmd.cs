@@ -499,6 +499,32 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     return new CmdResult(true, SpineAtlasProbe.Run(args[1], args[2]));
                 }
 
+                case "atas":
+                {
+                    // 测试用（开发预览）：直接在当前 Saber 节点上播放指定 Atlas 动画，按时间抓取整屏帧。
+                    // usage: artoria atas <clip> <startMs> <intervalMs> <count> [scale] [x] [y] [label]
+                    if (args.Length < 5)
+                    {
+                        return new CmdResult(false, "usage: artoria atas <clip> <startMs> <intervalMs> <count> [scale] [x] [y]");
+                    }
+                    string clip = args[1];
+                    int startMs = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
+                    int intervalMs = int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture);
+                    int count = int.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture);
+                    float scale = args.Length > 5 ? float.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) : SaberSpine.SpriteScale;
+                    float px = args.Length > 6 ? float.Parse(args[6], System.Globalization.CultureInfo.InvariantCulture) : 0f;
+                    float py = args.Length > 7 ? float.Parse(args[7], System.Globalization.CultureInfo.InvariantCulture) : 0f;
+                    string label = args.Length > 8 ? args[8] : clip;
+                    Task tPrev = PreviewAtlasAsync(me, clip, startMs, intervalMs, count, scale, px, py, label);
+                    return new CmdResult(tPrev, true, $"ARTORIA_ATLAS clip={clip} shots={count}");
+                }
+
+                case "atlaslib":
+                {
+                    // 测试用：输出当前动画库信息（Atlas 29 段 or 旧库回退）。
+                    return new CmdResult(true, $"ARTORIA_ATLASLIB usingAtlas={SaberSpine.UsingAtlas} files={SaberSpine.AtlasFilesPresent}");
+                }
+
                 case "restsite":
                 {
                     List<MegaCrit.Sts2.Core.Entities.RestSite.RestSiteOption> opts = MegaCrit.Sts2.Core.Entities.RestSite.RestSiteOption.Generate(me);
@@ -593,4 +619,88 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
     private static string DumpPile(Player me, PileType pile)
         => string.Join(";", pile.GetPile(me).Cards.Select(card =>
             $"{card.Id.Entry}|{card.Title}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetResolved()}|kw={{{string.Join(",", card.Keywords)}}}|canplay={card.CanPlay()}"));
+
+    /// <summary>
+    /// 测试用（开发预览，DebugOnly）：直接把指定 Atlas 动画播在 Saber 节点上，并在 startMs 后每隔 intervalMs 抓一张整屏图。
+    /// 输出到 D:\AI\work\ArtoriaTests\atlas_shots\&lt;clip&gt;_NN.png，同时在 godot.log 写 ATLAS-SHOT 记录（轨道时间/动画名/耗时）。
+    /// 只用于“实际预览 29 段动画各自演了什么”，不改变任何战斗规则。
+    /// </summary>
+    private static async Task PreviewAtlasAsync(Player me, string clip, int startMs, int intervalMs, int count, float scale, float x, float y, string label)
+    {
+        try
+        {
+            MegaCrit.Sts2.Core.Nodes.Combat.NCreature? cn = me.Creature.GetCreatureNode();
+            Godot.Node2D? node = cn?.Visuals?.FindChild("ArtoriaSaberSpine", true, false) as Godot.Node2D;
+            if (node == null)
+            {
+                ModEntry.Logger.Info("[ArtoriaPreview] no ArtoriaSaberSpine node");
+                return;
+            }
+            node.Scale = new Godot.Vector2(scale, scale);
+            node.Position = new Godot.Vector2(x, y);
+            var sprite = new MegaCrit.Sts2.Core.Bindings.MegaSpine.MegaSprite((Godot.Variant)node);
+            MegaCrit.Sts2.Core.Bindings.MegaSpine.MegaAnimationState? st = sprite.TryGetAnimationState();
+            if (st == null)
+            {
+                ModEntry.Logger.Info("[ArtoriaPreview] animation state not ready for " + clip);
+                return;
+            }
+            st.SetAnimation(clip, false, 0);
+            using (MegaCrit.Sts2.Core.Bindings.MegaSpine.MegaTrackEntry? cur = st.GetCurrent(0))
+            {
+                cur?.SetTimeScale(1f);
+            }
+            string dir = @"D:\AI\work\ArtoriaTests\atlas_shots";
+            System.IO.Directory.CreateDirectory(dir);
+            Godot.SceneTree? tree = node.GetTree();
+            if (tree == null)
+            {
+                return;
+            }
+            ulong t0 = Godot.Time.GetTicksMsec();
+            int shot = 0;
+            ulong next = (ulong)Math.Max(0, startMs);
+            while (shot < count)
+            {
+                await tree.ToSignal(tree, Godot.SceneTree.SignalName.ProcessFrame);
+                ulong el = Godot.Time.GetTicksMsec() - t0;
+                if (el < next)
+                {
+                    continue;
+                }
+                try
+                {
+                    await tree.ToSignal(Godot.RenderingServer.Singleton, Godot.RenderingServer.SignalName.FramePostDraw);
+                    Godot.Image? img = node.GetViewport()?.GetTexture()?.GetImage();
+                    string file = System.IO.Path.Combine(dir, $"{label}_{shot:00}.png");
+                    if (img != null)
+                    {
+                        img.SavePng(file);
+                    }
+                    string curName = "";
+                    double tt = 0;
+                    using (MegaCrit.Sts2.Core.Bindings.MegaSpine.MegaTrackEntry? c = st.GetCurrent(0))
+                    {
+                        if (c != null)
+                        {
+                            curName = c.GetAnimationName();
+                            tt = c.GetTrackTime();
+                        }
+                    }
+                    ModEntry.Logger.Info($"[ArtoriaPreview] ATLAS-SHOT clip={clip} label={label} k={shot} el={el}ms track={tt:0.###} now={curName} scale={scale} pos=({x},{y}) file={file}");
+                }
+                catch (Exception ex)
+                {
+                    ModEntry.Logger.Info("[ArtoriaPreview] shot failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+                shot++;
+                next = (ulong)Math.Max(0, startMs) + (ulong)shot * (ulong)Math.Max(1, intervalMs);
+            }
+            ModEntry.Logger.Info($"[ArtoriaPreview] ATLAS-DONE clip={clip} label={label} shots={shot}");
+        }
+        catch (Exception ex)
+        {
+            ModEntry.Logger.Info("[ArtoriaPreview] failed: " + ex);
+        }
+    }
 }
