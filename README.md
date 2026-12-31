@@ -1278,3 +1278,10 @@
 | `vp3_counter_voice`（窗口 Normal，47s，成功） | 风王结界+ → 骑士的迎击 → `enemyattack 5 0 1`（触发 `hit 002di_da2.mp3`）→ `artoria phaserunbg`：`VOICE counter SV2_0_Extra4.mp3 len=2.44s` 紧接 `COUNTER-START hits=3 duration=5.833`；三段 `attack_b`/`attack_a`/`attack_a02` 全部 `reached=True runLive=True`，`COUNTER-END ended=True`；伤害 40→38→36→34；vc_03 立绘前冲至邪教徒前、面朝右。 |
 | `t2_phase_basic`（headless Fast，32s，成功，最终构建） | Scenario completed successfully，0 ERROR/Exception；collected 4 / resolved 4 / hits 4 与上一轮一致；语音改动不影响战斗结算。 |
 | `t5_wind`（headless Fast，67s，成功，最终构建） | Scenario completed successfully，0 ERROR/Exception；风王 1/3/4 击、上限 3 组、击杀停止等数值链路与上一轮一致。 |
+
+### 6.13.1 后续部署约定（用户 2027-01-01 03:43）
+
+> 用户明确：后续只在独立实例（`D:\AI\work\ArtoriaStandalone\game\mods\Artoria`）、隔离测试实例（`D:\AI\work\ArtoriaTests\isolated\game\mods\Artoria`）实验，以及向 GitHub 部署；**成品目录与真实游戏 mods 不再部署**，除非用户特别要求。
+
+- 后续改动流程：构建（仓库根 `Artoria.dll` 为编译输出）→ 同步独立实例 → `run-artoria-scenario.ps1` 自动同步隔离测试实例并实机验证 → 更新 README/交接文档 → `git add -A && git commit && git push origin main`。
+- 不再复制到真实游戏 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria`，也不再以成品目录为部署目标。上表 6.13 的“四处同哈希”是 2027-01-01 第三轮当时的历史部署记录；真实游戏 mods 目前停在第三轮 `A772CECA…`，后续不会自动跟进。
