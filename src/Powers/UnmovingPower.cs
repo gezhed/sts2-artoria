@@ -28,7 +28,7 @@ public sealed class UnmovingPower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    protected override string ArtKey => "vigorpower";
+    protected override string ArtKey => "vigor_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

@@ -5,18 +5,18 @@
 - 目标游戏版本：**v0.115.0**（Godot + .NET 9，Windows）
 - 依赖：**BaseLib 3.4.10+**
 - 模组 ID：`Artoria`，版本 `0.1.0`
-- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）。
+- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）；**同日新增选人界面背景/选人立绘/顶栏与角色图标头像的 Saber 替换**（见 3.7 节），并修正了卡图/Power/遗物占位键（全部显示为原版铁甲战士图，仍非专属图）；**同日调研公开 FGO 动作库并验证 Atlas 新版 29 段 Unity 动作可转成 Spine 4.2.40 工程、被游戏内置 spine-godot 加载**（见 3.8 节，尚未接入战斗）。
 
 ---
 
 ## 一、安装与运行
 
 1. 确保游戏为 v0.115.0，且已安装并启用 BaseLib（≥3.4.10）。
-2. 将 `Artoria.dll` 与 `Artoria.json` 放入 `<游戏目录>/mods/Artoria/`（本机已部署到 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria\`）。
+2. 将 `Artoria.dll`、`Artoria.json` 与 `assets\` 目录一起放入 `<游戏目录>/mods/Artoria/`（本机已部署到 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria\`；`assets\` 含 3.6 的战斗 Spine 与 3.7 的选人/头像 PNG，缺失时退回原版铁甲战士占位）。
 3. 启动游戏，在模组列表中启用 `Artoria`（无需额外 pck 资源，`has_pck=false`）。
 4. 角色选择界面选择「阿尔托莉雅」开始游戏。
 
-> 美术为占位：角色模型复用 BaseLib `PlaceholderCharacterModel`（铁甲战士素材），卡图/遗物图标/Power 图标复用原版同名或相近资源。模组不含独立立绘、卡面、音效资源。
+> 美术现状：角色战斗模型已换为 FGO Saber Spine（3.6）；选人界面背景、角色选择按钮立绘、顶栏/面板头像与角色图标场景已换为 Saber（3.7）。**卡图（12 张）、Power 图标（8 个）、遗物图标（3 个）、卡池能量图标、地图标记（MapMarker）等仍是原版铁甲战士占位图**（不是缺图，也不是 Saber 专属图）；没有独立 pck、音效、语音与英文文案。
 
 ### 从源码重新构建（可选）
 
@@ -42,12 +42,13 @@
 
 | 文件 | 说明 |
 |---|---|
-| `Artoria.dll` | 编译产物（Release，.NET 9，77,312 字节，含 2026-12-31 新增的三张辅助技能牌） |
+| `Artoria.dll` | 编译产物（Release，.NET 9，**99,840 字节**，含 2026-12-31 的三张辅助技能牌、Saber 战斗动画、选人/头像 UI 补丁、占位键修正与 `uidump`/`spinetest` 测试命令） |
 | `Artoria.json` | 模组清单（id、版本、依赖 BaseLib 3.4.10、min_game_version 0.115.0） |
 | `Artoria.pdb` | 调试符号（可选，随构建生成） |
 | `README.md` | 本文件（交付说明 + 测试报告） |
 | `src/` | 全部源码（见下表） |
 | `assets\saber\spine\` | 阿尔托莉雅（Saber）FGO Spine 战斗动画资源：`saber.atlas`、`saber.spine-json`（28.5 MB）、`saber.png`（3.6 MB）；复制自参考模组 3858259764 的 `assets/saber/spine`，**部署模组时必须与 DLL 一起复制**（见 3.6 节） |
+| `assets\saber\ui\` | Saber 选人/头像素材（约 6.1 MB）：`selection.png`（1936×1119 选人背景）、`portrait.png`（512×724 选人按钮立绘）、`face.png`（128×128 圆角头像，由原方形本地加 22px 圆角）、`face_outline.png`（128×128 白色剪影轮廓，本地生成）、`face_source.png`（原方形参考图，不参与显示）、`battle.png`（256×256，备用）；复制/处理自参考模组 `assets/saber`（见 3.7 节） |
 | `obj/` | 构建中间产物（非交付内容，可删除） |
 
 ### 源码 `src/`
@@ -87,11 +88,13 @@
 | `Relics/AvalonRelic.cs` | 阿瓦隆：格挡保留、复活、篝火恢复 |
 | `Relics/FarAvalonRelic.cs` | 遥远的理想城：篝火双锻造选项 |
 | `Patches/TestScenarioGatePatch.cs` | 测试辅助：仅在环境变量 `ARTORIA_TEST_SCENARIO=1` 或模组目录存在 `test_scenario.flag` 时放开游戏自带 ScenarioRunner；正常游玩不生效 |
+| `Visuals/ArtoriaUiArt.cs` | 选人界面与头像（纯表现层）：从 `assets/saber/ui` 加载散装 PNG（`Image.LoadFromFile` + `ImageTexture`）；Harmony 显示层补丁把 `CharacterModel.IconTexture/IconOutlineTexture/Icon`、`NCharacterSelectButton.Init/InitAsRotating`、`NCharacterSelectScreen.SelectCharacter` 的显示替换为 Saber（只在 `ArtoriaCharacter` 时生效）；并含 `ARTORIA_UI_AUTOSHOT=1` 测试截图钩子与 `uidump` 的资源存在性自检 |
 | `Anim/SaberSpine.cs` | 加载 Saber Spine 资源（atlas/spine-json/skeleton data）并在阿尔托莉雅自己的 `NCreatureVisuals` 下挂载 `SpineSprite`，隐藏原铁甲战士 `%Visuals`（不改铁甲战士资源、不影响其他角色） |
 | `Anim/ArtoriaAnimator.cs` | 用原版 `CreatureAnimator`/`AnimState` 构建 Saber 动画状态机：待机 stand、受击 hurt、攻击 attack_b、技能 spell/spell02、强力剑击 fsm_attack_ex、宝具 NP_actor、反击三连击/四连击队列 |
 | `Anim/ArtoriaAnim.cs` | 表现层入口（纯表现、同步、不 await）：卡牌/反击触发的动画切换、强力剑击请求、宝具播放与定时回落、风王结界 `++` 的四连击标记（`ConditionalWeakTable<Creature, State>`） |
 | `Patches/ArtoriaDeathPatch.cs` | 死亡表现补丁：收到原版 `SetAnimationTrigger("Dead")` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（仅阿尔托莉雅视觉） |
-| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人等）；正常游玩不触发 |
+| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人、`uidump` 检查 UI 素材与原版占位资源键、`spinetest` 用内置 Spine 运行时加载 Atlas 转换工程等）；正常游玩不触发 |
+| `Testing/SpineAtlasProbe.cs` | 测试辅助：`artoria spinetest <atlas> <spine-json>` 用游戏内置 spine-godot 运行时尝试加载 model-maker 导出的 Spine 工程（`SpineAtlasResource` / `SpineSkeletonFileResource` / `SpineSkeletonDataResource` / `SpineSprite`），结果写 `ArtoriaTests\spinetest_result.txt`（见 3.8） |
 
 ### 测试资产（不属于模组交付物，位于 `D:\AI\work\ArtoriaTests\`）
 
@@ -373,6 +376,98 @@
 - `screenshot <label>`（原版控制台命令）：把当前视口写到 `user://screenshots/<时间>-<label>.png`；本轮窗口模式验证用它在待机/施法/反击各段截图。
 - headless 场景中 `GetCreatureNode()` 可能返回 null（无真实视觉），`ArtoriaAnim` 的调用全部有 null 检查与 try/catch，战斗逻辑不受影响（见 6.6 回归）。
 
+### 3.7 选人界面与头像替换（2026-12-31 新增，纯表现层）
+
+> 问题：3.6 只换了战斗内视觉，角色选择界面的背景 CG、角色按钮立绘、顶栏/面板头像仍是铁甲战士。本轮用参考模组自带的 FGO 立绘/头像资源 + Harmony 显示层补丁替换这些 UI；不改卡牌/数值/流程，也不改原版文件。
+
+#### 素材（参考模组 `D:\AI\work\3858259764\assets\saber` → 本模组 `assets\saber\ui\`）
+
+| 文件 | 尺寸 | 用途 |
+|---|---|---|
+| `selection.png` | 1936×1119 | 选人界面背景 CG（FGO 草地上持剑画面）→ 叠加在 `NCharacterSelectScreen` 的 `AnimatedBg` 容器中（节点 `ArtoriaSaberBg`） |
+| `portrait.png` | 512×724 | 选人界面角色按钮立绘（原版 `char_select_ironclad.png` 只有 132×196） |
+| `face.png` | 128×128 | 顶栏/面板头像（原版 `character_icon_ironclad.png` 为 85×85）。参考图是满铺方形，本地用 System.Drawing 裁成圆角 22px、四角透明后保存 |
+| `face_outline.png` | 128×128 | 头像轮廓（原版 `character_icon_ironclad_outline.png` 是同形状纯白剪影）。本地按 face.png 的圆角形状生成纯白剪影 |
+| `face_source.png` | 128×128 | 未处理的原始方形 face.png（留档，不参与显示） |
+| `battle.png` | 256×256 | 备用（本轮未用到） |
+
+全部是从参考模组复制的 FGO 提取资源，版权归原权利人，仅本机个人使用、不再分发。**部署时必须把 `assets\` 与 DLL 一起复制**。
+
+#### 实现（`src/Visuals/ArtoriaUiArt.cs`）
+
+- **加载**：`Assembly.Location` 定位模组目录 → `Image.LoadFromFile("assets/saber/ui/<file>.png")` → `ImageTexture.CreateFromImage(img)`。散装 PNG 不依赖 Godot 导入/pck（`has_pck=false` 也能用）；缺文件时只 Warn 一次并回退原版占位，不崩溃。
+- **Harmony 补丁**（全部只在 `__instance is ArtoriaCharacter` 时生效，其他角色零影响）：
+
+| 目标 | 补丁 | 效果 |
+|---|---|---|
+| `CharacterModel.IconTexture` getter | Postfix 返回 `face.png` | 顶栏、存档、多人等所有使用该属性的角色头像 → Saber |
+| `CharacterModel.IconOutlineTexture` getter | Postfix 返回 `face_outline.png` | 头像轮廓层 → Saber 剪影 |
+| `CharacterModel.Icon` getter | Postfix 返回一个 `TextureRect`（用 `face.png`，`KeepAspectCentered` + FullRect，原铁甲场景 `QueueFree`） | 统计/多人/角色信息等用到的角色图标场景 → Saber 头像 |
+| `NCharacterSelectButton.Init(character, del)` | Postfix：未锁定时把 `%Icon.Texture` 设为 `portrait.png` | 底部角色选择按钮的立绘 → Saber（锁定态保留原版锁定图；本机存档已解锁） |
+| `NCharacterSelectButton.InitAsRotating(resolved, del)` | Postfix：`resolved` 是 Artoria 时同样替换 | 随机轮换角色到 Saber 时的按钮图标 |
+| `NCharacterSelectScreen.SelectCharacter(charSelectButton)` | Postfix：若选中的是未锁定的 Artoria，遍历 `AnimatedBg` 子节点把原版背景（铁甲 `char_select_bg_ironclad` 场景）`Visible=false`，再追加一个 `ArtoriaSaberBg`（`TextureRect` = `selection.png`，`KeepAspectCovered`，FullRect，MouseFilter=Ignore） | 选中 Saber 时整屏背景 CG → Saber；切到其他角色时游戏清空 `AnimatedBg` 子节点，原版背景自动恢复、无残留 |
+
+- 未改 `ArtoriaCharacter` 的 `PlaceholderCharacterModel` 基类或 `CustomCharacterSelectIconPath` 等 BaseLib 路径属性：那些走 `ResourceLoader.Load<CompressedTexture2D>`，散装 PNG 没有 Godot 导入产物无法直接加载；因此在显示层（TextureRect.Texture / Control）替换。
+- 头像轮廓 `face_outline.png` 是圆角方形的白色剪影（不是铁甲头盔轮廓）；`face.png` 圆角处理只影响 Saber 头像，`face_source.png` 保留原图。
+
+#### 同时修正的占位资源键（让卡图/Power/遗物从"缺图"变为可显示的原版占位图）
+
+- 根因：原版资源路径用 `Id.Entry.ToLowerInvariant()`，而 `Id.Entry` 是 `SCREAMING_SNAKE` 小写（如 `STRIKE_IRONCLAD` → `strike_ironclad`）；本模组之前把卡牌/能力占位键写成了无下划线的 `strikeironclad` / `flamebarrierpower` / `burningblood` 等，资源不存在 → 选人界面里 Excalibur 遗物图标显示红色缺图字样（实测 `ui_shots_run1\_crop_relic.png`）。
+- 已修正为原版真实键：
+  - 卡牌（12）：`strike_ironclad`、`defend_ironclad`、`outrage`、`impervious`、`rage`、`shrug_it_off`、`barricade`、`taunt`、`flame_barrier`、`inflame`、`body_slam`、`unmovable`
+  - Power（8）：`strength_power`、`flame_barrier_power`、`thorns_power`、`radiance_power`、`well_laid_plans_power`、`barricade_power`、`afterimage_power`、`vigor_power`
+  - 遗物（3）：`burning_blood`、`anchor`、`runic_pyramid`
+- `artoria uidump` 的 `assets` 自检（`ArtoriaTests\ui_dump\ui_dump.txt`）实测：12 张卡的 atlas+png、8 个 Power 的 atlas+png、3 个遗物的 atlas+outline+png **全部存在（YY/YYY）**。**它们仍然是原版铁甲战士占位图，不是 Saber 专属图**——用户要自备的正是这些图（清单见给用户的回复/第 6.7 节）。
+
+### 3.8 公开 FGO 角色动作库调研与「Atlas 新动作 → Spine」可行性验证（2026-12-31，未接入战斗）
+
+> 目的：3.6 的参考模组旧 Spine 只有 7 段动作（无行走/格挡/胜利/多套攻击/宝具分段）。本轮调查公开 FGO 动作来源，并用 `model-maker` 把 Atlas 上 Saber（ID 100100）**新版 29 段 Unity 动作**转成 Spine 工程，验证游戏内置 spine-godot 能否加载。
+
+#### 公开来源（全部实测可访问）
+
+| 来源 | 内容与结论 |
+|---|---|
+| **Atlas Academy API / 静态站** | `https://api.atlasacademy.io/nice/JP/servant/100100` 返回 Saber 的立绘/头像/指令卡/模型清单 URL；模型包 `https://static.atlasacademy.io/JP/Servants/100100/100100`（实测 HTTP 200，**11,130,688 字节**；`manifest.json` 列出 `100100`(Modified Unity3D) 与 3 个 Texture2D）。立绘 `CharaGraph/100100/100100a@1.png`、头像 `Faces/f_1001000.png` 等直链实测 200 |
+| **katboi01/FateViewer**（在线 <https://katboi01.github.io/FateViewer/>；仓库 GitHub，源码在 git.japari.cafe） | Unity WebGL 模型/动画查看器，读上述 Atlas 模型包；仓库只有编译后的站点（Build/），不含素材。文档称 `index.html?id=100100` 可直达角色 |
+| **37-T/fateviewer-animation-export**（MIT） | UnityPy 读模型包列 clips/states/renderers，Playwright 控制 FateViewer 把待机/攻击/受击录成 512×512 透明 GIF（30ms/帧）；仓库**不含模型/GIF**，录制坐标对 FateViewer 版本敏感（文档要求 2.4.4，GitHub 构建是 2.4.3）；要录 29 段需扩展 keys |
+| **An-duanjian/model-maker** | 离线 FGO 战斗资源编辑器（Windows，Python 3.13）；`battle_assets/battle_assets.py model-export <actor.bundle> <project>` 调 `analysis/spine_bridge/project.py:export_project` 生成可编辑 Spine 工程；角色原包不随代码分发 |
+| **atlasacademy/fgo-game-data-api** | 资产 URL 索引/数据（不是动作库本身） |
+
+公开的**老版 Spine 原始 JSON** 没有官方或成体系的仓库（社区多为网盘解包合集；参考模组自带的就是其中一份）。可复现的公开路线是走 Atlas 的 **Unity 骨骼动画模型**（Animator + SkinnedMeshRenderer + AnimationClip）。
+
+#### Saber 100100 的 Atlas 模型（UnityPy 解析）
+
+- 11,130,688 字节的 `Modified Unity3D` 包：29 个 `AnimationClip` + `SimpleAnimation` 的 29 个可播状态（30 fps）：
+  `wait`/`wait02`（待机 5.17s）、`damage_01`/`damage_02`（受击 0.53s）、`step_front`/`step_back`/`step_front02`/`step_back02`（移动步 0.77s）、`attack_a`/`a02`/`a03`（1.70/2.23/1.73s）、`attack_b`/`b02`/`b03`（1.90/2.23/1.83s）、`attack_q`/`q02`（1.93/1.77s）、`attack_ex`/`ex02`/`ex03`/`ex04`（2.47/1.83/4.63/1.83s）、`spell`/`spell02`/`spell03`（1.97/2.30/2.30s）、`treasureArms1_a`～`treasureArms4_a`（1.30/3.30/4.07/0.97s）、`eye_open`/`eye_close`（0.03s）。
+- 对比参考模组旧 Spine 的 7 个动作（stand/hurt/attack_b/spell/spell02/fsm_attack_ex/NP_actor）：Atlas 新版多出**真正的行走步、更多普攻与 EX 变体、第三种技能、第二种受击、宝具 4 段**。
+
+#### 转换与加载验证（实测）
+
+- 用便携 Python 3.13.5（下载到 `D:\AI\work\research\python313`）+ `research\model-maker` 执行。`battle_assets/contract.py` 要求 Python 3.13（`deps` 里的编译库只支持 3.13）；embeddable Python 的 `python313._pth` 需追加 `research\model-maker\battle_assets` 才能找到 `contract`。
+- **`model-export`（默认 Spine 4.3.23）与 `export_project(..., spine_version="4.2.40")` 均成功**：287 bones、1253 mesh attachments（全部 `type=mesh`、`path=100100__3141631219905946980`，引用同一张 2048×2048 贴图）、29 animations、4326 个可编辑动画通道、22023 个锁定通道（只读/受保护，仍随 JSON 导出）、`editorImportVerified=false`。每个动画是 bones 轨道（wait 273、attack_b 270、attack_ex03 248、spell 251 等），无 slots 轨道。
+- 产出：`editable\character.json`（47.6 MB，标准 Spine JSON：`skeleton{spine:"4.3.23"/"4.2.40", fps:30, images:"./images/"}` + bones/slots/skins/animations）+ `editable\images\100100__3141631219905946980.png`（3,589,226 字节，SHA-256 与参考模组 `saber.png` 一致 `0FA844FBBB444A5C…`）。**不直接产出 `.atlas`**，且 `images/` 页名与 attachment 的 `path` 不同名。
+- 补 atlas：按参考模组 atlas 的 spine-godot 格式写单 region：
+  ```
+  100100.png
+  size: 2048,2048
+  filter: Linear,Linear
+  pma: false
+  100100__3141631219905946980
+  bounds: 0,0,2048,2048
+  ```
+  贴图复制为 `100100.png`。
+- **关键坑**：游戏内置 `SpineSkeletonFileResource.load_from_file` 只把 `.spjson` / `.spine-json` 后缀当 JSON 文本解析（`if (!checkJson(...)) return ERR_INVALID_DATA;`），其他后缀一律当二进制 `.skel` 读取 → 开始用 `100100.json` 时返回 **30（ERR_INVALID_DATA）**。改名为 `100100.spine-json` 后解决；与版本无关但必须做。
+- **游戏内运行时加载实测**（新增 DebugOnly 命令 `artoria spinetest <atlas> <spine-json>`，headless ScenarioRunner，结果写 `ArtoriaTests\spinetest_result.txt`）：
+
+| 测试 | 结果 |
+|---|---|
+| 参考模组旧版 `saber.spine-json`（**Spine 4.2.40**） | `atlasLoad=0 skeletonLoad=0 dataReady=True sprite=True get_skeleton=Object`（对照，测试方法有效） |
+| Atlas→Spine **4.3.23**，文件名 `100100.json`（失败与后缀问题叠加，未单独归因版本） | `atlasLoad=0 skeletonLoad=30` |
+| Atlas→Spine **4.2.40** + 上述 atlas + `.spine-json` | **`atlasLoad=0 skeletonLoad=0 dataReady=True sprite=True get_skeleton=Object`**（通过；与参考旧版一致） |
+
+- **结论**：Atlas 新版 29 段动作 → `model-maker model-export(spine_version="4.2.40")` → 补单 region atlas + 用 `.spine-json` 后缀 → 游戏内置 spine-godot **4.2 运行时能成功加载并实例化 SpineSprite**。**尚未**：接到 `ArtoriaCharacter` 的战斗动画/替换现在的 7 段旧 Spine、做动作映射编排（walk/格挡/胜利/更多攻击变体/宝具分段）、实机渲染截帧或验证骨骼重定向视觉；属于下一步，不在本轮交付内。
+- 工具链与产物（**不属于模组交付**，只在 research 目录）：`D:\AI\work\research\{FateViewer, fateviewer-animation-export, model-maker, python313, pylibs}`、`research\atlas_saber\100100.bundle`、`research\atlas_saber\spine_project`（4.3.23）、`research\atlas_saber\spine_project_42`（4.2.40；`godot\100100.{atlas,png,spine-json}` 为可直接加载的一套）。FGO 素材版权归原权利人，仅本机个人使用；MIT 是工具代码许可，不含素材。
+
 ## 四、使用了哪些原生机制 vs 哪些是自定义实现
 
 ### 4.1 复用的游戏原生机制
@@ -415,7 +510,8 @@
 | `StrikeArtoria` / `DefendArtoria` | 原版打击/防御属于铁甲战士卡池且上限 1 次强化；为满足「阿尔托莉雅的所有卡牌可强化两次」，新建两张起始基础牌（数值仍为原版打击 6/+3/+3、防御 5/+3/+3） |
 | `Anim/SaberSpine.cs`、`Anim/ArtoriaAnimator.cs`、`Anim/ArtoriaAnim.cs` | 原版没有「把某个自定义角色的骨架换成 FGO Saber Spine 并接管动作」的现成配置：本模组覆写 `GenerateAnimator`，自写 Saber 骨架加载/挂载（隐藏铁甲战士 `%Visuals`）与动画状态机/表现层触发入口；不改铁甲战士或全局默认；动画只切换播放，不参与数值/流程 |
 | `Patches/ArtoriaDeathPatch.cs` | Saber 没有 die 动画：Harmony Postfix 在 `NCreature.SetAnimationTrigger("Dead")` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（只对阿尔托莉雅视觉生效） |
-| 测试辅助 `TestScenarioGatePatch`、`artoria` 命令 | 仅用于在正式版 exe 上跑游戏自带 ScenarioRunner 做真实引擎内测试；正常游玩不激活（需环境变量或 `test_scenario.flag`），且不改变任何游戏规则。2026-12-31 增加 `artoria model`（把 ScenarioRunner 的 Ironclad 玩家临时换成 ArtoriaCharacter 以验证动画） |
+| `Visuals/ArtoriaUiArt.cs` 的 6 个 Harmony 补丁 | 原版/BaseLib 只提供 `Custom*Path` 资源路径（走 `ResourceLoader` 的导入资源，散装 PNG 无法直接给）；本模组在显示层替换：`CharacterModel.IconTexture`/`IconOutlineTexture`（返回 `ImageTexture`）、`CharacterModel.Icon`（返回自建 TextureRect）、`NCharacterSelectButton.Init`/`InitAsRotating`（换 `%Icon.Texture`）、`NCharacterSelectScreen.SelectCharacter`（隐藏原版背景子节点 + 追加 `ArtoriaSaberBg`）。仅 `ArtoriaCharacter` 生效，不改原版资源、不影响其他角色；缺失 UI 文件时回退原版占位 |
+| 测试辅助 `TestScenarioGatePatch`、`artoria` 命令 | 仅用于在正式版 exe 上跑游戏自带 ScenarioRunner 做真实引擎内测试；正常游玩不激活（需环境变量或 `test_scenario.flag`），且不改变任何游戏规则。2026-12-31 增加 `artoria model`（把 ScenarioRunner 的 Ironclad 玩家临时换成 ArtoriaCharacter 以验证动画）、`artoria uidump`（UI 素材与原版占位资源存在性自检）、`artoria spinetest`（用内置 spine-godot 加载 Atlas 转换工程） |
 
 ---
 
@@ -424,7 +520,8 @@
 - 工具链：.NET SDK 9.0.321（`dotnet build -c Release`），目标 `net9.0`；引用游戏目录 `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` 与 BaseLib 3.4.10 的 `BaseLib.dll`。
 - 结果：**已成功生成，0 个错误**。仅 1 个非功能性警告 `MSB3539`（`BaseIntermediateOutputPath` 在 csproj 内设置晚于 MSBuild 使用，只影响中间产物缓存位置，不影响产物）。
 - 历史版本（2026-12-31 20:32，三张辅助技能牌）：`Artoria.dll` 77,312 字节，SHA-256 `CC84583758A27ACB…`。
-- **当前版本（2026-12-31 21:48，角色动画替换为 FGO Saber Spine 动画）**：`Artoria.dll` **88,064 字节**，SHA-256 `B2D6DF4EAF6E802B…`（完整值 `B2D6DF4EAF6E802BC739E0CBC710AE31D1D21C338205F9C2AE23C25C2966D91C`）。新增 `src/Anim/*`、`src/Patches/ArtoriaDeathPatch.cs`、`assets/saber/spine/*`（约 32.4 MB）以及卡牌 OnPlay/反击处的表现层调用；编译 0 错误。已同步部署到游戏 `mods/Artoria/`（DLL + `assets`；覆盖文件不影响正在运行的游戏进程，**重开游戏后**加载）。成品目录、游戏 `mods/Artoria/` 与隔离测试实例三处的 DLL 与 `assets` 一并核对；独立实例（ArtoriaStandalone）需重跑 `setup-artoria-standalone.ps1` 刷新。
+- 历史版本（2026-12-31 21:48，角色动画替换为 FGO Saber Spine 动画）：`Artoria.dll` 88,064 字节，SHA-256 `B2D6DF4EAF6E802B…`（完整值 `B2D6DF4EAF6E802BC739E0CBC710AE31D1D21C338205F9C2AE23C25C2966D91C`）。新增 `src/Anim/*`、`src/Patches/ArtoriaDeathPatch.cs`、`assets/saber/spine/*`。
+- **当前版本（2026-12-31 晚，选人/头像替换 + 占位键修正 + Atlas→Spine 验证探针）**：`Artoria.dll` **99,840 字节**，SHA-256 `6BF0BBDD5BF08BA408C6E17E18ECA1E9809937236730B139D314B2413E34B8FE`（前缀 `6BF0BBDD5BF08BA4`）。新增 `src/Visuals/ArtoriaUiArt.cs`、`src/Testing/SpineAtlasProbe.cs`、`assets/saber/ui/*`（约 6.1 MB）；修改 `ModEntry.cs`、`Testing/ArtoriaConsoleCmd.cs`（`uidump`/`spinetest`）、卡牌与 Power 的 `ArtKey`、遗物的 `IconKey`（占位键修正为原版真实资源名）。`assets` 合计约 38.2 MB（Spine 32.4 MB + UI 6.1 MB）。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、游戏 `mods\Artoria`（DLL + 完整 `assets`）、独立实例 `ArtoriaStandalone`（`sync-artoria-standalone-mod.ps1` 自动同步）与隔离测试实例；**重开游戏后生效**。
 - 清理确认：`grep Logger.` 仅剩 `ModEntry.cs` 的「模组加载 / 初始化失败」两处；无诊断日志残留。
 
 ---
@@ -583,6 +680,33 @@
 | A6 | `anim_death.log`（`d_before`、`d_1`…`d_3`） | 死亡表现（无 die 动画时的替代）：受伤定格 + 倾斜倒下 | `artoria hit 999 0 1` → hp 0/80、屏幕变暗；`d_1` 中 Saber 顺时针倒下（约 78°、略下移）并定格；0 ERROR/Exception；未改死亡判定（hp 0/80） | 通过 |
 | A7 | headless 回归（最终构建）：`challenge_a.log`、`counter_g.log`、`guard_a.log`、`unmoving_e.log`、`stance_c.log`、`combo_a.log`、`wind_c.log` | 动画层**不改变**任何卡牌数值、反击规则、触发上限、结算/清理 | 全部 `Scenario completed successfully`、0 ERROR/Exception；last state 与改前逻辑一致：`counter_g` 第 4 次不触发、`used=LEAF_SLIME_M=3`、敌人 33→25；`guard_a` 教主 41→5、共享上限仍 3；`unmoving_e` `used=TWIG_SLIME_S=2`、敌人 10→4（正常 4 + 额外 2）；`stance_c` 终结与手动 2 点同前（33→…→21）；`combo_a` 集火/多牌叠加正常；`wind_c` 铁槌++ 26→20（6 点）、energy 23 不变 | 通过 |
 
+### 6.7 选人界面与头像实测（2026-12-31 新增，最终构建 `6BF0BBDD…`）
+
+> 方法：**正常启动**隔离测试实例（不设 `ARTORIA_TEST_SCENARIO`；DLL/assets 已同步），带测试截图环境变量 `ARTORIA_UI_AUTOSHOT=1` + `ARTORIA_UI_SHOTDIR=...`；用 CUA 的窗口级输入点击「单人模式」（相对坐标）并连按 8 次右方向键把选择移到阿尔托莉雅，再点击右下角「开始」。截图由测试钩子在游戏内以 `Viewport.GetTexture().GetImage().SavePng` 保存（CUA 的 `getScreenshot` 对该窗口一直报 `WINDOW_CHANGED`：窗口 2562×1400/DPI 200%，属工具限制；游戏正常启动日志 0 ERROR/Exception）。
+>
+> 构建说明：窗口截图取自 UI 功能构建（98,304 字节，SHA-256 前缀 `6542C33510694926`，与当前 DLL 只差 DebugOnly 的 `SpineAtlasProbe`/`uidump`/`spinetest` 测试探针）；最终构建（99,840 字节，`6BF0BBDD5BF08BA4`）已重跑 `uidump`（U1 行，0 ERROR、assets 自检全通过），未再重复窗口流程。
+
+| # | 证据/产物 | 验证内容 | 实测观测 | 结论 |
+|---|---|---|---|---|
+| U1 | `uidump.log`、`ui_dump\ui_dump.txt`（headless） | UI 素材能否从模组目录加载；卡/Power/遗物占位资源是否存在 | `self: face=128x128 outline=128x128 portrait=512x724 selection=1936x1119`；`card:*=YY` ×12、`power:*=YY` ×8、`relic:*=YYY` ×3；`Scenario completed successfully`、0 ERROR/Exception | 通过 |
+| U2 | `ui_shots\tick_*.png`（窗口启动） | 主菜单正常加载 | 中文主菜单正常显示（存档1、单人模式/多人模式/设置/模组配置/退出）；`Loaded Mods: 3`；0 ERROR（`Invalid Task ID` 为原版已知噪声） | 通过 |
+| U3 | `ui_shots\select_artoria.png` → `ui_screenshots\01_select_artoria_saber.png`；日志 `ARTORIA_UI_APPLIED select_icon`、`ARTORIA_UI_APPLIED select_background` | 选中阿尔托莉雅后的选人界面 | 整屏背景 = Saber CG（`selection.png`）；底部一排角色按钮最右为 Saber 立绘（`portrait.png`，金框选中）；标题「阿尔托莉雅」、`75/75`、`99`、角色描述与 `Excalibur · 誓约胜利之剑` 遗物说明均为本模组文本；遗物图标为原版燃烧之血火焰（`burning_blood`，不再是缺图字样）；0 ERROR | 通过 |
+| U4 | `ui_shots\tick_051s.png` → `ui_screenshots\02_map_top_bar_saber_avatar.png`；日志 `Embarking on a singleplayer ARTORIA-ARTORIA_CHARACTER run. Ascension: 0 Seed: CM1SBSF8M25H`、`ARTORIA_UI_APPLIED icon_scene` | 以阿尔托莉雅新开一局后的顶栏头像/头像轮廓/角色图标与起始状态 | 左上角顶栏头像为 Saber 圆角头像（`face.png` + `face_outline.png`）；HP `75/75`、金币 `99`；遗物栏为原版燃烧之血图标；地图界面正常（「密林」、阶段 1）；0 ERROR | 通过 |
+| U5 | 修正前 `ui_shots_run1\select_artoria.png`（裁剪 `ui_shots_run1\_crop_relic.png`）对比 U3 | 占位键修复前后 | 修正前：选人界面遗物图标处显示红色缺图字样（NO…占位）；修正后：原版燃烧之血图标。资源自检从 5 张卡缺图 + 8 个 Power 全缺 + 遗物键无效 → 全部存在 | 修复并回归通过 |
+| U6 | 对照：进入选人界面默认选中铁甲战士时的 `ui_shots_run1\tick_060s.png` | 补丁只影响阿尔托莉雅 | 默认选中的铁甲战士仍显示原版红色背景、铁甲战士立绘与「铁甲战士」文本（补丁未触发） | 通过（作用域正确） |
+
+### 6.8 Atlas 新动作 → Spine 验证实测（2026-12-31 新增，未接入战斗）
+
+> 完整来源/方法见 3.8。工具在 `D:\AI\work\research`（不属于模组交付）；运行时测试用 DebugOnly 命令 `artoria spinetest <atlas> <spine-json>`（headless ScenarioRunner），结果写 `ArtoriaTests\spinetest_result.txt`。
+
+| # | 测试/证据 | 输入 | 实测输出 | 结论 |
+|---|---|---|---|---|
+| S1 | `battle_assets.py model-export` + `export_project(spine_version="4.2.40")` | `research\atlas_saber\100100.bundle`（Atlas JP，11,130,688 字节） | 两次导出均：bones 287、meshAttachments 1253、repeatUv 0、animations 29、textures 1、editableAnimationChannels 4326、lockedAnimationChannels 22023；输出 `spine_project`（4.3.23）与 `spine_project_42`（4.2.40） | 转换成功 |
+| S2 | `spinetest_ref.log`（对照） | 参考模组 `saber.atlas` + `saber.spine-json`（Spine 4.2.40） | `atlasLoad=0 skeletonLoad=0 dataReady=True sprite=True get_skeleton=Object` | 通过（运行时与探针有效） |
+| S3 | `spinetest.log`（负控） | Atlas→Spine 4.3.23，文件 `100100.json`（后缀不对） | `atlasLoad=0 skeletonLoad=30` | 失败（`.json` 被当作二进制 `.skel`；同时 4.3.23 版本兼容未单独归因） |
+| S4 | `spinetest_42.log` 第一次（负控） | Atlas→Spine 4.2.40，文件仍叫 `100100.json` | `atlasLoad=0 skeletonLoad=30` | 失败：证明 `.spine-json`/`.spjson` 后缀是硬性要求 |
+| S5 | `spinetest_42.log` 最终（`spinetest_42.txt`） | Atlas→Spine 4.2.40 + `100100.atlas` + `100100.png` + `100100.spine-json` | **`atlasLoad=0 skeletonLoad=0 dataReady=True sprite=True get_skeleton=Object`**；`Scenario completed successfully`、0 ERROR/Exception | **通过**：游戏内置 spine-godot 可加载并实例化 Atlas 转出的 Spine 工程 |
+
 ---
 
 ## 七、尚未解决的问题与已知限制
@@ -614,18 +738,26 @@
 24. **动画资源只有 7 个 FGO 动作**：Saber Spine 只有 stand/hurt/attack_b/spell/spell02/fsm_attack_ex/NP_actor。没有独立的「行走」「防御/格挡」「死亡」「胜利/结束」动作：待机与移动沿用 stand（地图移动/攻击位移由引擎自身位移完成，未新增步行动作）；防御类（迎击/王之守护/不动如山/防御牌/风王结界）用 spell/spell02 的举剑/施法姿态代替；死亡用 hurt 定格 + `ArtoriaDeathPatch` 的 0.5s 倾斜倒下补间；胜利/结束无专属动作（Relaxed 回 stand）。这些是「已有动作的适配」，不是独立的新动画。
 25. **NP_actor 只播前 2.4 秒**：完整 NP_actor 为 17.5s（参考模组的宝具演出依赖它自己的 3D 舞台/配音/黑屏等整套演出资源）。本模组直接在战斗场上播放开场约 2.4s 后切回 stand（避免长时间遮挡战斗与后续动作）；没有接入参考模组的宝具专属镜头/3D 剑阵/语音（未引入 FateSkinsRuntime.dll）。
 26. **`ArtoriaSaberSpine` 的位置/比例沿用参考模组的 0.5 倍率与 (0,0) 偏移**；Saber 与铁甲战士的骨架原点不同，视觉上角色站在原位置附近（窗口截图确认位置/比例正常、无跳动/缩放变化）；`%Bounds`/`%IntentPos`/`%CenterPos` 等仍使用原铁甲战士视觉场景的标记（点击区域/意图位置可能与 Saber 立绘略有偏差）。未适配恐惧模式（Phobia Mode）——该模式下原 `%PhobiaModeVisuals` 被隐藏、Saber 仍显示。
-27. **动画只在战斗内生效**：角色选择界面、地图行走小人、篝火/商店人物、卡牌立绘等仍使用 BaseLib 占位资源（铁甲战士素材/卡图占位）；本轮只替换战斗内 `NCreature` 的 Spine 动画。如后续需要替换地图/篝火/商店动画可再扩展。
+27. **表现层替换范围（2026-12-31 晚更新）**：战斗内 Saber Spine（3.6）、**选人界面背景/角色选择按钮立绘/顶栏与角色图标头像（3.7）已替换为 Saber**；**仍为原版铁甲战士占位**的有：地图行走小人、篝火/商店人物、地图标记（MapMarker）、卡池能量图标、12 张卡图、8 个 Power 图标、3 个遗物图标（占位键已修正、可显示原版图）。「选人界面/头像还是铁甲战士」已在 3.7 处理。
 28. **`artoria model` 是测试专用反射替换**：仅 DebugOnly 控制台命令，把 ScenarioRunner 的 Ironclad 玩家对象的 `Character` backing field 换成 `ArtoriaCharacter` 以验证视觉（不改正式游玩路径）；正式游玩中 `ArtoriaCharacter` 是玩家选择角色后由 `NCreature._Ready` 正常调用 `GenerateAnimator`。本次视觉验证是在窗口模式下用 `artoria model` 完成的（ScenarioRunner 固定 Ironclad 开局），未在窗口里用「真实以阿尔托莉雅开新档」的完整流程再看一遍（属人工验证项）。
 29. **动画资源的加载**：`SaberSpine` 用 `Assembly.Location` 找模组目录；若 DLL 被复制到别处而 `assets\saber\spine` 缺失，只记录一条 Warn 并回退到原版视觉（不会崩）；部署/更新时必须保证 assets 与 DLL 一起（游戏 `mods\Artoria`、成品目录、隔离实例、独立实例脚本已复制）。资源约 32.4 MB（spine-json 28.5 MB 未压缩），模组目录会明显变大。
 30. **多角色/多实例**：挂载只在 `ArtoriaCharacter` 的 `GenerateAnimator` 里发生；铁甲战士/其他角色与参考模组同场时互不影响（未改任何全局默认或原版资源）。多人联机（每个玩家都有阿尔托莉雅）时各 `NCreature` 各自挂 Saber，逻辑独立；未实测多人同步下的动画表现。
 31. **动画触发是本地表现，不参与同步**：`SetAnimationTrigger` 是本地节点调用，不会发送网络消息/不依赖动画完成回调推进战斗；多段动作由原版 Spine 队列播放，动画结束/被打断只影响视觉。
 
+32. **选人/头像补丁绑定 v0.115.0 的内部类型与方法**：Harmony 目标为 `CharacterModel.IconTexture/IconOutlineTexture/Icon`、`NCharacterSelectButton.Init/InitAsRotating`、`NCharacterSelectScreen.SelectCharacter`（命名空间 `MegaCrit.Sts2.Core.Models` / `MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect`）。若游戏或 BaseLib 更新改了这些签名，需要重新适配；本轮没有改 BaseLib 的 `Custom*Path` 路径体系（散装 PNG 不能直接当 `CompressedTexture2D`/场景加载）。
+33. **选人背景是叠加替换而非替换场景**：`ArtoriaUiArt.ApplySelectBackground` 隐藏 `AnimatedBg` 中原版背景子节点的 `Visible` 并追加 `ArtoriaSaberBg`；切到其他角色时游戏自身会清空该容器，原版背景恢复（U6 对照）。未改 `char_select_bg_ironclad` 或任何原版资源。
+34. **头像形状**：`face.png` 是由原方形 FGO 头像本地裁成圆角 22px 的头像，`face_outline.png` 是同形状纯白剪影（不是铁甲头盔轮廓）；原方形留档为 `face_source.png`。`IconTexture`（顶栏/存档/多人等）全部被替换，但 `MapMarker`（地图节点标记）未改，仍是铁甲战士图标（返回类型是 `CompressedTexture2D`，后续需要时再适配）。
+35. **`CharacterModel.Icon` 的自建图标**：Postfix 返回 `TextureRect`（Face 头像，FullRect+KeepAspectCentered）；实机已看到地图顶栏与选人界面，但统计界面、多人房间等使用该场景的具体排版未逐一截图核对。
+36. **测试专用开关**：`artoria uidump`/`artoria spinetest` 是 DebugOnly 命令；`ARTORIA_UI_AUTOSHOT=1` 只控制把视口存 PNG（正常游玩没有该环境变量、不触发）；窗口实测的截图由该钩子完成。
+37. **Atlas 新版 29 段动作尚未接入战斗**：`SaberSpine`/`ArtoriaAnimator` 仍使用参考模组旧 Spine（7 段，3.6）；Atlas 转换工程目前只验证到「可被游戏内置运行时加载并实例化」（S5），没有做战斗内替换/骨骼重定向/动作编排/视觉截帧；行走步、更多攻击变体、第三种技能、宝具 4 段等仍不可用。
+38. **Atlas 转换的边界**：`lockedAnimationChannels=22023`（约 83.6% 的动画通道为只读/受保护，不能像可编辑通道那样改）；`editorImportVerified=false`（生成的 Spine 工程未导入 Spine 编辑器实机核验，只做了游戏运行时加载）；导出依赖外部 Python 3.13 + model-maker + Atlas 静态站资源；4.3.23 在正确 `.spine-json` 后缀下是否能加载**未单独验证**（失败样本与后缀问题叠加）。素材版权归原权利人，工具 MIT 不含素材授权。
+
 ---
 
 ## 八、需要人工进入游戏验证的部分
 
-1. 在角色选择界面能看到并选择「阿尔托莉雅」，以她开始新游戏：起始 75 HP、起始牌组（4 打击、4 防御、迎击、直感各一）与起始遗物 Excalibur；战斗开始手牌中有一张 Excalibur。
-2. 角色立绘/卡图/图标/能量 UI 在真实界面中的显示（当前为占位资源），以及卡牌描述文本、`+`/`++` 标题与数值在卡面、牌组、奖励、商店中的显示。
+1. ~~角色选择/新档~~ **已由 6.7（正常启动窗口，不用 artoria model）实机确认**：选人界面可见并选择「阿尔托莉雅」（Saber 背景 CG、Saber 选人立绘）、以她开始新单局（日志 Seed `CM1SBSF8M25H`）、地图顶栏 Saber 头像、HP 75/75、金币 99、遗物图标正常。**仍需人工**：继续进入第一场战斗确认起始牌组（4 打击、4 防御、迎击、直感各一）与手牌里的 Excalibur。
+2. 角色选人/头像已换 Saber（3.7/6.7）；**卡图/Power 图标/遗物图标/卡池能量图标仍是原版铁甲战士占位图**（占位键已修正可显示，3.7）。卡牌描述文本、`+`/`++` 标题与数值在卡面、牌组、奖励、商店中的显示仍需人工确认。
 3. 正常篝火：无「遥远的理想城」时锻造仍只有**一次**；持有后锻造可选择两次（同一张牌升到 ++ 或两张牌各升一次），达到 ++ 后不能再选；两次锻造后阿瓦隆复活机会被恢复；双锻造过程中的原生选牌面板操作是否顺畅（取消/确认）。
 4. 以阿尔托莉雅存档后退出再读档：已强化的 `+`/`++` 卡牌保持等级与效果；阿瓦隆冷却状态（用掉复活后存档再读）保持。
 5. 用阿尔托莉雅完整打几场战斗（普通战斗/精英/Boss）：格挡保留、复活、辉光与宝具、反击与魔放在真实敌人 AI 意图（含 Debuff 意图）下的体验。
@@ -636,9 +768,10 @@
 10. 存档→退出→读档后三张新牌的强化等级与效果保持（依赖原版 `CurrentUpgradeLevel` 重放；本次只验证战斗内 `upgrade` 两次，未做读档回归）。
 11. 当前你正在运行的游戏进程（PID 16792，19:46 启动）加载的是旧版 DLL；新 DLL 已覆盖到游戏 `mods\Artoria\`（`CC845837…`），**退出并重新启动游戏后**才会出现三张新牌。旧存档不受影响，三张新牌的临时状态全部是战斗内字段，不新增存档字段。
 
-12. 真实 UI（不用 `artoria model` 测试命令）：以阿尔托莉雅开新档进入战斗，确认战斗中的 Saber 立绘/待机动作/施放/受击/死亡倒地；以及角色选择、地图、篝火/商店等仍为占位（见 3.6/限制 27）。
+12. ~~真实 UI~~ 6.7 已用正常启动的隔离实例（不设 `ARTORIA_TEST_SCENARIO`，不用 `artoria model`）走过「主菜单→单人模式→选人界面选阿尔托莉雅→开始新局→地图」；战斗中的 Saber 待机/施放/受击/死亡倒地仍沿用 6.6 的 `artoria model` 窗口验证，待以真实新档进入战斗再看；地图行走小人、篝火/商店等仍为占位（限制 27）。
 13. 真实战斗中观察：三连击与风王结界++ 四连击的节奏/视觉区分是否满意；Excalibur 的 NP_actor 前 2.4 秒观感；风王铁槌的 fsm_attack_ex 是否有力量感；死亡倒地补间方向/幅度是否自然。headless 与窗口截图只验证了关键帧与数值，未做连续录像。
 14. 高帧率/低帧率与多人环境下的动画表现未测。
+15. 非战斗/其它界面复查：地图行走小人、篝火/商店人物、地图标记（MapMarker）、卡池能量图标、卡图/Power/遗物图标仍是原版铁甲战士占位（3.7 只改了选人背景、选人按钮、顶栏/面板头像与角色图标场景）；请肉眼确认是否还有遗漏的「铁甲战士」图像。
 
 ---
 
@@ -652,6 +785,10 @@
   `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name counter_g`
 - 可选开关：`-Windowed` 用 800×450 小窗口运行；`-NoSync` 不覆盖隔离实例的 Artoria.dll（默认从成品目录同步）；`-TimeoutSec` 调整超时（默认 200 秒）。脚本只结束自己启动的测试 PID。
 - 2026-12-31 动画验证（窗口模式 800×450，`-Windowed`；截图在隔离实例 `userdata\Roaming\SlayTheSpire2\screenshots\`，关键几张另存 `D:\AI\work\ArtoriaTests\anim_screenshots\`）：`anim_probe`（未替换角色，对照）、`anim_probe2`（Saber 待机/施放/三连击）、`anim_wind`（风王结界++ 四连击）、`anim_excalibur`（NP_actor）、`anim_heavy`（风王铁槌 fsm_attack_ex + 普通攻击 attack_b）、`anim_death`（死亡倒地）。窗口场景脚本以 `artoria model` 测试命令把 Ironclad 玩家替换为 `ArtoriaCharacter`。
+- 2026-12-31 选人/头像与 Atlas→Spine 验证：
+  - headless：`uidump.txt`（`uidump.log`）运行 `artoria uidump`——`ui_dump\ui_dump.txt` 记录 UI 素材尺寸与原版占位资源存在性；`spinetest_ref.txt`（参考模组旧 Spine 对照）、`spinetest.txt`（4.3.23 + `.json` 负控）、`spinetest_42.txt`（4.2.40 + `.spine-json` 通过）——结果在 `ArtoriaTests\spinetest_result.txt`（每次覆盖）与对应 `*.log`。
+  - 窗口（**正常启动**，不设 `ARTORIA_TEST_SCENARIO`）：设置 `ARTORIA_UI_AUTOSHOT=1`、`ARTORIA_UI_SHOTDIR=<输出目录>`，启动隔离实例 `isolated\game\SlayTheSpire2.exe --windowed --resolution 1280x720`；主菜单/选人界面由 CUA 窗口级输入驱动（点击「单人模式」、右方向键切到 Artoria、点击「开始」）；截图由游戏内视口保存到 `ArtoriaTests\ui_shots\`，关键两张归档 `D:\AI\work\ArtoriaTests\ui_screenshots\`（`01_select_artoria_saber.png`、`02_map_top_bar_saber_avatar.png`）。
+  - Atlas→Spine 转换工具与产物（不属于模组）：`research\export_saber_42.py`、`research\atlas_saber\100100.bundle`、`research\atlas_saber\spine_project(_42)\`（`spine_project_42\godot\100100.{atlas,png,spine-json}` 是一套可直接给 `artoria spinetest` 的文件）。
 - 隔离实例位置：`D:\AI\work\ArtoriaTests\isolated\`（`game\` 是硬链接/junction + 独立 mods；`userdata\` 是私有 APPDATA/LOCALAPPDATA）。删除整个 `isolated` 后重跑 setup 即可重建。`run-artoria-scenario.ps1` 每次会把成品目录的 `Artoria.dll`、`Artoria.json` 与 `assets\` 同步到隔离实例的 `mods\Artoria`。
 - 应急工具：`D:\AI\work\tools\steam-cloud-restore\`（`RestoreCloud.exe <本地存档> 'modded/profile1/saves/progress.save'`，用 Steamworks 把真实本地存档回写云端并回读校验；正常测试不会用到）。
 - 测试脚本与调试命令不随模组正常游玩激活；交付的游戏目录保持你原来的设置且不含 `test_scenario.flag`。
@@ -671,3 +808,4 @@
 | 7. 需要人工进入游戏验证的部分 | 第八节 |
 | 8. 三张辅助技能牌（2026-12-31）：最终效果与数值、每张牌的强化、复用的现有反击机制、API 限制/边界情况、实际测试结果 | 3.4（效果/数值/强化/复用/边界）、4.1、4.2、第五节（编译）、6.3、6.5（实测与任务要求对照）、第七节 14–23（边界/限制）、第八节 8–11（人工验证） |
 | 9. 角色动画（2026-12-31）：动作资源来源、卡牌/事件→动画映射、复用与适配、限制、实测 | 3.6、4.1/4.2（动画行）、第五节（当前版本）、6.6、第七节 24–31、第八节 12–14 |
+| 10. 选人/头像替换与公开 FGO 动作库验证（2026-12-31 晚）：无专属卡图/技能图清单、选人/头像替换、Atlas 新动作转 Spine 验证 | 3.7、3.8、4.2（UI 行/测试辅助行）、第五节（当前版本 `6BF0BBDD…`）、6.7、6.8、第七节 27/32–38、第八节 1/2/12/15、第九节（uidump/spinetest/ui_shots） |

@@ -42,7 +42,7 @@ public abstract class ArtoriaCard : CustomCardModel
     }
 
     // ---- 占位卡图：复用原版铁甲战士的卡图，保证无 pck 资源的情况下也能正常显示 ----
-    protected virtual string ArtKey => "strikeironclad";
+    protected virtual string ArtKey => "strike_ironclad";
 
     public override string PortraitPath =>
         ImageHelper.GetImagePath("atlases/card_atlas.sprites/ironclad/" + ArtKey + ".tres");

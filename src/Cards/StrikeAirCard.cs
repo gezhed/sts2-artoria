@@ -23,7 +23,7 @@ namespace Artoria.Cards;
 /// </summary>
 public sealed class StrikeAirCard : ArtoriaCard
 {
-    protected override string ArtKey => "bodyslam";
+    protected override string ArtKey => "body_slam";
 
     public StrikeAirCard() : base(1, CardType.Attack, CardRarity.Uncommon, TargetType.AnyEnemy)
     {

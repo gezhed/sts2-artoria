@@ -29,7 +29,7 @@ public sealed class KingsGuardPower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    protected override string ArtKey => "barricadepower";
+    protected override string ArtKey => "barricade_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

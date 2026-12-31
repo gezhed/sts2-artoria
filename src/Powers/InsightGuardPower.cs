@@ -26,7 +26,7 @@ public sealed class InsightGuardPower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Single;
 
-    protected override string ArtKey => "welllaidplanspower";
+    protected override string ArtKey => "well_laid_plans_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

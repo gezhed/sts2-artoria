@@ -20,7 +20,7 @@ namespace Artoria.Cards;
 /// </summary>
 public sealed class KnightsCounterCard : ArtoriaCard
 {
-    protected override string ArtKey => "flamebarrier"; // 占位，见下方资源覆写
+    protected override string ArtKey => "flame_barrier"; // 占位，见下方资源覆写
 
     public KnightsCounterCard() : base(1, CardType.Power, CardRarity.Uncommon, TargetType.Self)
     {

@@ -23,7 +23,7 @@ public sealed class ManaBurstStrengthPower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    protected override string ArtKey => "strengthpower";
+    protected override string ArtKey => "strength_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

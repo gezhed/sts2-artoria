@@ -8,7 +8,7 @@ namespace Artoria.Powers;
 /// </summary>
 public abstract class ArtoriaPower : CustomPowerModel
 {
-    protected virtual string ArtKey => "strengthpower";
+    protected virtual string ArtKey => "strength_power";
 
     public override string CustomPackedIconPath =>
         ImageHelper.GetImagePath("atlases/power_atlas.sprites/" + ArtKey + ".tres");

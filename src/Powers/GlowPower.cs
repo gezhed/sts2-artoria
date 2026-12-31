@@ -15,7 +15,7 @@ public sealed class GlowPower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    protected override string ArtKey => "radiancepower";
+    protected override string ArtKey => "radiance_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

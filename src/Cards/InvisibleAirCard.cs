@@ -20,7 +20,7 @@ namespace Artoria.Cards;
 /// </summary>
 public sealed class InvisibleAirCard : ArtoriaCard
 {
-    protected override string ArtKey => "shrugitoff";
+    protected override string ArtKey => "shrug_it_off";
 
     public InvisibleAirCard() : base(1, CardType.Power, CardRarity.Uncommon, TargetType.Self)
     {

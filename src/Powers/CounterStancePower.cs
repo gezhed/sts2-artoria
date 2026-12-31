@@ -27,7 +27,7 @@ public sealed class CounterStancePower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    protected override string ArtKey => "thornspower";
+    protected override string ArtKey => "thorns_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

@@ -1,4 +1,4 @@
-using Artoria.Character;
+﻿using Artoria.Character;
 using BaseLib.Abstracts;
 using BaseLib.Utils;
 
@@ -16,7 +16,7 @@ public abstract class ArtoriaRelic : CustomRelicModel
     }
 
     /// <summary>原版遗物图标基础名（类名小写），作为占位美术。</summary>
-    protected virtual string IconKey => "burningblood";
+    protected virtual string IconKey => "burning_blood";
 
     protected override string IconBaseName => IconKey;
 }

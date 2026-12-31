@@ -23,7 +23,7 @@ public sealed class ManaBurstAuraPower : ArtoriaPower
 
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    protected override string ArtKey => "afterimagepower";
+    protected override string ArtKey => "afterimage_power";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

@@ -39,7 +39,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | model | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
+    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -270,6 +270,24 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     }
                     Task t = CreatureCmd.Damage(new BlockingPlayerChoiceContext(), allies[ai], (decimal)dmg, ValueProp.Move, dealer, null, null);
                     return new CmdResult(t, true, $"ARTORIA_ALLYHIT ally={allies[ai].Monster?.Id.Entry} dmg={dmg} dealer={dealer.Monster?.Id.Entry}");
+                }
+
+                case "uidump":
+                {
+                    // 测试用：确认 Saber 选人/头像图片已随模组加载，并把原版铁甲战士占位图导出到测试目录供对比。
+                    string dir = @"D:\AI\work\ArtoriaTests\ui_dump";
+                    string info = Artoria.Visuals.ArtoriaUiArt.DumpForTest(dir);
+                    return new CmdResult(true, info);
+                }
+
+                case "spinetest":
+                {
+                    // 测试用：用游戏内置 spine-godot 运行时尝试加载 Atlas Unity 模型导出的 Spine 4.3 工程。
+                    if (args.Length < 3)
+                    {
+                        return new CmdResult(false, "usage: artoria spinetest <atlas> <json>");
+                    }
+                    return new CmdResult(true, SpineAtlasProbe.Run(args[1], args[2]));
                 }
 
                 case "restsite":

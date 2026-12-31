@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Threading.Tasks;
 using Artoria.Cards;
 using Artoria.Powers;
@@ -26,7 +26,7 @@ public sealed class ExcaliburRelic : ArtoriaRelic
 {
     public override RelicRarity Rarity => RelicRarity.Starter;
 
-    protected override string IconKey => "burningblood";
+    protected override string IconKey => "burning_blood";
 
     private sealed class CardStats
     {

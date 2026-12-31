@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BaseLib.Abstracts;
@@ -26,7 +26,7 @@ public sealed class FarAvalonRelic : ArtoriaRelic
 {
     public override RelicRarity Rarity => RelicRarity.Rare;
 
-    protected override string IconKey => "runicpyramid";
+    protected override string IconKey => "runic_pyramid";
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {

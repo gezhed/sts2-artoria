@@ -25,6 +25,8 @@ public static class ModEntry
             var harmony = new Harmony("Artoria");
             harmony.PatchAll(assembly);
             Logger.Info("[Artoria] V0.1 loaded: 防御反击流 prototype registered.", 1);
+            // 仅当测试环境变量 ARTORIA_UI_AUTOSHOT=1 时安排启动阶段的视口截图；正常游玩为空操作。
+            Artoria.Visuals.ArtoriaUiArt.ScheduleStartupShots();
         }
         catch (Exception ex)
         {

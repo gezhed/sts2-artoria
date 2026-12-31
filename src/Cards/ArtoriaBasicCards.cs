@@ -12,7 +12,7 @@ namespace Artoria.Cards;
 /// <summary>阿尔托莉雅的基础攻击牌「打击」：6 伤害；+ 为 9；++ 为 12。</summary>
 public sealed class StrikeArtoria : ArtoriaCard
 {
-    protected override string ArtKey => "strikeironclad";
+    protected override string ArtKey => "strike_ironclad";
 
     public StrikeArtoria() : base(1, CardType.Attack, CardRarity.Basic, TargetType.AnyEnemy)
     {
@@ -55,7 +55,7 @@ public sealed class StrikeArtoria : ArtoriaCard
 /// <summary>阿尔托莉雅的基础防御牌「防御」：5 格挡；+ 为 8；++ 为 11。</summary>
 public sealed class DefendArtoria : ArtoriaCard
 {
-    protected override string ArtKey => "defendironclad";
+    protected override string ArtKey => "defend_ironclad";
 
     public DefendArtoria() : base(1, CardType.Skill, CardRarity.Basic, TargetType.Self)
     {
