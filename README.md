@@ -85,8 +85,9 @@
 
 ### 测试资产（不属于模组交付物，位于 `D:\AI\work\ArtoriaTests\`）
 
-- 场景脚本 `*.txt` 与实机日志 `*.log`（见第七节）。
-- `D:\AI\work\tools\run-artoria-scenario.ps1`：通过 Steam 启动游戏自带 ScenarioRunner 跑脚本并收集日志。
+- 场景脚本 `*.txt` 与实机日志 `*.log`（见第六节）。
+- `D:\AI\work\tools\setup-artoria-testenv.ps1`：一次性初始化**隔离测试实例**（硬链接游戏文件 + 独立 mods + 私有用户数据 + 测试专用 AppID 480）。
+- `D:\AI\work\tools\run-artoria-scenario.ps1`：在隔离测试实例里跑 ScenarioRunner 并收集日志；可在你正常游玩的同时运行，不会结束你的游戏进程，也不动你的 mods、设置、存档或 Steam 云。
 
 ---
 
@@ -302,8 +303,16 @@
 
 ### 6.1 测试方法
 
-- 通过 `steam.exe -applaunch 2868840 "--scenario=<脚本>" "--seed=12345" "--log-file=<日志>" "--fast-mode=Fast"` 启动游戏，由游戏自带 **ScenarioRunner** 在真实战斗/事件流程中逐条执行脚本。
-- 测试环境：为避免其它模组随机遗物（符文等）改动伤害数值造成干扰，测试期间临时只启用 `BaseLib` 与 `Artoria`；并使用 `artoria` 控制台命令辅助布场。**测试结束后已恢复原始模组设置并删除 `test_scenario.flag`**（当前游戏目录只有 `Artoria.dll`、`Artoria.json`）。
+- **隔离测试实例（2026-12-31 19:56 起为默认流程）**：`setup-artoria-testenv.ps1` 初始化一次，`run-artoria-scenario.ps1 -Name <场景>` 运行（默认 `--headless` 无窗口）。可以在你正常游玩、甚至游戏正在运行时执行，两者互不干扰：
+  - **游戏文件**：成品目录的 exe/pck/顶层 dll 以同卷硬链接挂到 `D:\AI\work\ArtoriaTests\isolated\game`，`data_sts2_windows_x86_64`、`controller_config` 用 junction 共享（不复制 3 GB）；**不复制你的 `mods` 目录**。
+  - **mods**：测试实例只认自己的 `isolated\game\mods`：`Artoria`（每次运行从成品目录同步 DLL/JSON）、`BaseLib`、`STS2-RitsuLib`（从工坊只读复制，工坊更新后重跑 setup 刷新）。你的游戏 `mods` 永远不动。
+  - **用户数据**：运行脚本只为测试子进程设置 `APPDATA` / `LOCALAPPDATA` 指向 `isolated\userdata\{Roaming,Local}`（这版 Godot 在 Windows 上正是通过这两个环境变量定位 `user://`）。test 实例的 `settings.save`、存档、日志、缓存全在隔离目录，不碰你的设置与存档；测试设置只启用 BaseLib、RitsuLib、Artoria，其它已发现模组（含默认启用的 `hammer`）显式禁用。
+  - **Steam**：测试副本的 `steam_appid.txt = 480`（Spacewar 公共测试 App）。Steamworks 正常初始化，但云存储与工坊订阅属于 App 480，**碰不到 STS2（2868840）的真实 Steam 云**。
+  - **放行 ScenarioRunner**：运行脚本只给测试子进程设环境变量 `ARTORIA_TEST_SCENARIO=1`（`TestScenarioGatePatch` 据此放行），不需要 `test_scenario.flag`。
+  - **进程**：只按自己启动的 PID 结束测试实例，不按进程名杀进程。
+  - **实测**（你当时正在游戏中）：`counter_g` 在隔离实例中 23–24 秒完成、0 ERROR/Exception，日志显示 `Loaded Mods: 3`（BaseLib、RitsuLib、Artoria）；同时你的 `SlayTheSpire2` 进程（PID 16792）全程未中断，`mods\Artoria\Artoria.dll` 哈希前后一致（`09F3696EB26FB567`）。测试日志仍在 `ArtoriaTests\counter_g.log`。
+  - **云存档教训（已修复）**：只改 `APPDATA` 不能隔离 Steam 云（云存档按 Steam 账号 + AppID 走，不走 `user://`）。最初一版隔离测试在 19:47、19:53 两次仍把 `progress.save` 写到了真实 App 2868840 的云（第二次写入内容与真实存档不同），已用 Steamworks（`D:\AI\work\tools\steam-cloud-restore\`）把云端重新写回你的真实本地存档并回读校验（19:54、19:56 两次 `after` 哈希 = 当时本地真实存档哈希）；你的本地存档始终未被测试触碰。此后测试实例固定 AppID 480：验证隔离实例写出的进度哈希（`B7E29F6B…`，1618 字节）与真实云不同，真实云 `before` 与本地真实存档哈希一致（`FAEF9BCD…`、`4A047139…`）。**不要用 AppID 2868840 在隔离目录里跑 ScenarioRunner**。
+- （历史，2026-12-31 早期流程）当时通过 `steam.exe -applaunch 2868840 "--scenario=<脚本>" ...` 启动，需要临时裁剪启用模组并放置 `mods/Artoria/test_scenario.flag`；该方式会结束正在运行的游戏并写你的真实 `mods`/设置/云，**已被上面的隔离实例取代，不要再使用**。
 - 重要说明：ScenarioRunner 在本版本中**固定以原版铁甲战士开局**（不能直接以阿尔托莉雅角色开新档）。因此上述测试是在真实游戏引擎内，通过 `card <卡牌ID>`、`relic add <遗物ID>`、`block/energy` 等场景命令把阿尔托莉雅卡牌/遗物/能力放入战斗，再验证其实际结算。**以阿尔托莉雅角色创建新存档并正常游玩的完整流程属于需人工验证项**（见第八节）。
 - 敌人布局在固定种子下仍可能不同（本次多次运行出现过 TWIG_SLIME/LEAF_SLIME 组合与血量的差异），故日志中数值以实际运行的敌人血量为准；下文引用均来自对应日志。
 - 日志中的 `artoria state` 行是模组测试命令输出的完整战斗状态（角色、血量、格挡、能量、Power、遗物、敌人血量/意图、同侧盟友、牌堆）。
@@ -409,9 +418,14 @@
 ## 九、复现测试（可选）
 
 - 测试脚本目录 `D:\AI\work\ArtoriaTests\`：`counter_g.txt`（最终反击回归）、`wind_c.txt`（最终铁槌 ++ 验证）、`manaburst_a.txt`、`wind_a.txt`、`wind_b.txt`、`instinct_a.txt`/`instinct_ctrl.txt`、`cultists_a.txt`、`excalibur_a.txt`/`excalibur_b.txt`、`avalon_a.txt`/`avalon_b.txt`、`guard_a.txt`/`guard_b.txt`、`restsite_a.txt` 等；对应 `*.log` 为实机日志。
-- 运行方式（需要先临时放置 `mods/Artoria/test_scenario.flag` 以允许正式版 exe 运行 ScenarioRunner；仅测试环境用）：
-  `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name counter_g -TimeoutSec 200`
-- 注意：`run-artoria-scenario.ps1` 会把成品目录的 `Artoria.dll`/`Artoria.json` 复制到游戏 `mods/Artoria`。测试脚本与调试命令不随模组正常游玩激活；交付的游戏目录已恢复原始设置且不含 `test_scenario.flag`。
+- 一次性初始化隔离环境（只需一次；工坊更新 BaseLib/RitsuLib 后重跑以刷新副本；加 `-ResetSettings` 可重置测试设置）：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\setup-artoria-testenv.ps1`
+- 运行方式（默认无窗口 `--headless`；会同步成品 DLL/JSON 到隔离实例自己的 mods；不需要 `test_scenario.flag`，也不需要退出你正在玩的游戏）：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name counter_g`
+- 可选开关：`-Windowed` 用 800×450 小窗口运行；`-NoSync` 不覆盖隔离实例的 Artoria.dll（默认从成品目录同步）；`-TimeoutSec` 调整超时（默认 200 秒）。脚本只结束自己启动的测试 PID。
+- 隔离实例位置：`D:\AI\work\ArtoriaTests\isolated\`（`game\` 是硬链接/junction + 独立 mods；`userdata\` 是私有 APPDATA/LOCALAPPDATA）。删除整个 `isolated` 后重跑 setup 即可重建。
+- 应急工具：`D:\AI\work\tools\steam-cloud-restore\`（`RestoreCloud.exe <本地存档> 'modded/profile1/saves/progress.save'`，用 Steamworks 把真实本地存档回写云端并回读校验；正常测试不会用到）。
+- 测试脚本与调试命令不随模组正常游玩激活；交付的游戏目录保持你原来的设置且不含 `test_scenario.flag`。
 
 ---
 
