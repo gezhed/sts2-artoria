@@ -1,0 +1,246 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using Artoria.Powers;
+using Artoria.Relics;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.DevConsole;
+using MegaCrit.Sts2.Core.DevConsole.ConsoleCommands;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Hooks;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.ValueProps;
+
+namespace Artoria.Testing;
+
+/// <summary>
+/// 开发/测试用控制台命令（DebugOnly，仅供 --scenario 自动化与开发者控制台使用）：
+///  · artoria state                      打印一行可断言的状态摘要（HP/格挡/能量/Powers/遗物/敌人意图/牌堆）
+///  · artoria hit &lt;dmg&gt; &lt;enemyIdx&gt; &lt;hits&gt;  模拟一名敌人对阿尔托莉雅发动攻击（powered 攻击伤害），可多段
+///  · artoria canplay &lt;handIdx&gt;          检查某张手牌当前是否可打出（不打出）
+///  · artoria revive                      查看阿瓦隆复活机会状态
+///  · artoria restsmith / restheal        触发篝火锻造 / 休息后的钩子（验证复活机会恢复）
+/// 只是测试辅助，不改变任何游戏规则。
+/// </summary>
+public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
+{
+    public override string CmdName => "artoria";
+
+    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | canplay <handIdx> | revive | restsmith | restheal";
+
+    public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
+
+    public override bool IsNetworked => false;
+
+    public override bool DebugOnly => true;
+
+    public override CmdResult Process(Player? issuingPlayer, string[] args)
+    {
+        Player? me = issuingPlayer ?? LocalContext.GetMe(RunManager.Instance.DebugOnlyGetState());
+        if (me == null)
+        {
+            return new CmdResult(false, "ARTORIA no local player");
+        }
+        string sub = args.Length > 0 ? args[0].ToLowerInvariant() : "state";
+        try
+        {
+            switch (sub)
+            {
+                case "state":
+                    return new CmdResult(true, StateLine(me));
+
+                case "hit":
+                {
+                    if (args.Length < 4)
+                    {
+                        return new CmdResult(false, "usage: artoria hit <damage> <enemyIdx> <hits>");
+                    }
+                    int dmg = int.Parse(args[1]);
+                    int idx = int.Parse(args[2]);
+                    int hits = int.Parse(args[3]);
+                    ICombatState? cs = me.Creature.CombatState;
+                    if (cs == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> enemies = cs.Enemies.Where(e => e.IsAlive).ToList();
+                    if (idx < 0 || idx >= enemies.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad enemy index {idx}; alive={enemies.Count}");
+                    }
+                    Creature enemy = enemies[idx];
+                    return new CmdResult(SimulateHits(me, enemy, dmg, hits), true,
+                        $"ARTORIA_HIT enemy={enemy.Monster?.Id.Entry} dmg={dmg} hits={hits}");
+                }
+
+                case "canplay":
+                {
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria canplay <handIdx>");
+                    }
+                    int idx = int.Parse(args[1]);
+                    List<CardModel> hand = PileType.Hand.GetPile(me).Cards.ToList();
+                    if (idx < 0 || idx >= hand.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad hand index {idx}; hand={hand.Count}");
+                    }
+                    CardModel card = hand[idx];
+                    return new CmdResult(true,
+                        $"ARTORIA_CANPLAY idx={idx} entry={card.Id.Entry} lvl={card.CurrentUpgradeLevel} canplay={card.CanPlay()}");
+                }
+
+                case "revive":
+                {
+                    AvalonRelic? avalon = me.Relics.OfType<AvalonRelic>().FirstOrDefault();
+                    bool ready = avalon != null && AvalonRelic.ReviveReady.Get(avalon);
+                    return new CmdResult(true, $"ARTORIA_AVALON present={avalon != null} ready={ready}");
+                }
+
+                case "restsmith":
+                {
+                    Task t = Hook.AfterRestSiteSmith(me.RunState, me);
+                    return new CmdResult(t, true, "ARTORIA_RESTSMITH hook invoked");
+                }
+
+                case "restheal":
+                {
+                    Task t = Hook.AfterRestSiteHeal(me.RunState, me, false);
+                    return new CmdResult(t, true, "ARTORIA_RESTHEAL hook invoked");
+                }
+
+                case "ally":
+                {
+                    // 测试用：把一个原版怪物加到玩家一侧，当作“盟友”来验证王之守护（单人游戏原本没有同侧其他友方生物）。
+                    ICombatState? csAlly = me.Creature.CombatState;
+                    if (csAlly == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    Task t = CreatureCmd.Add(ModelDb.Monster<MegaCrit.Sts2.Core.Models.Monsters.CalcifiedCultist>().ToMutable(), csAlly, CombatSide.Player, null);
+                    return new CmdResult(t, true, "ARTORIA_ALLY_ADD CALCIFIED_CULTIST -> player side");
+                }
+
+                case "allyhit":
+                {
+                    if (args.Length < 3)
+                    {
+                        return new CmdResult(false, "usage: artoria allyhit <dmg> <allyIdx>");
+                    }
+                    int dmg = int.Parse(args[1]);
+                    int ai = int.Parse(args[2]);
+                    ICombatState? csAllyHit = me.Creature.CombatState;
+                    if (csAllyHit == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> allies = csAllyHit.Creatures.Where(x => x.Side == me.Creature.Side && x != me.Creature && x.IsAlive).ToList();
+                    if (ai < 0 || ai >= allies.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad ally index {ai}; allies={allies.Count}");
+                    }
+                    Creature dealer = csAllyHit.Enemies.FirstOrDefault(e => e.IsAlive);
+                    if (dealer == null)
+                    {
+                        return new CmdResult(false, "ARTORIA no alive enemy");
+                    }
+                    Task t = CreatureCmd.Damage(new BlockingPlayerChoiceContext(), allies[ai], (decimal)dmg, ValueProp.Move, dealer, null, null);
+                    return new CmdResult(t, true, $"ARTORIA_ALLYHIT ally={allies[ai].Monster?.Id.Entry} dmg={dmg} dealer={dealer.Monster?.Id.Entry}");
+                }
+
+                case "restsite":
+                {
+                    List<MegaCrit.Sts2.Core.Entities.RestSite.RestSiteOption> opts = MegaCrit.Sts2.Core.Entities.RestSite.RestSiteOption.Generate(me);
+                    return new CmdResult(true, "ARTORIA_RESTSITE " + string.Join(" | ", opts.Select(o => o.GetType().Name + ":" + o.OptionId)));
+                }
+
+                default:
+                    return new CmdResult(false, "ARTORIA unknown subcommand " + sub);
+            }
+        }
+        catch (Exception ex)
+        {
+            return new CmdResult(false, "ARTORIA_CMD_ERROR " + ex);
+        }
+    }
+
+    /// <summary>模拟敌人对玩家发动多段 powered 攻击：每段一次 CreatureCmd.Damage（与 AttackCommand 逐段结算一致）。</summary>
+    private static async Task SimulateHits(Player me, Creature enemy, int damage, int hits)
+    {
+        for (int i = 0; i < hits; i++)
+        {
+            if (me.Creature.IsDead || !enemy.IsAlive || me.Creature.CombatState == null)
+            {
+                break;
+            }
+            await CreatureCmd.Damage(new BlockingPlayerChoiceContext(), me.Creature, (decimal)damage, ValueProp.Move, enemy, null, null);
+        }
+    }
+
+    private static string StateLine(Player me)
+    {
+        StringBuilder sb = new StringBuilder("ARTORIA_STATE ");
+        Creature c = me.Creature;
+        sb.Append($"char={me.Character.Id.Entry} hp={c.CurrentHp}/{c.MaxHp} block={c.Block} energy={(me.PlayerCombatState?.Energy ?? -1)} ");
+        sb.Append("powers=[" + DumpPowers(c) + "] ");
+        sb.Append("relics=[" + string.Join(",", me.Relics.Select(r => r.Id.Entry)) + "] ");
+        foreach (AvalonRelic a in me.Relics.OfType<AvalonRelic>())
+        {
+            sb.Append($"avalon_ready={AvalonRelic.ReviveReady.Get(a)} ");
+        }
+
+        ICombatState? cs = c.CombatState;
+        if (cs != null)
+        {
+            sb.Append("enemies=[");
+            int ei = 0;
+            foreach (Creature e in cs.Enemies)
+            {
+                sb.Append($"#{ei}:{e.Monster?.Id.Entry}:hp={e.CurrentHp}/{e.MaxHp}:block={e.Block}:powers=[{DumpPowers(e)}]:intents=[");
+                IReadOnlyList<AbstractIntent>? intents = e.Monster?.NextMove?.Intents;
+                if (intents != null)
+                {
+                    foreach (AbstractIntent it in intents)
+                    {
+                        sb.Append(it.IntentType.ToString());
+                        if (it is AttackIntent at)
+                        {
+                            sb.Append("x" + (at.Repeats > 0 ? at.Repeats : 1));
+                        }
+                        sb.Append("+");
+                    }
+                }
+                sb.Append("];");
+                ei++;
+            }
+            sb.Append("] ");
+            sb.Append("allies=[");
+            int ai = 0;
+            foreach (Creature a in cs.Creatures.Where(x => x.Side == c.Side && x != c))
+            {
+                sb.Append($"#{ai}:{a.Monster?.Id.Entry}:hp={a.CurrentHp}/{a.MaxHp}:block={a.Block}:powers=[{DumpPowers(a)}];");
+                ai++;
+            }
+            sb.Append("] ");
+            sb.Append("piles{hand=[" + DumpPile(me, PileType.Hand) + "] draw=[" + DumpPile(me, PileType.Draw)
+                + "] discard=[" + DumpPile(me, PileType.Discard) + "] exhaust=[" + DumpPile(me, PileType.Exhaust) + "]} ");
+        }
+        return sb.ToString();
+    }
+
+    private static string DumpPowers(Creature c)
+        => string.Join(",", c.Powers.Select(p => $"{p.Id.Entry}:{p.Amount}" + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled}}}" : "")));
+
+    private static string DumpPile(Player me, PileType pile)
+        => string.Join(";", pile.GetPile(me).Cards.Select(card =>
+            $"{card.Id.Entry}|{card.Title}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetResolved()}|kw={{{string.Join(",", card.Keywords)}}}|canplay={card.CanPlay()}"));
+}

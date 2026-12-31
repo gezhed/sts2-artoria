@@ -1,0 +1,17 @@
+{
+  "id": "Artoria",
+  "name": "阿尔托莉雅 · 亚瑟王传奇",
+  "author": "Artoria V0.1 Prototype",
+  "description": "Fate 系列阿尔托莉雅（Saber）主题角色模组，防御反击流原型。所有卡牌可强化两次。",
+  "version": "0.1.0",
+  "min_game_version": "0.115.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [
+    {
+      "id": "BaseLib",
+      "min_version": "3.4.10"
+    }
+  ],
+  "affects_gameplay": true
+}

@@ -1,0 +1,34 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
+
+namespace Artoria;
+
+/// <summary>
+/// 模组入口。加载时先向游戏注册全部自定义模型（角色 / 卡牌 / 遗物 / 能力），
+/// 再安装 Harmony 补丁（两次强化显示、王之守护附伤、遥远理想城额外锻造等）。
+/// </summary>
+[ModInitializer(nameof(Initialize))]
+public static class ModEntry
+{
+    public const string ModId = "Artoria";
+
+    public static Logger Logger { get; } = new Logger("Artoria", (LogType)0);
+
+    public static void Initialize()
+    {
+        try
+        {
+            Assembly assembly = typeof(ModEntry).Assembly;
+            var harmony = new Harmony("Artoria");
+            harmony.PatchAll(assembly);
+            Logger.Info("[Artoria] V0.1 loaded: 防御反击流 prototype registered.", 1);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("[Artoria] Initialize failed: " + ex, 1);
+        }
+    }
+}
