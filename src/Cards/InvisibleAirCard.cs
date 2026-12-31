@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
@@ -46,6 +47,13 @@ public sealed class InvisibleAirCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：风压展开 / 守护姿态（spell02）。
+        // ++ 的第二次强化已生效时，记一个纯表现标记：之后的反击剑技动画追加第四击（不改变任何数值或触发次数）。
+        ArtoriaAnim.PlaySpell02(Owner.Creature);
+        if (CurrentUpgradeLevel >= 2)
+        {
+            ArtoriaAnim.NotifyWindBlessing(Owner.Creature);
+        }
         var me = Owner.Creature;
         var combatState = me.CombatState;
         if (combatState == null)

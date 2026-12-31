@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
@@ -71,6 +72,7 @@ public sealed class DefendArtoria : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        ArtoriaAnim.PlaySpell02(Owner.Creature);
         await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay, false);
     }
 

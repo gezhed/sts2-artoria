@@ -1,9 +1,13 @@
 using System.Collections.Generic;
+using Artoria.Anim;
 using Artoria.Cards;
 using Artoria.Relics;
 using BaseLib.Abstracts;
 using Godot;
+using MegaCrit.Sts2.Core.Animation;
+using MegaCrit.Sts2.Core.Bindings.MegaSpine;
 using MegaCrit.Sts2.Core.Entities.Characters;
+using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Models;
 
 namespace Artoria.Character;
@@ -33,6 +37,15 @@ public sealed class ArtoriaCharacter : PlaceholderCharacterModel
     public override RelicPoolModel RelicPool => ModelDb.RelicPool<ArtoriaRelicPool>();
 
     public override PotionPoolModel PotionPool => ModelDb.PotionPool<ArtoriaPotionPool>();
+
+    /// <summary>
+    /// 角色战斗动画：用原版 CreatureAnimator / AnimState 状态机驱动 Saber（FGO）Spine 动画，
+    /// 替换铁甲战士的默认动作模板（见 src/Anim/*）。只影响阿尔托莉雅自己的视觉，不改其他角色。
+    /// </summary>
+    public override CreatureAnimator GenerateAnimator(MegaSprite controller, Creature creature)
+    {
+        return ArtoriaAnimator.Create(controller, creature);
+    }
 
     private static IEnumerable<CardModel> BuildStartingDeck()
     {

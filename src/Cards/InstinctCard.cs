@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -55,6 +56,8 @@ public sealed class InstinctCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：短暂警觉 / 准备（spell）；不影响下方意图判定与数值。
+        ArtoriaAnim.PlaySpell(Owner.Creature);
         var me = Owner.Creature;
         var combatState = me.CombatState;
         if (combatState == null)

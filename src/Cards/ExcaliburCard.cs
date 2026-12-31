@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -75,6 +76,9 @@ public sealed class ExcaliburCard : ArtoriaCard
 
         int perGlow = (int)DynamicVars["DamagePerGlow"].BaseValue;
         int damage = glow * perGlow;
+
+        // 表现层：宝具解放 NP_actor（约 2.4 秒后切回 stand）；只切换动画，不改伤害/辉光/生成新牌的逻辑。
+        ArtoriaAnim.PlayNoble(player.Creature);
 
         // 使用：消耗全部辉光。
         await PowerCmd.Remove<GlowPower>(player.Creature);

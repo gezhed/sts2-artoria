@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Cards;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
@@ -157,6 +158,10 @@ public sealed class CounterPower : ArtoriaPower
         // 反击伤害：ValueProp.Move 属于 powered 攻击伤害（吃力量/易伤），dealer 是阿尔托莉雅本人；
         // 不传卡牌来源，不打任何 CardPlay —— 不算打出攻击牌。
         await CreatureCmd.Damage(choiceContext, target, (decimal)amount, ValueProp.Move, Owner, null, null);
+
+        // 表现层：一次实际反击 = 一段 FGO 剑技组合（attack_b → spell02 → spell；风王结界++ 生效时追加 fsm_attack_ex）。
+        // 只切换动画队列，不 await、不产生伤害/反击事件，也不参与下面的触发计数。
+        ArtoriaAnim.PlayCounter(Owner);
 
         // 「反击架势」++：按实际发生的反击事件计一次（一次 Retaliate = 一次反击，与伤害动画段数无关）。
         CounterStancePower.NotifyRetaliate(Owner);

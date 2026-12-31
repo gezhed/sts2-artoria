@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -80,6 +81,8 @@ public sealed class CounterStancePower : ArtoriaPower
         if (finishPerTrigger > 0 && count > 0 && Owner.IsAlive && combatState != null)
         {
             int damage = count * finishPerTrigger;
+            // 表现层：终结伤害的强力剑击（fsm_attack_ex）；只切换动画。
+            ArtoriaAnim.PlayCounterFinish(Owner);
             foreach (Creature enemy in combatState.Enemies.Where(e => e.IsAlive).ToList())
             {
                 if (!enemy.IsAlive || Owner.IsDead || enemy.CombatState != combatState)

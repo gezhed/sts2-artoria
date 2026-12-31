@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -54,6 +55,8 @@ public sealed class KnightsChallengeCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：举剑下达挑战（spell）；不影响集火目标、阶段与数值。
+        ArtoriaAnim.PlaySpell(Owner.Creature);
         Creature? target = cardPlay.Target;
         var me = Owner.Creature;
         if (target == null || !target.IsAlive || target.Side == me.Side)

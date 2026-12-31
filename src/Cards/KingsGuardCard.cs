@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -47,6 +48,8 @@ public sealed class KingsGuardCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：守护姿态（spell02）；不影响下方数值与 Power。
+        ArtoriaAnim.PlaySpell02(Owner.Creature);
         KingsGuardPower? existing = Owner.Creature.Powers.OfType<KingsGuardPower>().FirstOrDefault();
         int currentShare = existing?.Amount ?? 0;
         int gain = (int)DynamicVars["SharePerPlay"].BaseValue;

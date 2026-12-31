@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -40,6 +41,8 @@ public sealed class KnightsCounterCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：举剑进入应战/反击架势（spell）；不影响下方数值与 Power。
+        ArtoriaAnim.PlaySpell(Owner.Creature);
         await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay, false);
 
         int counterDamage = (int)DynamicVars["CounterDamage"].BaseValue;

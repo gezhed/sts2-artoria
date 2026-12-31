@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -52,6 +53,8 @@ public sealed class CounterStanceCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：摆出反击架势 / 蓄势（spell）；不影响架势 Power 与数值。
+        ArtoriaAnim.PlaySpell(Owner.Creature);
         int extra = (int)DynamicVars["ExtraPerCounter"].BaseValue;
         await PowerCmd.Apply<CounterStancePower>(choiceContext, Owner.Creature, (decimal)extra, Owner.Creature, this);
         CounterStancePower? stance = Owner.Creature.Powers.OfType<CounterStancePower>().FirstOrDefault();

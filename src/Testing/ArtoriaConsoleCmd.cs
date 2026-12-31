@@ -32,13 +32,14 @@ namespace Artoria.Testing;
 ///  · artoria restsmith / restheal        触发篝火锻造 / 休息后的钩子（验证复活机会恢复）
 ///  · artoria enemyattack &lt;dmg&gt; &lt;enemyIdx&gt; &lt;hits&gt;  让一名敌人以真实 AttackCommand 对玩家侧发动多段攻击（走完整攻击流程与 AfterAttack）
 ///  · artoria kill &lt;enemyIdx&gt;            直接击杀一名存活敌人（验证集火目标在反击阶段前死亡）
+///  · artoria model                      测试专用：把本地玩家角色模型替换为阿尔托莉雅（ScenarioRunner 固定铁甲战士开局，仅用于验证阿尔托莉雅视觉/动画）
 /// 只是测试辅助，不改变任何游戏规则。
 /// </summary>
 public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
+    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | model | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -138,6 +139,28 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     Creature enemy = enemies[idx];
                     Task t = CreatureCmd.Kill(enemy);
                     return new CmdResult(t, true, $"ARTORIA_KILL enemy={enemy.Monster?.Id.Entry} hp={enemy.CurrentHp}");
+                }
+
+                case "model":
+                {
+                    // 测试专用：ScenarioRunner 固定以铁甲战士开局，这里把本地玩家角色模型换成阿尔托莉雅，
+                    // 使战斗开始时走 ArtoriaCharacter.CreateVisuals / GenerateAnimator（Saber 动画），
+                    // 用于验证角色视觉/动作表现。正常游玩永远不会执行到这里，也不改变任何卡牌/战斗规则。
+                    try
+                    {
+                        var field = typeof(Player).GetField("<Character>k__BackingField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                        if (field == null)
+                        {
+                            return new CmdResult(false, "ARTORIA_MODEL backing field not found");
+                        }
+                        CharacterModel artoria = ModelDb.Character<Artoria.Character.ArtoriaCharacter>();
+                        field.SetValue(me, artoria);
+                        return new CmdResult(true, $"ARTORIA_MODEL char={me.Character.Id.Entry} isArtoria={me.Character is Artoria.Character.ArtoriaCharacter}");
+                    }
+                    catch (Exception ex)
+                    {
+                        return new CmdResult(false, "ARTORIA_MODEL failed: " + ex.Message);
+                    }
                 }
 
                 case "canplay":

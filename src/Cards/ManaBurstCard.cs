@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -38,6 +39,8 @@ public sealed class ManaBurstCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：魔力强化 / 举剑蓄力（spell）；不影响下方数值。
+        ArtoriaAnim.PlaySpell(Owner.Creature);
         await PlayerCmd.GainEnergy(DynamicVars.Energy.BaseValue, Owner);
 
         int perAttack = (int)DynamicVars["TempStrength"].BaseValue;

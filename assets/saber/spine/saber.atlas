@@ -1,0 +1,6 @@
+saber.png
+size: 2048,2048
+filter: Linear,Linear
+pma: false
+saber
+bounds: 0,0,2048,2048

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Artoria.Anim;
 using Artoria.Powers;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -53,6 +54,8 @@ public sealed class UnmovingCard : ArtoriaCard
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // 表现层：持剑格挡 / 守护姿态（spell02）；不影响格挡数值与哨兵 Power。
+        ArtoriaAnim.PlaySpell02(Owner.Creature);
         await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay, false);
         await PowerCmd.Apply<UnmovingPower>(choiceContext, Owner.Creature, 1m, Owner.Creature, this);
         UnmovingPower? power = Owner.Creature.Powers.OfType<UnmovingPower>().FirstOrDefault();

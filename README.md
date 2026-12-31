@@ -5,7 +5,7 @@
 - 目标游戏版本：**v0.115.0**（Godot + .NET 9，Windows）
 - 依赖：**BaseLib 3.4.10+**
 - 模组 ID：`Artoria`，版本 `0.1.0`
-- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）。
+- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）；**2026-12-31 起角色战斗动画替换为 FGO 阿尔托莉雅（Saber）Spine 动作**（见 3.6 节；不再使用铁甲战士默认动作模板，卡牌数值/反击规则/流程未改）。
 
 ---
 
@@ -47,6 +47,7 @@
 | `Artoria.pdb` | 调试符号（可选，随构建生成） |
 | `README.md` | 本文件（交付说明 + 测试报告） |
 | `src/` | 全部源码（见下表） |
+| `assets\saber\spine\` | 阿尔托莉雅（Saber）FGO Spine 战斗动画资源：`saber.atlas`、`saber.spine-json`（28.5 MB）、`saber.png`（3.6 MB）；复制自参考模组 3858259764 的 `assets/saber/spine`，**部署模组时必须与 DLL 一起复制**（见 3.6 节） |
 | `obj/` | 构建中间产物（非交付内容，可删除） |
 
 ### 源码 `src/`
@@ -86,6 +87,10 @@
 | `Relics/AvalonRelic.cs` | 阿瓦隆：格挡保留、复活、篝火恢复 |
 | `Relics/FarAvalonRelic.cs` | 遥远的理想城：篝火双锻造选项 |
 | `Patches/TestScenarioGatePatch.cs` | 测试辅助：仅在环境变量 `ARTORIA_TEST_SCENARIO=1` 或模组目录存在 `test_scenario.flag` 时放开游戏自带 ScenarioRunner；正常游玩不生效 |
+| `Anim/SaberSpine.cs` | 加载 Saber Spine 资源（atlas/spine-json/skeleton data）并在阿尔托莉雅自己的 `NCreatureVisuals` 下挂载 `SpineSprite`，隐藏原铁甲战士 `%Visuals`（不改铁甲战士资源、不影响其他角色） |
+| `Anim/ArtoriaAnimator.cs` | 用原版 `CreatureAnimator`/`AnimState` 构建 Saber 动画状态机：待机 stand、受击 hurt、攻击 attack_b、技能 spell/spell02、强力剑击 fsm_attack_ex、宝具 NP_actor、反击三连击/四连击队列 |
+| `Anim/ArtoriaAnim.cs` | 表现层入口（纯表现、同步、不 await）：卡牌/反击触发的动画切换、强力剑击请求、宝具播放与定时回落、风王结界 `++` 的四连击标记（`ConditionalWeakTable<Creature, State>`） |
+| `Patches/ArtoriaDeathPatch.cs` | 死亡表现补丁：收到原版 `SetAnimationTrigger("Dead")` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（仅阿尔托莉雅视觉） |
 | `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人等）；正常游玩不触发 |
 
 ### 测试资产（不属于模组交付物，位于 `D:\AI\work\ArtoriaTests\`）
@@ -303,6 +308,71 @@
 
 ---
 
+### 3.6 角色战斗动画表现层（2026-12-31 新增）
+
+> 目标：把阿尔托莉雅（此前复用铁甲战士占位）的默认动作模板替换为 FGO 阿尔托莉雅（Saber）的战斗动作。**只改表现层**：不改卡牌效果、伤害计算、反击触发规则、每敌每回合 3 次上限、回合流程。所有动画切换都是同步的 `NCreature.SetAnimationTrigger` / `CreatureAnimator.SetTrigger`（原版动画状态机），不 await、不阻塞、不产生任何伤害或反击触发事件。
+
+#### 动作资源（找到了哪些阿尔托莉雅动作）
+
+| 来源 | 内容 |
+|---|---|
+| **阿尔托莉雅参考模组（Fate · 阿爾托莉雅 0.7.44 = `D:\AI\work\3858259764`）** | `assets/saber/spine/` 的 `saber.spine-json`（28.5 MB）、`saber.atlas`、`saber.png`（2048×2048，3.6 MB）。从 `saber.spine-json` 解析出 **7 个 FGO 动画**：`stand`（待机 5.17s，循环）、`hurt`（受击 0.53s）、`attack_b`（剑击 1.9s）、`spell`（举剑/施法 1.97s）、`spell02`（第二种技能/守护 2.3s）、`fsm_attack_ex`（强力连斩/终结 3.17s）、`NP_actor`（宝具演出 17.5s）。参考模组战斗里给 Saber 的卡牌动作槽位映射正好是 `attack_b`（槽 0）/`spell02`（1）/`spell`（2）/`fsm_attack_ex`（3），并用 `stand` 待机、`hurt` 受击、`NP_actor` 宝具——本模组沿用这套动作语义。 |
+| **Fate Animation Viewer / FGO 社区动作** | 参考模组的 `saber.spine-json` 就是从 FGO 提取的 Saber 原版战斗 Spine 动画（7 个动作），本轮没有另行导入其它外部模型/动画，也没有新增依赖：不使用参考模组的 `FateSkinsRuntime.dll` 整套运行时（3D mesh 舞台、宝具演出、立绘、配音等），只复制了 `assets/saber/spine/` 三个动画数据文件并自写薄封装。动作语义（Buster 剑击 / 技能施放 / EX 连斩 / 宝具）与 Fate Animation Viewer 展示的 FGO Saber 动作对应。 |
+
+- 资源放置：本模组 `assets/saber/spine/`（与 `Artoria.dll` 同目录；`has_pck=false`，散文件由 `SaberSpine` 用 `Assembly.Location` 定位模组目录后以绝对路径加载：`SpineAtlasResource.load_from_atlas_file` / `SpineSkeletonFileResource.load_from_file` / `SpineSkeletonDataResource`，与参考模组 `SpineBattle.Data` 相同的加载方式）。**部署/分发模组时必须把 `assets\` 与 DLL、JSON 一起复制**（`run-artoria-scenario.ps1`、`setup-artoria-standalone.ps1` 已同步复制）。缺失时 `SaberSpine` 只记录一条 Warn 并回退到原 controller（不崩溃，但会显示铁甲战士原视觉）。
+- 许可说明：Saber Spine 资源来自参考模组对 FGO 素材的提取，版权归原权利人（TYPE-MOON / Aniplex 等）；仅在本机个人使用，不再分发/商用。未复制参考模组的代码/DLL 到本模组。
+
+#### 实现方式（沿用原版动画框架，不重写战斗/动画系统）
+
+- **挂载**：覆写 `ArtoriaCharacter.GenerateAnimator(MegaSprite controller, Creature creature)`（原版虚方法，`NCreature._Ready` 在创建玩家视觉后调用它）。`SaberSpine.Attach` 在铁甲战士原视觉节点（`%Visuals` SpineSprite）的父容器 `NCreatureVisuals` 下新增一个 `SpineSprite`（节点名 `ArtoriaSaberSpine`，`set_skeleton_data_res` = Saber 骨架，`Scale=0.5` 与参考模组一致，TextureFilter=Linear），并隐藏原铁甲战士 `%Visuals`（`Hide()` + `VisibilityChanged` 持续压住，防止 `UpdatePhobiaMode` 等再次显示；`%PhobiaModeVisuals` 同样隐藏）。**不改铁甲战士资源、不影响其他角色、不设为全局默认**——只有玩家角色是 `ArtoriaCharacter` 时才会走这套逻辑。
+- **驱动**：`ArtoriaAnimator.Create` 返回原版 `CreatureAnimator`（`MegaCrit.Sts2.Core.Animation`），用原版 `AnimState` 状态机；`new CreatureAnimator(initialState, controller)`、`AddAnyState(trigger, state, condition)`、`AnimState.AddNextState` 全部是原版机制。
+- **状态机**（`stand` 为循环待机，其余动作播完经 `AddNextState(idle)` 自动回 `stand`）：
+
+| 触发（原版 / 自定义） | 动画（Spine） | 说明 |
+|---|---|---|
+| `Idle` / `Relaxed` / `Revive` | `stand`（循环） | 待机（低血量时同样 stand；Saber 没有 low_health_loop/relaxed_loop） |
+| `Hit` | `hurt` → `stand` | 受击（原版 `CreatureCmd.Damage` 的 Hit 触发） |
+| `Dead` | `hurt` 定格 + 倾斜倒下补间 | Saber 没有 die 动画：定格在受伤姿势，`ArtoriaDeathPatch` 在 "Dead" 时对 `ArtoriaSaberSpine` 做 0.5s 顺时针 78° + 下移 22 的补间（纯表现，不改死亡判定） |
+| `Attack`（默认） | `attack_b` → `stand` | 普通攻击牌（`StrikeArtoria`；`AttackCommand.FromCard` 的 `TriggerAnim("Attack")`） |
+| `Attack`（风王铁槌请求） | `fsm_attack_ex` → `stand` | `StrikeAirCard.OnPlay` 调 `ArtoriaAnim.RequestHeavyAttack`（1.5s 内下一次 Attack 用强力剑击，一次性） |
+| `Cast` / `PowerUp` | `spell` / `spell02` → `stand` | 原版通用施法/能力触发（给通用牌等用） |
+| `ArtoriaSpell` / `ArtoriaSpell02` | `spell` / `spell02` → `stand` | 自定义：见下方卡牌映射 |
+| `ArtoriaHeavy` | `fsm_attack_ex` → `stand` | 反击架势 `++` 回合结束终结伤害的表现 |
+| `ArtoriaNoble` | `NP_actor` → `stand`（约 2.4s 后计时器回 `Idle`） | Excalibur 宝具表现；播放期间 `Attack` 分支条件为 false，不会被 AttackCommand 的默认攻击动画覆盖 |
+| `ArtoriaCounter` | `attack_b` → `spell02` → `spell` → `stand` | **基础反击三连击**（一次实际反击 = 一段三连击表现） |
+| `ArtoriaCounterEx` | `attack_b` → `spell02` → `spell` → `fsm_attack_ex` → `stand` | **风王结界 `++` 生效时的四连击**（前三击 + 独立的第四击） |
+
+#### 卡牌动作适配（只在各卡 `OnPlay` 开头加一行同步的表现层调用，不改数值/逻辑）
+
+| 卡牌 | 动画 | 说明 |
+|---|---|---|
+| 打击（StrikeArtoria） | `attack_b` | 原版 AttackCommand 的 `Attack` 触发（默认） |
+| 防御（DefendArtoria） | `spell02` | 举剑守护姿态 |
+| 骑士王的迎击（KnightsCounterCard） | `spell` | 举剑应战/反击架势（Saber 没有独立防御动作，用 FGO 技能动作代替） |
+| 王之守护（KingsGuardCard） | `spell02` | 守护姿态 |
+| 魔力放出（ManaBurstCard） | `spell` | 魔力强化/举剑蓄力 |
+| 风王结界（InvisibleAirCard） | `spell02` + 记风王结界 `++` 标记 | 风压展开；仅 `CurrentUpgradeLevel >= 2` 时 `ArtoriaAnim.NotifyWindBlessing` 置本场战斗表现标记（之后反击动画追加第四击；纯表现、无任何数值效果） |
+| 风王铁槌（StrikeAirCard） | `fsm_attack_ex`（`RequestHeavyAttack`） | 有力量感的终结剑击（经 AttackCommand 的 `Attack` 触发条件选择） |
+| 直感（InstinctCard） | `spell` | 短暂警觉/准备 |
+| 骑士的挑战（KnightsChallengeCard） | `spell` | 举剑下达挑战 |
+| 不动如山（UnmovingCard） | `spell02` | 持剑格挡/守护姿态 |
+| 反击架势（CounterStanceCard） | `spell` | 摆出架势/蓄势 |
+| Excalibur（ExcaliburCard） | `NP_actor`（`PlayNoble`） | 宝具演出（约 2.4s 后回到 `stand`；完整 `NP_actor` 为 17.5s，本轮只取前段） |
+
+#### 反击阶段动画（本次任务重点）
+
+- 触发位置：`CounterPower.Retaliate` 在 `CreatureCmd.Damage(...)` 实际造成一次反击伤害之后同步调用 `ArtoriaAnim.PlayCounter(Owner)`。**一次 `Retaliate` 调用 = 一次反击事件 = 一段剑技组合**（`attack_b → spell02 → spell`；风王结界 `++` 生效后为 `attack_b → spell02 → spell → fsm_attack_ex`）。
+- 动画只负责表现：`PlayCounter` 是同步 `SetAnimationTrigger`，不 await、不改 `_used`/上限、不改伤害数值、不调用 `CounterStancePower.NotifyRetaliate` 或任何 `AfterDamage*`。三/四个 Spine 动作只是 `CreatureAnimator` 的动画队列（`AddAnimation`），**不会被计为新的反击触发**（触发计数只在 `Retaliate` 成功路径里 +1），也不产生额外伤害事件；`CreatureAnimator` 的动画完成回调只切换状态/回到待机，不会回调战斗命令。
+- 风王结界第二次强化：`InvisibleAirCard.OnPlay` 在 `CurrentUpgradeLevel >= 2` 时把当前战斗的表现标记 `WindBlessed` 置位（`ConditionalWeakTable<Creature, State>`，随战斗内 Creature 生命周期）；之后每次反击用 `ArtoriaCounterEx`（四连击）。未打出风王结界 `++` 时用 `ArtoriaCounter`（三连击）——窗口截图对照：无风王结界时反击后约 6.1s 已回到 `stand`；打出风王结界 `++` 后约 7.8s 仍处于 `fsm_attack_ex` 的第四击动作，随后回 `stand`。
+- 集火 / 触发者 / 受击者不同：动画只播放阿尔托莉雅自身的剑技（没有指向性弹道/命中特效），实际受击目标仍由现有 `CounterPower.Retaliate` 的集火逻辑决定（`challenge_a/d`、`combo_a` 回归通过）；因此不存在「动画打到错误对象」的位移或弹道。
+- 与现有卡牌/反击机制共存：迎击、王之守护、不动如山的额外反击都走 `Retaliate` → 同一 `PlayCounter` 表现；反击架势 `++` 的终结伤害在 `CounterStancePower.AfterSideTurnEnd` 里先 `PlayCounterFinish`（`fsm_attack_ex`）再对全体敌人造成伤害。`不动如山` 的额外反击与正常迎击反击先后发生时会先后调用 `PlayCounter`（第二次重新开始组合）——这是表现层重播，不影响两次反击各自的伤害/上限计数。
+
+#### 仅用于测试/验证的辅助
+
+- `artoria model`（DebugOnly 控制台命令，仅 ScenarioRunner 测试用）：把本地玩家角色模型反射替换为 `ArtoriaCharacter`，使 ScenarioRunner（固定 Ironclad 开局）也能走 `ArtoriaCharacter.GenerateAnimator` 验证 Saber 视觉/动画。正常游玩不会执行（DebugOnly）。
+- `screenshot <label>`（原版控制台命令）：把当前视口写到 `user://screenshots/<时间>-<label>.png`；本轮窗口模式验证用它在待机/施法/反击各段截图。
+- headless 场景中 `GetCreatureNode()` 可能返回 null（无真实视觉），`ArtoriaAnim` 的调用全部有 null 检查与 try/catch，战斗逻辑不受影响（见 6.6 回归）。
+
 ## 四、使用了哪些原生机制 vs 哪些是自定义实现
 
 ### 4.1 复用的游戏原生机制
@@ -323,7 +393,9 @@
 | 意图识别 | 原版 `monster.NextMove.Intents`、`IntentType`、`Monster.IsPerformingMove` |
 | 持久化 | BaseLib `SavedSpireField<TModel,T>`（阿瓦隆冷却）、原版 `CurrentUpgradeLevel`（强化学） |
 | 控制台命令 | 游戏原版控制台命令框架（仅 DebugOnly 测试命令） |
-| 场景测试 | 游戏自带 `ScenarioRunner` 与 `fight`/`play`/`card`/`upgrade`/`relic`/`energy`/`block` 等脚本命令 |
+| 角色动画 | 原版 `CreatureAnimator` / `AnimState`（`MegaCrit.Sts2.Core.Animation`）、`CharacterModel.GenerateAnimator(MegaSprite, Creature)` 虚方法、`NCreature.SetAnimationTrigger` / `CreatureCmd.TriggerAnim` 触发链、`MegaSprite` / `MegaAnimationState` / `MegaTrackEntry` 绑定 |
+| Spine 运行时 | 游戏内置的 `SpineSprite` / `SpineAtlasResource` / `SpineSkeletonFileResource` / `SpineSkeletonDataResource`（`ClassDB.Instantiate` 动态调用，与参考模组加载方式一致） |
+| 场景测试 | 游戏自带 `ScenarioRunner` 与 `fight`/`play`/`card`/`upgrade`/`relic`/`energy`/`block`/`screenshot` 等脚本/控制台命令 |
 
 ### 4.2 需要自定义实现的部分
 
@@ -341,7 +413,9 @@
 | `AvalonRelic` 的复活逻辑 | 原版没有复活遗物；用原生死亡预防链实现；`ReviveReady` 用 `SavedSpireField` 持久化 |
 | `FarAvalonSmithOption` | 原版篝火「锻造」固定只升一次；替换同 `OptionId` 的原生选项以复用标题/图标/描述，并连续执行两次原生的选择 + 升级流程 |
 | `StrikeArtoria` / `DefendArtoria` | 原版打击/防御属于铁甲战士卡池且上限 1 次强化；为满足「阿尔托莉雅的所有卡牌可强化两次」，新建两张起始基础牌（数值仍为原版打击 6/+3/+3、防御 5/+3/+3） |
-| 测试辅助 `TestScenarioGatePatch`、`artoria` 命令 | 仅用于在正式版 exe 上跑游戏自带 ScenarioRunner 做真实引擎内测试；正常游玩不激活（需环境变量或 `test_scenario.flag`），且不改变任何游戏规则 |
+| `Anim/SaberSpine.cs`、`Anim/ArtoriaAnimator.cs`、`Anim/ArtoriaAnim.cs` | 原版没有「把某个自定义角色的骨架换成 FGO Saber Spine 并接管动作」的现成配置：本模组覆写 `GenerateAnimator`，自写 Saber 骨架加载/挂载（隐藏铁甲战士 `%Visuals`）与动画状态机/表现层触发入口；不改铁甲战士或全局默认；动画只切换播放，不参与数值/流程 |
+| `Patches/ArtoriaDeathPatch.cs` | Saber 没有 die 动画：Harmony Postfix 在 `NCreature.SetAnimationTrigger("Dead")` 时对 `ArtoriaSaberSpine` 做倾斜倒下补间（只对阿尔托莉雅视觉生效） |
+| 测试辅助 `TestScenarioGatePatch`、`artoria` 命令 | 仅用于在正式版 exe 上跑游戏自带 ScenarioRunner 做真实引擎内测试；正常游玩不激活（需环境变量或 `test_scenario.flag`），且不改变任何游戏规则。2026-12-31 增加 `artoria model`（把 ScenarioRunner 的 Ironclad 玩家临时换成 ArtoriaCharacter 以验证动画） |
 
 ---
 
@@ -349,7 +423,8 @@
 
 - 工具链：.NET SDK 9.0.321（`dotnet build -c Release`），目标 `net9.0`；引用游戏目录 `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` 与 BaseLib 3.4.10 的 `BaseLib.dll`。
 - 结果：**已成功生成，0 个错误**。仅 1 个非功能性警告 `MSB3539`（`BaseIntermediateOutputPath` 在 csproj 内设置晚于 MSBuild 使用，只影响中间产物缓存位置，不影响产物）。
-- 产物：`Artoria.dll` **77,312 字节**（2026-12-31 20:32 构建：新增「骑士的挑战 / 不动如山 / 反击架势」三张牌与 `CounterStancePower`、`UnmovingPower`；`CounterPower.Retaliate` 增加可选 `extraDamage` 参数以及集火/架势加成/触发计数；测试命令增加 `artoria enemyattack`、`artoria kill` 与状态字段）。已同步部署到游戏 `mods/Artoria/`（覆盖文件时你正在运行的游戏进程未受影响；**重开游戏后**才会加载新 DLL）。成品目录、游戏 `mods/Artoria/` 与隔离测试实例的 DLL SHA-256 一致：`CC84583758A27ACB…`（完整值 `CC84583758A27ACB778F81CDD039D2DF8506753DCC58BF86A0799C8EA7F853A5`）。
+- 历史版本（2026-12-31 20:32，三张辅助技能牌）：`Artoria.dll` 77,312 字节，SHA-256 `CC84583758A27ACB…`。
+- **当前版本（2026-12-31 21:48，角色动画替换为 FGO Saber Spine 动画）**：`Artoria.dll` **88,064 字节**，SHA-256 `B2D6DF4EAF6E802B…`（完整值 `B2D6DF4EAF6E802BC739E0CBC710AE31D1D21C338205F9C2AE23C25C2966D91C`）。新增 `src/Anim/*`、`src/Patches/ArtoriaDeathPatch.cs`、`assets/saber/spine/*`（约 32.4 MB）以及卡牌 OnPlay/反击处的表现层调用；编译 0 错误。已同步部署到游戏 `mods/Artoria/`（DLL + `assets`；覆盖文件不影响正在运行的游戏进程，**重开游戏后**加载）。成品目录、游戏 `mods/Artoria/` 与隔离测试实例三处的 DLL 与 `assets` 一并核对；独立实例（ArtoriaStandalone）需重跑 `setup-artoria-standalone.ps1` 刷新。
 - 清理确认：`grep Logger.` 仅剩 `ModEntry.cs` 的「模组加载 / 初始化失败」两处；无诊断日志残留。
 
 ---
@@ -494,6 +569,22 @@
 
 ---
 
+### 6.6 角色动画实测（2026-12-31 新增，最终构建 `B2D6DF4E…`）
+
+> 动画是视觉表现，headless ScenarioRunner 无真实视口，因此本节用**窗口模式**（隔离测试实例 `run-artoria-scenario.ps1 -Name <场景> -Windowed`，800×450）跑场景，并在关键帧用原版控制台命令 `screenshot <label>` 截取视口（PNG 存 `ArtoriaTests\isolated\userdata\Roaming\SlayTheSpire2\screenshots\<时间>-<label>.png`，关键几张另复制到 `D:\AI\work\ArtoriaTests\anim_screenshots\`）。由于 ScenarioRunner 固定以铁甲战士角色开局，窗口场景先用测试专用 `artoria model` 把本地玩家角色模型换成 `ArtoriaCharacter`（输出 `ARTORIA_MODEL char=ARTORIA-ARTORIA_CHARACTER isArtoria=True`），才会走 `ArtoriaCharacter.GenerateAnimator` 的 Saber 挂载路径。所有窗口场景均 `Scenario completed successfully`、`ERROR/Exception lines: 0`。
+
+| # | 场景/日志（截图 label） | 验证内容 | 实测关键观测 | 结论 |
+|---|---|---|---|---|
+| A1 | `anim_probe.log`（未调用 `artoria model`） | 只有 `ArtoriaCharacter` 才替换为 Saber；其他角色/铁甲战士不受影响 | 玩家仍是 Ironclad 角色 → 画面仍是原铁甲战士视觉（未挂 Saber、未隐藏原视觉）；0 ERROR | 通过（作用域正确） |
+| A2 | `anim_probe2.log`（`a2_idle`、`a2_cast1`、`a2_cast2`、`a2_hit1`…`a2_hit5`） | Saber 待机、施放（骑士王的迎击=spell）、基础反击三连击、结束回待机 | `a2_idle`：阿尔托莉雅（蓝白裙甲持剑）站在原玩家位置，比例/位置正常，原铁甲战士视觉已隐藏；打出骑士王的迎击后 `a2_cast1` 为挥剑施放动作（spell）、`a2_cast2` 回到持剑待机；`artoria hit 5 0 1` 触发反伤后 `a2_hit1` 为前冲剑击（attack_b）、`a2_hit2` 举剑（spell02）、`a2_hit3` 斜斩（spell）、`a2_hit5`（约 +6.1s）已回到 stand（**无第四击**）；敌人血量/伤害不因动画改变 | 通过 |
+| A3 | `anim_wind.log`（`w_guard`、`w_hit_1`…`w_hit_9`） | 风王结界 `++` 生效时反击动画追加第四击；与无强化对照 | 风王结界升两次到 `++` 并打出（`NotifyWindBlessing`）→ 打迎击 → `hit 5 0 1`；`w_hit_1`～`w_hit_4` 依次为 attack_b → spell02 → spell；`w_hit_6`（约 +7.8s）仍处于 `fsm_attack_ex` 的第四击动作且 `w_hit_8` 已回 stand；与 A2 无风王 `++` 时 +6.1s 已回 stand 对照成立；0 ERROR | 通过 |
+| A4 | `anim_excalibur.log`（`e_before`、`e_np1`…`e_np5`） | Excalibur 宝具演出 NP_actor；伤害结算/生成新牌正常；约 2.4s 后回 stand | `e_np2`（约 +1.5s）Saber 举剑发光（NP_actor 开场姿态）；敌人按辉光伤害结算（两只小史莱姆被击杀、剩 2/26 的史莱姆）；手牌出现新的 Excalibur；`e_np4`（约 +3.7s）已回 stand；0 ERROR | 通过 |
+| A5 | `anim_heavy.log`（`h_air1`…`h_air3`、`h_normal1`、`h_normal2`） | 风王铁槌改为有力感的终结剑击（fsm_attack_ex）；普通打击仍为 attack_b | `h_air2` 为大步前冲出剑（fsm_attack_ex）；敌人 26→22（floor(6×75%)=4，数值不变）；`h_normal2` 已回 stand；普通打击走默认 `Attack` → attack_b；0 ERROR | 通过 |
+| A6 | `anim_death.log`（`d_before`、`d_1`…`d_3`） | 死亡表现（无 die 动画时的替代）：受伤定格 + 倾斜倒下 | `artoria hit 999 0 1` → hp 0/80、屏幕变暗；`d_1` 中 Saber 顺时针倒下（约 78°、略下移）并定格；0 ERROR/Exception；未改死亡判定（hp 0/80） | 通过 |
+| A7 | headless 回归（最终构建）：`challenge_a.log`、`counter_g.log`、`guard_a.log`、`unmoving_e.log`、`stance_c.log`、`combo_a.log`、`wind_c.log` | 动画层**不改变**任何卡牌数值、反击规则、触发上限、结算/清理 | 全部 `Scenario completed successfully`、0 ERROR/Exception；last state 与改前逻辑一致：`counter_g` 第 4 次不触发、`used=LEAF_SLIME_M=3`、敌人 33→25；`guard_a` 教主 41→5、共享上限仍 3；`unmoving_e` `used=TWIG_SLIME_S=2`、敌人 10→4（正常 4 + 额外 2）；`stance_c` 终结与手动 2 点同前（33→…→21）；`combo_a` 集火/多牌叠加正常；`wind_c` 铁槌++ 26→20（6 点）、energy 23 不变 | 通过 |
+
+---
+
 ## 七、尚未解决的问题与已知限制
 
 1. **角色选择 UI 与新档完整流程未实机验证**：模型注册已验证，但游戏自带 ScenarioRunner 固定以铁甲战士开局，所有战斗测试都是在该角色上通过加卡/加遗物完成的。以阿尔托莉雅创建新存档、起始牌组/起始遗物/角色立绘/能量图标/卡池奖励出现的真实流程需要人工进游戏确认。
@@ -520,6 +611,15 @@
 22. **新牌的美术占位**：骑士的挑战 / 不动如山 / 反击架势的卡图分别复用原版 `taunt` / `unmovable` / `outrage`，Power 图标复用 `thornspower` / `vigorpower`；没有独立 pck、立绘、音效或英文文案，且原版 `Unmovable` 与本模组「不动如山」可能中文译名重合但 ID 不同（`ARTORIA-UNMOVING_CARD` vs 原版 `UNMOVABLE`）。
 23. **既有卡牌升级与人工验证的边界不变**：两次强化仍依赖原版 `CurrentUpgradeLevel` 的序列化与升级重放；三张新牌的 `+`/`++` 在 ScenarioRunner 中通过 `card` + `upgrade` 两次验证，但未做真实篝火（双锻造选项）里选这三张新牌升两次的人工 UI 测试；`ScenarioRunner` 固定以铁甲战士开局、通过加卡验证，未用阿尔托莉雅真实新档验证新牌进入奖励/商店的流程。
 
+24. **动画资源只有 7 个 FGO 动作**：Saber Spine 只有 stand/hurt/attack_b/spell/spell02/fsm_attack_ex/NP_actor。没有独立的「行走」「防御/格挡」「死亡」「胜利/结束」动作：待机与移动沿用 stand（地图移动/攻击位移由引擎自身位移完成，未新增步行动作）；防御类（迎击/王之守护/不动如山/防御牌/风王结界）用 spell/spell02 的举剑/施法姿态代替；死亡用 hurt 定格 + `ArtoriaDeathPatch` 的 0.5s 倾斜倒下补间；胜利/结束无专属动作（Relaxed 回 stand）。这些是「已有动作的适配」，不是独立的新动画。
+25. **NP_actor 只播前 2.4 秒**：完整 NP_actor 为 17.5s（参考模组的宝具演出依赖它自己的 3D 舞台/配音/黑屏等整套演出资源）。本模组直接在战斗场上播放开场约 2.4s 后切回 stand（避免长时间遮挡战斗与后续动作）；没有接入参考模组的宝具专属镜头/3D 剑阵/语音（未引入 FateSkinsRuntime.dll）。
+26. **`ArtoriaSaberSpine` 的位置/比例沿用参考模组的 0.5 倍率与 (0,0) 偏移**；Saber 与铁甲战士的骨架原点不同，视觉上角色站在原位置附近（窗口截图确认位置/比例正常、无跳动/缩放变化）；`%Bounds`/`%IntentPos`/`%CenterPos` 等仍使用原铁甲战士视觉场景的标记（点击区域/意图位置可能与 Saber 立绘略有偏差）。未适配恐惧模式（Phobia Mode）——该模式下原 `%PhobiaModeVisuals` 被隐藏、Saber 仍显示。
+27. **动画只在战斗内生效**：角色选择界面、地图行走小人、篝火/商店人物、卡牌立绘等仍使用 BaseLib 占位资源（铁甲战士素材/卡图占位）；本轮只替换战斗内 `NCreature` 的 Spine 动画。如后续需要替换地图/篝火/商店动画可再扩展。
+28. **`artoria model` 是测试专用反射替换**：仅 DebugOnly 控制台命令，把 ScenarioRunner 的 Ironclad 玩家对象的 `Character` backing field 换成 `ArtoriaCharacter` 以验证视觉（不改正式游玩路径）；正式游玩中 `ArtoriaCharacter` 是玩家选择角色后由 `NCreature._Ready` 正常调用 `GenerateAnimator`。本次视觉验证是在窗口模式下用 `artoria model` 完成的（ScenarioRunner 固定 Ironclad 开局），未在窗口里用「真实以阿尔托莉雅开新档」的完整流程再看一遍（属人工验证项）。
+29. **动画资源的加载**：`SaberSpine` 用 `Assembly.Location` 找模组目录；若 DLL 被复制到别处而 `assets\saber\spine` 缺失，只记录一条 Warn 并回退到原版视觉（不会崩）；部署/更新时必须保证 assets 与 DLL 一起（游戏 `mods\Artoria`、成品目录、隔离实例、独立实例脚本已复制）。资源约 32.4 MB（spine-json 28.5 MB 未压缩），模组目录会明显变大。
+30. **多角色/多实例**：挂载只在 `ArtoriaCharacter` 的 `GenerateAnimator` 里发生；铁甲战士/其他角色与参考模组同场时互不影响（未改任何全局默认或原版资源）。多人联机（每个玩家都有阿尔托莉雅）时各 `NCreature` 各自挂 Saber，逻辑独立；未实测多人同步下的动画表现。
+31. **动画触发是本地表现，不参与同步**：`SetAnimationTrigger` 是本地节点调用，不会发送网络消息/不依赖动画完成回调推进战斗；多段动作由原版 Spine 队列播放，动画结束/被打断只影响视觉。
+
 ---
 
 ## 八、需要人工进入游戏验证的部分
@@ -536,6 +636,10 @@
 10. 存档→退出→读档后三张新牌的强化等级与效果保持（依赖原版 `CurrentUpgradeLevel` 重放；本次只验证战斗内 `upgrade` 两次，未做读档回归）。
 11. 当前你正在运行的游戏进程（PID 16792，19:46 启动）加载的是旧版 DLL；新 DLL 已覆盖到游戏 `mods\Artoria\`（`CC845837…`），**退出并重新启动游戏后**才会出现三张新牌。旧存档不受影响，三张新牌的临时状态全部是战斗内字段，不新增存档字段。
 
+12. 真实 UI（不用 `artoria model` 测试命令）：以阿尔托莉雅开新档进入战斗，确认战斗中的 Saber 立绘/待机动作/施放/受击/死亡倒地；以及角色选择、地图、篝火/商店等仍为占位（见 3.6/限制 27）。
+13. 真实战斗中观察：三连击与风王结界++ 四连击的节奏/视觉区分是否满意；Excalibur 的 NP_actor 前 2.4 秒观感；风王铁槌的 fsm_attack_ex 是否有力量感；死亡倒地补间方向/幅度是否自然。headless 与窗口截图只验证了关键帧与数值，未做连续录像。
+14. 高帧率/低帧率与多人环境下的动画表现未测。
+
 ---
 
 ## 九、复现测试（可选）
@@ -547,7 +651,8 @@
 - 运行方式（默认无窗口 `--headless`；会同步成品 DLL/JSON 到隔离实例自己的 mods；不需要 `test_scenario.flag`，也不需要退出你正在玩的游戏）：
   `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name counter_g`
 - 可选开关：`-Windowed` 用 800×450 小窗口运行；`-NoSync` 不覆盖隔离实例的 Artoria.dll（默认从成品目录同步）；`-TimeoutSec` 调整超时（默认 200 秒）。脚本只结束自己启动的测试 PID。
-- 隔离实例位置：`D:\AI\work\ArtoriaTests\isolated\`（`game\` 是硬链接/junction + 独立 mods；`userdata\` 是私有 APPDATA/LOCALAPPDATA）。删除整个 `isolated` 后重跑 setup 即可重建。
+- 2026-12-31 动画验证（窗口模式 800×450，`-Windowed`；截图在隔离实例 `userdata\Roaming\SlayTheSpire2\screenshots\`，关键几张另存 `D:\AI\work\ArtoriaTests\anim_screenshots\`）：`anim_probe`（未替换角色，对照）、`anim_probe2`（Saber 待机/施放/三连击）、`anim_wind`（风王结界++ 四连击）、`anim_excalibur`（NP_actor）、`anim_heavy`（风王铁槌 fsm_attack_ex + 普通攻击 attack_b）、`anim_death`（死亡倒地）。窗口场景脚本以 `artoria model` 测试命令把 Ironclad 玩家替换为 `ArtoriaCharacter`。
+- 隔离实例位置：`D:\AI\work\ArtoriaTests\isolated\`（`game\` 是硬链接/junction + 独立 mods；`userdata\` 是私有 APPDATA/LOCALAPPDATA）。删除整个 `isolated` 后重跑 setup 即可重建。`run-artoria-scenario.ps1` 每次会把成品目录的 `Artoria.dll`、`Artoria.json` 与 `assets\` 同步到隔离实例的 `mods\Artoria`。
 - 应急工具：`D:\AI\work\tools\steam-cloud-restore\`（`RestoreCloud.exe <本地存档> 'modded/profile1/saves/progress.save'`，用 Steamworks 把真实本地存档回写云端并回读校验；正常测试不会用到）。
 - 测试脚本与调试命令不随模组正常游玩激活；交付的游戏目录保持你原来的设置且不含 `test_scenario.flag`。
 
@@ -565,3 +670,4 @@
 | 6. 尚未解决的问题和已知限制 | 第七节 |
 | 7. 需要人工进入游戏验证的部分 | 第八节 |
 | 8. 三张辅助技能牌（2026-12-31）：最终效果与数值、每张牌的强化、复用的现有反击机制、API 限制/边界情况、实际测试结果 | 3.4（效果/数值/强化/复用/边界）、4.1、4.2、第五节（编译）、6.3、6.5（实测与任务要求对照）、第七节 14–23（边界/限制）、第八节 8–11（人工验证） |
+| 9. 角色动画（2026-12-31）：动作资源来源、卡牌/事件→动画映射、复用与适配、限制、实测 | 3.6、4.1/4.2（动画行）、第五节（当前版本）、6.6、第七节 24–31、第八节 12–14 |
