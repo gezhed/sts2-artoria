@@ -39,14 +39,7 @@ public sealed class StrikeAirCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "风王铁槌"),
-        ("description", "对一名敌人造成相当于当前格挡 {Percent:diff()}% 的伤害（向下取整）。不消耗格挡。将一张「风王结界」加入抽牌堆。消耗。\n{TierText}")
-    };
-
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：伤害倍率提高到 90%。强化（++）：伤害倍率提高到 100%，费用降低 1 点。",
-        1 => "已强化一次（+）。强化（++）：伤害倍率提高到 100%，费用降低 1 点。",
-        _ => "已强化两次（++）。"
+        ("description", "对一名敌人造成相当于当前格挡 {Percent:diff()}% 的伤害（向下取整）。不消耗格挡。将一张「风王结界」加入抽牌堆。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

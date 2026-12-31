@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Artoria.Powers;
@@ -33,14 +33,7 @@ public sealed class ManaBurstCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "魔力放出"),
-        ("description", "获得 {Energy:diff()} 点能量。本回合中，每当阿尔托莉雅进行一次攻击，攻击结算后获得 {TempStrength:diff()} 点临时力量。临时力量持续至敌方回合结束。\n{TierText}")
-    };
-
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：每次攻击后获得的临时力量 +1。强化（++）：获得的能量 +1。",
-        1 => "已强化一次（+）。强化（++）：获得的能量 +1。",
-        _ => "已强化两次（++）。"
+        ("description", "获得 {Energy:diff()} 点能量。本回合中，每当阿尔托莉雅进行一次攻击，攻击结算后获得 {TempStrength:diff()} 点临时力量。临时力量持续至敌方回合结束。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

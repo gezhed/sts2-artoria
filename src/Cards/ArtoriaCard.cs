@@ -52,17 +52,19 @@ public abstract class ArtoriaCard : CustomCardModel
     protected override string PortraitPngPath =>
         ImageHelper.GetImagePath("packed/card_portraits/ironclad/" + ArtKey + ".png");
 
-    /// <summary>向卡面描述注入 {TierText}（按当前强化等级给出机制说明）。</summary>
+    /// <summary>向卡面描述注入 {LevelNote}（按当前强化等级给出的机制补充，只描述当前等级已经生效的内容）。</summary>
     protected override void AddExtraArgsToDescription(LocString description)
     {
         base.AddExtraArgsToDescription(description);
-        description.Add("TierText", TierText);
+        description.Add("LevelNote", LevelNote);
     }
 
-    protected virtual string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）与强化（++）各有不同的成长。",
-        1 => "已强化一次（+），可再次强化至（++）。",
-        _ => "已强化两次（++）。"
-    };
+    /// <summary>
+    /// 当前强化等级下已经生效的机制补充说明（纯文本，不含 SmartFormat 占位符）。
+    /// 卡面只显示“当前等级的效果”，不显示“强化后会怎样”：
+    /// 数值部分由描述里的 {X:diff()} 随当前强化等级（DynamicVars 当前值）自动变化；
+    /// 只有机制随等级变化（例如 ++ 改为全体生效）时才覆写本属性。
+    /// 升级预览时游戏会克隆卡牌并 UpgradeInternal 到下一档再取描述，因此预览卡读到的是下一等级的 LevelNote。
+    /// </summary>
+    protected virtual string LevelNote => "";
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -27,6 +27,7 @@ namespace Artoria.Testing;
 ///  · artoria state                      打印一行可断言的状态摘要（HP/格挡/能量/Powers/遗物/敌人意图/牌堆）
 ///  · artoria hit &lt;dmg&gt; &lt;enemyIdx&gt; &lt;hits&gt;  模拟一名敌人对阿尔托莉雅发动攻击（powered 攻击伤害），可多段
 ///  · artoria canplay &lt;handIdx&gt;          检查某张手牌当前是否可打出（不打出）
+///  · artoria desc &lt;handIdx&gt;             打印某张手牌的当前卡面描述，以及“克隆并升到下一档”后的升级预览描述
 ///  · artoria revive                      查看阿瓦隆复活机会状态
 ///  · artoria restsmith / restheal        触发篝火锻造 / 休息后的钩子（验证复活机会恢复）
 /// 只是测试辅助，不改变任何游戏规则。
@@ -35,7 +36,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | canplay <handIdx> | revive | restsmith | restheal";
+    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -97,6 +98,40 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     CardModel card = hand[idx];
                     return new CmdResult(true,
                         $"ARTORIA_CANPLAY idx={idx} entry={card.Id.Entry} lvl={card.CurrentUpgradeLevel} canplay={card.CanPlay()}");
+                }
+
+                case "desc":
+                {
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria desc <handIdx>");
+                    }
+                    int idx = int.Parse(args[1]);
+                    List<CardModel> hand = PileType.Hand.GetPile(me).Cards.ToList();
+                    if (idx < 0 || idx >= hand.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad hand index {idx}; hand={hand.Count}");
+                    }
+                    CardModel card = hand[idx];
+                    string cur = OneLine(card.GetDescriptionForPile(PileType.Hand));
+                    string preview;
+                    if (!card.IsUpgradable)
+                    {
+                        preview = "preview=none (already at max upgrade level)";
+                    }
+                    else try
+                    {
+                        // 与游戏升级预览一致：先克隆并升到下一档，再取描述（NUpgradePreview.Reload 的做法）。
+                        CardModel clone = card.CardScope.CloneCard(card);
+                        clone.UpgradeInternal();
+                        preview = $"previewLvl={clone.CurrentUpgradeLevel} preview=[{OneLine(clone.GetDescriptionForPile(PileType.Hand))}]";
+                    }
+                    catch (Exception ex)
+                    {
+                        preview = "previewErr=" + ex.GetType().Name + ":" + ex.Message;
+                    }
+                    return new CmdResult(true,
+                        $"ARTORIA_DESC idx={idx} entry={card.Id.Entry} lvl={card.CurrentUpgradeLevel} title={card.Title} cur=[{cur}] {preview}");
                 }
 
                 case "revive":
@@ -239,6 +274,8 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 
     private static string DumpPowers(Creature c)
         => string.Join(",", c.Powers.Select(p => $"{p.Id.Entry}:{p.Amount}" + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled}}}" : "")));
+
+    private static string OneLine(string s) => (s ?? "").Replace("\r", "").Replace("\n", " / ");
 
     private static string DumpPile(Player me, PileType pile)
         => string.Join(";", pile.GetPile(me).Cards.Select(card =>

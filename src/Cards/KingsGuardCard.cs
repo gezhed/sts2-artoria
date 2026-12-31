@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -39,15 +39,11 @@ public sealed class KingsGuardCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "王之守护"),
-        ("description", "本场战斗中，你的盟友受到的攻击伤害降低，被减免的伤害转移给你（经过你的格挡判定）。盟友受到敌人攻击时，对攻击者反击一次（与骑士王的迎击共享每个敌人每回合 3 次的上限）。每次打出使分担比例提高 {SharePerPlay:diff()}%，最高 {ShareCap:diff()}%。\n{TierText}")
+        ("description", "本场战斗中，你的盟友受到的攻击伤害降低，被减免的伤害转移给你（经过你的格挡判定）。盟友受到敌人攻击时，对攻击者反击一次（与骑士王的迎击共享每个敌人每回合 3 次的上限）。每次打出使分担比例提高 {SharePerPlay:diff()}%，最高 {ShareCap:diff()}%。{LevelNote}")
     };
 
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：每次打出的分担比例提高到 15%。强化（++）：移除消耗，可再次打出继续叠加（上限 40%）。",
-        1 => "已强化一次（+）。强化（++）：移除消耗，可再次打出继续叠加（上限 40%）。",
-        _ => "已强化两次（++）。"
-    };
+    /// <summary>++ 移除了消耗；只有 ++ 的卡面才写出“可重复打出、继续叠加”这一已生效的机制。</summary>
+    protected override string LevelNote => CurrentUpgradeLevel >= 2 ? "可重复打出，继续叠加分担比例。" : "";
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {

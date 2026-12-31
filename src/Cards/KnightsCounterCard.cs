@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,14 +35,7 @@ public sealed class KnightsCounterCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "骑士王的迎击"),
-        ("description", "获得 {Block:diff()} 点格挡。本场战斗中，每当阿尔托莉雅受到敌人的攻击，在该次攻击结算后对攻击者造成 {CounterDamage:diff()} 点反击伤害（每个敌人每回合最多触发 3 次）。完全格挡敌人的攻击时，反击伤害额外增加 {FullBlockBonus:diff()} 点。\n{TierText}")
-    };
-
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：格挡 +3，反击伤害 +1。强化（++）：格挡再 +3，完全格挡的额外反击伤害 +1。",
-        1 => "已强化一次（+）。强化（++）：格挡再 +3，完全格挡的额外反击伤害 +1。",
-        _ => "已强化两次（++）。"
+        ("description", "获得 {Block:diff()} 点格挡。本场战斗中，每当阿尔托莉雅受到敌人的攻击，在该次攻击结算后对攻击者造成 {CounterDamage:diff()} 点反击伤害（每个敌人每回合最多触发 3 次）。完全格挡敌人的攻击时，反击伤害额外增加 {FullBlockBonus:diff()} 点。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

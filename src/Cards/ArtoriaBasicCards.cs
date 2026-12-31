@@ -26,13 +26,6 @@ public sealed class StrikeArtoria : ArtoriaCard
         ("description", "造成 {Damage:diff()} 点伤害。")
     };
 
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：伤害 +3。强化（++）：伤害再 +3。",
-        1 => "已强化一次（+）。强化（++）：伤害再 +3。",
-        _ => "已强化两次（++）。"
-    };
-
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         if (cardPlay.Target == null)
@@ -74,13 +67,6 @@ public sealed class DefendArtoria : ArtoriaCard
     {
         ("title", "防御"),
         ("description", "获得 {Block:diff()} 点格挡。")
-    };
-
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：格挡 +3。强化（++）：格挡再 +3。",
-        1 => "已强化一次（+）。强化（++）：格挡再 +3。",
-        _ => "已强化两次（++）。"
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

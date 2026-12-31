@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using MegaCrit.Sts2.Core.Commands;
@@ -38,15 +38,11 @@ public sealed class InvisibleAirCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "风王结界"),
-        ("description", "获得 {Dexterity:diff()} 点敏捷。获得 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆。消耗。\n{TierText}")
+        ("description", "获得 {Dexterity:diff()} 点敏捷。获得 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆。{LevelNote}")
     };
 
-    protected override string TierText => CurrentUpgradeLevel switch
-    {
-        0 => "强化（+）：格挡 +3。强化（++）：额外获得 1 点敏捷，生成的风王铁槌自带一次强化（+）。",
-        1 => "已强化一次（+）。强化（++）：额外获得 1 点敏捷，生成的风王铁槌自带一次强化（+）。",
-        _ => "已强化两次（++）。"
-    };
+    /// <summary>++ 生成的风王铁槌自带一次强化（+），只有 ++ 的卡面写出这一已生效的机制。</summary>
+    protected override string LevelNote => CurrentUpgradeLevel >= 2 ? "生成的风王铁槌自带一次强化。" : "";
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {

@@ -56,7 +56,7 @@
 | `Artoria.csproj` | net9.0 类库；引用游戏目录的 `sts2.dll`/`GodotSharp.dll`/`0Harmony.dll` 与 `BaseLib.dll`（不复制到输出） |
 | `NuGet.config` | 清空包源，离线构建 |
 | `ModEntry.cs` | 模组入口：初始化 Logger、注册 Harmony 补丁并 PatchAll |
-| `Cards/ArtoriaCard.cs` | 卡牌基类：`MaxUpgradeLevel=2`、`+`/`++` 标题、`{TierText}` 说明注入 |
+| `Cards/ArtoriaCard.cs` | 卡牌基类：`MaxUpgradeLevel=2`、`+`/`++` 标题、`{LevelNote}` 当前等级机制说明注入 |
 | `Cards/ArtoriaBasicCards.cs` | 起始基础牌：`StrikeArtoria`（打击）、`DefendArtoria`（防御），支持两次强化 |
 | `Cards/KnightsCounterCard.cs` | 骑士王的迎击（能力，1 费，罕见） |
 | `Cards/KingsGuardCard.cs` | 王之守护（能力，1 费，罕见，消耗） |
@@ -81,7 +81,7 @@
 | `Relics/AvalonRelic.cs` | 阿瓦隆：格挡保留、复活、篝火恢复 |
 | `Relics/FarAvalonRelic.cs` | 遥远的理想城：篝火双锻造选项 |
 | `Patches/TestScenarioGatePatch.cs` | 测试辅助：仅在环境变量 `ARTORIA_TEST_SCENARIO=1` 或模组目录存在 `test_scenario.flag` 时放开游戏自带 ScenarioRunner；正常游玩不生效 |
-| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、模拟受击、加同侧盟友等）；正常游玩不触发 |
+| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友等）；正常游玩不触发 |
 
 ### 测试资产（不属于模组交付物，位于 `D:\AI\work\ArtoriaTests\`）
 
@@ -108,12 +108,18 @@
 |---|---|
 | 上限 | `ArtoriaCard` 覆写 `MaxUpgradeLevel => 2`；原版 `IsUpgradable`/`CurrentUpgradeLevel < MaxUpgradeLevel` 自动生效 |
 | 数值 | 每张卡在 `OnUpgrade()` 中按 `CurrentUpgradeLevel` 分支：`1` 走第一次强化，`>=2` 走第二次强化，并分别调用 `DynamicVar.UpgradeValueBy`、`EnergyCost.UpgradeBy`、`RemoveKeyword` |
-| 显示 | 基类覆写 `Title`：等级 1 显示 `+`，等级 2 显示 `++`；卡片描述通过 `{TierText}` 注入「下一步强化会带来什么 / 已满级」；动态数值由原版动态变量系统显示 |
+| 显示 | 基类覆写 `Title`：等级 1 显示 `+`，等级 2 显示 `++`。**卡面只显示当前等级已经生效的效果**：数值由 `{X:diff()}` 随 `DynamicVars` 当前值自动变化（战斗中的格挡值还会按敏捷等原版规则显示）；机制变化（如直感 `++` 改为全体）通过基类注入的 `{LevelNote}` 只在对应等级出现。升级预览沿用原版：游戏克隆卡牌并 `UpgradeInternal` 到下一档后取描述，数值差异以绿色高亮，机制性变化显示下一档文本。卡面不再附加「强化（+）/（++）」预告文字 |
 | 存档 | 仅依赖原版 `CurrentUpgradeLevel` 的序列化与读档时按等级重放升级（`UpgradeInternal`/`FinalizeUpgradeInternal`），未新增存档字段 |
 | 特殊生成牌 | 风王铁槌、Excalibur 与普通牌一样继承 `ArtoriaCard`（`MaxUpgradeLevel=2`），可正确显示 `+`/`++` 并走同一升级逻辑 |
 | 起始基础牌 | 打击/防御为模组自有的 `StrikeArtoria`/`DefendArtoria`，同样可强化两次（+3，再 +3） |
 
 > 说明：原版卡（其他角色或事件给的通用牌）仍遵循原版一次强化上限；「两次强化」只适用于本模组的 `ArtoriaCard` 家族（含 2 张起始基础牌、6 张核心牌、3 张生成/宝具牌）。
+
+> **卡面文案规则（2026-12-31 修正）**：早期版本用 `{TierText}` 在每张卡描述末尾固定附加「强化（+）/（++）」说明，导致未强化卡面也直接写出强化后的效果；同时正文手写的「消耗。」与游戏按 `CanonicalKeywords` 自动追加的关键字提示重复（截图中风王铁槌底部出现两次「消耗」）。现已移除 `TierText` 与手写关键字：
+> - 未强化卡面只写基础效果与基础数值；`+`、`++` 卡面由动态变量显示对应等级数值（直感 6→9→9 格挡、迎击 6→9→12 格挡、铁槌 75%→90%→100% 且费用 1→1→0、魔力放出 1→1→2 能量与 1→2→2 临时力量、结界 1→1→2 敏捷与 6→9→9 格挡）。
+> - 只有真正存在机制变化的等级才出现对应文字：直感 `++`「对所有敌人分别生效」；王之守护 `++`「可重复打出，继续叠加分担比例」（且 `++` 关键字中不再有「消耗」）；风王结界 `++`「生成的风王铁槌自带一次强化」。这些文本由每张卡按 `CurrentUpgradeLevel` 返回的 `LevelNote` 注入。
+> - 「消耗」「保留」等关键字由游戏根据 `CanonicalKeywords` 自动追加（卡面金色显示），不再写进正文。
+> - 升级预览（牌组/奖励界面的升级对比、牌组选牌预览等）走原版 `CloneCard` + `UpgradeInternal` + `GetDescriptionForUpgradePreview`：预览卡是下一档模型，因此显示下一档的数值与 `LevelNote`，数值差异为绿色；已满 `++` 的卡不可再预览升级。
 
 ### 3.3 六张核心卡牌
 
@@ -270,7 +276,7 @@
 
 | 自定义 | 原因与说明 |
 |---|---|
-| `MaxUpgradeLevel=2` + 分等级 `OnUpgrade` + `Title`/`TierText` | 原版只有一次强化；通过原生虚成员扩展，不复制卡牌、不改原版牌 |
+| `MaxUpgradeLevel=2` + 分等级 `OnUpgrade` + `Title` / `LevelNote` | 原版只有一次强化；通过原生虚成员扩展，不复制卡牌、不改原版牌；卡面只显示当前等级效果，机制变化文本（`LevelNote`）按当前等级注入，数值由原版 `DynamicVars` 自动显示 |
 | `CounterPower` | 原版没有「共享每敌每回合 3 次计数 + 完全格挡加成 + 仅敌人攻击触发」的反击机制；普通 `ThornsPower` 的时机、计次、数值规则都不满足需求 |
 | `KingsGuardPower` | 原版没有「队友伤害分担 + 转移经自身格挡 + 共享反击上限」机制；用 `ModifyDamageAdditive` + `AfterDamageGiven` 组合实现 |
 | `ManaBurstAuraPower`、`ManaBurstStrengthPower` | 原版 `TemporaryStrengthPower`（或等价物）在自身回合结束即清除，不满足「持续到敌方回合结束」；故自写临时力量并在敌方回合结束时移除与扣回 |
@@ -287,7 +293,7 @@
 
 - 工具链：.NET SDK 9.0.321（`dotnet build -c Release`），目标 `net9.0`；引用游戏目录 `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` 与 BaseLib 3.4.10 的 `BaseLib.dll`。
 - 结果：**已成功生成，0 个错误**。仅 1 个非功能性警告 `MSB3539`（`BaseIntermediateOutputPath` 在 csproj 内设置晚于 MSBuild 使用，只影响中间产物缓存位置，不影响产物）。
-- 产物：`Artoria.dll` 66,560 字节（含最终修正：清理了诊断日志代码；风王铁槌 `++` 修正为 100% 倍率 + 0 费）。已同步部署到游戏 `mods/Artoria/`。
+- 产物：`Artoria.dll` 65,536 字节（2026-12-31 19:37 最终构建：清理诊断日志代码；风王铁槌 `++` 为 100% 倍率 + 0 费；卡面描述改为按当前强化等级显示，移除 `TierText` 与重复关键字；测试命令增加 `artoria desc`）。已同步部署到游戏 `mods/Artoria/`，部署文件与成品目录 SHA-256 一致（`09F3696EB26FB567…`）。
 - 清理确认：`grep Logger.Info` 仅剩 `ModEntry.cs` 的「模组加载」信息；无 `RetaliatePreview`/调试日志残留。
 
 ---
@@ -301,6 +307,7 @@
 - 重要说明：ScenarioRunner 在本版本中**固定以原版铁甲战士开局**（不能直接以阿尔托莉雅角色开新档）。因此上述测试是在真实游戏引擎内，通过 `card <卡牌ID>`、`relic add <遗物ID>`、`block/energy` 等场景命令把阿尔托莉雅卡牌/遗物/能力放入战斗，再验证其实际结算。**以阿尔托莉雅角色创建新存档并正常游玩的完整流程属于需人工验证项**（见第八节）。
 - 敌人布局在固定种子下仍可能不同（本次多次运行出现过 TWIG_SLIME/LEAF_SLIME 组合与血量的差异），故日志中数值以实际运行的敌人血量为准；下文引用均来自对应日志。
 - 日志中的 `artoria state` 行是模组测试命令输出的完整战斗状态（角色、血量、格挡、能量、Power、遗物、敌人血量/意图、同侧盟友、牌堆）。
+- **卡面文案回归（`carddesc_a.log`，19:38 最终构建）**：本次使用你当前启用的模组列表（BaseLib、STS2-RitsuLib、RandomForeseer、Artoria）加 `test_scenario.flag` 运行。曾尝试按旧方式把模组裁剪到只留 BaseLib+Artoria，但你的进度存档已包含 WineFox 等模组的解锁项，禁用后在原版资源预加载阶段崩溃（`Preloading 'characters=IRONCLAD' assets` 处，与本模组描述代码无关）；因此卡面文本回归没有裁剪模组。该场景只读取卡牌描述文本（`artoria desc <手牌索引>` 调用原版 `GetDescriptionForPile`，并用原版 `CloneCard` + `UpgradeInternal` 模拟升级预览），不依赖随机遗物的伤害数值；场景中迎击格挡显示 8/11/14（= 6/9/12 基础 + 先打出的风王结界++ 提供的 2 点敏捷）属原版正确的战斗内修正。
 
 ### 6.2 各场景结果
 
@@ -321,8 +328,8 @@
 | 13 | `guard_b.log` | 王之守护++ 移除消耗、分担叠加与 40% 上限 | 升级两次：`王之守护++|lvl=2|cost=1|kw={}`（**Exhaust 已移除**）；打出 ++ 版 → `KINGS_GUARD_POWER:15`、`COUNTER_POWER:2{fullBlockBonus=0,self=False}`；再打 4 张未强化王守护 → 15→25→35→40→40（每次 +10，到 40 封顶不再增加） | 通过 |
 | 14 | `restsite_a.log` | 遥远的理想城：篝火选项 | 无该遗物：`ARTORIA_RESTSITE HealRestSiteOption:HEAL \| SmithRestSiteOption:SMITH`；持有 `FAR_AVALON_RELIC`：`HealRestSiteOption:HEAL \| FarAvalonSmithOption:SMITH`（原生 SMITH 被替换为双锻造选项，HEAL 保留）；`restsmith`/`restheal` 后无异常 | 部分通过（选项替换已实测；两次选牌的 UI 流程未自动化） |
 | 15 | 模型注册（`dump` 日志） | 所有模型注册成功 | 9 张卡（DEFEND_ARTORIA、EXCALIBUR_CARD、INSTINCT_CARD、INVISIBLE_AIR_CARD、KINGS_GUARD_CARD、KNIGHTS_COUNTER_CARD、MANA_BURST_CARD、STRIKE_AIR_CARD、STRIKE_ARTORIA）、角色 `ARTORIA-ARTORIA_CHARACTER`、3 件遗物、6 个 Power、3 个池均在模型表中；日志无能量图标缺失等报错（已修复 CardPool 能量图标路径） | 通过 |
-
-> 说明：`counter_d/e/f`、`instinct_survey` 等为早期探索日志，当时其它模组的随机符文遗物改写了伤害数值，结果作废；随后改用「仅 BaseLib+Artoria」的干净环境重测，上表只引用干净环境下的日志。`wind_c.log`、`counter_g.log` 为最终构建产出的日志。
+| 16 | `carddesc_a.log`（最终构建，19:38 重跑） | 卡面描述按强化等级显示、升级预览高亮、关键字不重复 | 9 张可升级卡（2 张起始基础牌、6 张核心牌、Excalibur）× 3 个等级共 27 条描述。未强化卡只显示基础效果，例如：打击「造成 6 点伤害。」；直感「选择一名敌人…6 格挡/1 临时力量/1 神器/1 张」；王之守护「…10%，最高 40%。」+ 自动关键字 `[gold]消耗[/gold]`；风王结界「1 敏捷、6 格挡…」；风王铁槌「75%…」；魔力放出「1 能量/1 力量」；Excalibur「每点辉光 2…最低 8」。全部不含「强化（+）」「强化（++）」「已强化」字样。升级预览（克隆并升一档）显示下一档并绿色高亮差异：打击 6→`[green]9[/green]`→`[green]12[/green]`；直感 6/1/1/1→`[green]9/2/2/2[/green]`，`+` 卡预览 `++` 时出现「对所有敌人分别生效，」；王之守护 `+` 预览 `++` 时 `[gold]消耗[/gold]` 消失并出现「可重复打出，继续叠加分担比例。」；风王结界 `+` 预览 `++` 时显示 `[green]2[/green]` 敏捷与「生成的风王铁槌自带一次强化。」；铁槌 `[green]90[/green]%`→`[green]100[/green]%`；迎击 2/3/3 反击与 2/3 完全格挡额外；魔力放出 1/1/2 能量与 1/2/2 临时力量；Excalibur `[green]3[/green]` 每点伤害→最低 `[green]6[/green]` 辉光。满级卡预览返回 `preview=none`；日志 0 个 `ERROR/Exception`；全文无「重放」字样 | 通过 |
+> 说明：`counter_d/e/f`、`instinct_survey` 等为早期探索日志，当时其它模组的随机符文遗物改写了伤害数值，结果作废。上表第 1–15 项取自「仅 BaseLib+Artoria」干净环境（`wind_c.log` 为 19:16 构建的日志）；第 16 项 `carddesc_a.log` 与第 1 项 `counter_g.log` 的最新一次重跑为 19:37–19:38 最终构建在「BaseLib+STS2-RitsuLib+RandomForeseer+Artoria」下的日志（原因见 6.1）。
 
 ### 6.3 需求测试清单对照
 
@@ -355,7 +362,7 @@
 | 新宝具卡正常保留 | 通过（`kw={Retain,Exhaust}`，且手牌回合结束由原版 Retain 保留） |
 | 所有角色卡可强化两次 | 通过（逐卡实测升级两次；见各卡场景与 guard_b/wind_c） |
 | 一次与二次强化效果正确 | 通过（迎击、王守护、铁槌、结界、直感、魔放测试覆盖） |
-| 强化信息正确显示 | 通过（`+`/`++`、lvl、cost、kw；++ 后数值随 DynamicVars 生效） |
+| 强化信息正确显示 | 通过（`carddesc_a`：27 条描述覆盖三档文本与升级预览绿色差异；`+`/`++` 标题、lvl、cost、kw 亦正确；早期「未强化卡直接写强化效果」与重复「消耗」关键字已修正） |
 | 篝火正常强化次数不受影响 | 逻辑上仅持有该遗物才替换 SMITH；无遗物时选项为原生（restsite_a）；**真实篝火 UI 的端到端点击未自动化** |
 | 遥远的理想城 +1 次机会 | 选项替换已实测；选牌流程未自动化（人工验证） |
 | 两次强化可同一张牌 | 原生升级流程 + 实测 `upgrade` 两次到 ++；真实篝火内两次选牌待人工确认 |
@@ -382,7 +389,7 @@
 9. **同场第二次死亡 / 冷却中死亡**：`ShouldDie` 在「本场已复活」或「冷却中」时返回 true 允许正常死亡，逻辑明确但实机只验证了第一次复活成功与冷却状态查询，未再让角色二次死亡。
 10. **篝火双锻造的真实 UI 操作未自动化**：`FarAvalonSmithOption.OnSelect` 的两次 `CardSelectCmd.FromDeckForUpgrade` 涉及原生选牌面板的点击/确认，ScenarioRunner 无法自动化 UI；已验证选项替换、原生升级调用（`CardCmd.Upgrade` 通过测试命令的 `upgrade` 与 `Hook.AfterRestSiteSmith` 模拟）、以及两次升级到 ++ 的流程逻辑。真实篝火界面里连续选两张/同一张牌需人工确认。
 11. **反击/伤害转移与新种类敌人攻击的兼容**：只对 `dealer.IsMonster` 且 `props.IsPoweredAttack()` 的敌人攻击触发；来自非敌人来源、非攻击型伤害（如某些自伤或纯效果伤害）不触发，符合需求「受到敌人的攻击」。未对所有 boss 特殊攻击逐一回归。
-12. **数值/描述文本为中文自写**：卡牌描述由模组 `Localization` 提供中文文案；`TierText` 仅给出下一级强化说明。不同游戏版本的原版钩子签名若变化需要重新编译适配。
+12. **数值/描述文本为中文自写**：卡牌描述由模组 `Localization` 提供中文文案；卡面只显示当前等级已生效的数值与机制（`LevelNote`），不再写强化预告；升级预览由原版克隆升级机制显示下一档文本与绿色差异。不同游戏版本的原版钩子签名若变化需要重新编译适配。
 13. **其它模组共存**：测试时其它模组（含随机符文等遗物）会改变伤害数值，因此测试在仅 BaseLib+Artoria 下完成；与全部已安装模组同时启用时的兼容性未做完整回归（正常游玩时测试补丁不生效，`test_scenario.flag` 不存在）。
 
 ---
