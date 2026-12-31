@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Artoria.Audio;
 using Godot;
 using MegaCrit.Sts2.Core.Bindings.MegaSpine;
 
@@ -91,10 +92,27 @@ internal static class SaberSpine
     public static float SpriteScale => _usingAtlas ? AtlasSpriteScale : LegacySpriteScale;
 
     public const float LegacySpriteScale = 0.5f;
-    /// <summary>新 Atlas 工程为 Unity 模型转换的 Spine 4.2.40 骨架（坐标单位与旧库不同）：实测 1.3 时角色高度与旧版 0.5 立绘相当。</summary>
-    public const float AtlasSpriteScale = 1.3f;
-    /// <summary>新 Atlas 立绘相对 NCreatureVisuals 的基准站位（实测：脚落在血条上方 (-20,-30)）；旧库为 (0,0)。</summary>
-    public static Vector2 HomePosition => _usingAtlas ? new Vector2(-20f, -30f) : Vector2.Zero;
+    /// <summary>
+    /// 新 Atlas 工程为 Unity 模型转换的 Spine 4.2.40 骨架（坐标单位与旧库不同）。
+    /// 原值 1.3（与旧版 0.5 立绘高度相当）；2027-01-01 第三轮按用户反馈“角色模型过小”，在 1.3 基础上再乘 1.5 → 1.95。
+    /// </summary>
+    public const float AtlasSpriteScale = 1.95f;
+
+    /// <summary>
+    /// 水平朝向系数：新 Atlas 骨架在转换后的坐标系里角色面朝 -X（向左），而本作战斗中我方在左、敌方在右，
+    /// 因此战斗立绘需要水平镜像（Scale.X 取负）才能面向右侧的敌人；旧库回退保持原样。
+    /// （宝具舞台 NobleTheater 里的 Actor/网格由原始演出数据自带镜像，不经过这里，保持原版朝左举剑。）
+    /// </summary>
+    public static float FacingX => _usingAtlas ? -1f : 1f;
+
+    /// <summary>立绘节点的实际缩放向量（含朝向镜像）。</summary>
+    public static Vector2 SpriteScaleVector => new Vector2(SpriteScale * FacingX, SpriteScale);
+
+    /// <summary>
+    /// 新 Atlas 立绘相对 NCreatureVisuals 的基准站位（实测：脚落在血条上方）；旧库为 (0,0)。
+    /// 镜像后面向右侧，脚/身体中心相对节点原点左移，站位 X 由 -20 调到 +36 让脚仍落在血条上方（窗口实测标定）。
+    /// </summary>
+    public static Vector2 HomePosition => _usingAtlas ? new Vector2(36f, -30f) : Vector2.Zero;
 
     private const string NodeName = "ArtoriaSaberSpine";
     private const string AtlasNodeName = "ArtoriaSaberAtlas";
@@ -243,7 +261,7 @@ internal static class SaberSpine
             }
             actor.Name = NodeName;
             actor.Call("set_skeleton_data_res", (Variant)data);
-            actor.Scale = Vector2.One * SpriteScale;
+            actor.Scale = SpriteScaleVector;
             actor.Position = HomePosition;
             actor.TextureFilter = CanvasItem.TextureFilterEnum.Linear;
             parent.AddChild(actor);
@@ -256,6 +274,8 @@ internal static class SaberSpine
             {
                 HideNode(phobia);
             }
+            // 战斗开始语音：Attach 只在本角色进入战斗、首次创建 Attach 立绘节点时走一次（同一场战斗复用已有节点）。
+            ArtoriaVoice.Play(ArtoriaVoice.BattleStart);
             return new MegaSprite((Variant)actor);
         }
         catch (Exception ex)

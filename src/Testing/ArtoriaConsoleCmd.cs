@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Artoria.Anim;
+using Artoria.Audio;
 using Artoria.Powers;
 using Artoria.Relics;
 using MegaCrit.Sts2.Core.Combat;
@@ -21,6 +22,7 @@ using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.ValueProps;
 
@@ -44,7 +46,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | revive | restsmith | restheal";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | revive | restsmith | restheal | voice [category] | dismiss";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -523,6 +525,37 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 {
                     // 测试用：输出当前动画库信息（Atlas 29 段 or 旧库回退）。
                     return new CmdResult(true, $"ARTORIA_ATLASLIB usingAtlas={SaberSpine.UsingAtlas} files={SaberSpine.AtlasFilesPresent}");
+                }
+
+                case "voice":
+                {
+                    // 测试用：artoria voice           → 打印语音配置/各类别可用文件数
+                    //         artoria voice <category> → 直接播放该类别的随机一条语音（attack/counter/hit/skill/noble/death/battle_start/victory）
+                    if (args.Length >= 2 && !string.Equals(args[1], "info", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string cat = args[1].ToLowerInvariant();
+                        ArtoriaVoice.Play(cat);
+                        return new CmdResult(true, "ARTORIA_VOICE play " + cat + " | " + ArtoriaVoice.Describe());
+                    }
+                    return new CmdResult(true, "ARTORIA_VOICE " + ArtoriaVoice.Describe());
+                }
+
+                case "dismiss":
+                {
+                    // 测试辅助（DebugOnly）：隔离测试实例在 Steam 客户端未运行时会弹 Steam 错误框（NErrorPopup / NGenericPopup），
+                    // 那是测试环境提示，会遮住截图。仅当当前 modal 是错误/通用提示框时才关闭；正常游戏不会走到这里。
+                    NModalContainer? mc = NModalContainer.Instance;
+                    if (mc == null || mc.OpenModal == null)
+                    {
+                        return new CmdResult(true, "ARTORIA_DISMISS no-modal");
+                    }
+                    string tn = mc.OpenModal.GetType().Name;
+                    if (tn == "NErrorPopup" || tn == "NGenericPopup")
+                    {
+                        mc.Clear();
+                        return new CmdResult(true, "ARTORIA_DISMISS cleared=" + tn);
+                    }
+                    return new CmdResult(true, "ARTORIA_DISMISS skipped=" + tn);
                 }
 
                 case "restsite":

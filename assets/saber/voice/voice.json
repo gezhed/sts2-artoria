@@ -1,0 +1,68 @@
+{
+  "_说明": "阿尔托莉雅语音配置（2027-01-01 第三轮）。文件名相对本 voice 目录（即用户原始文件名 002di_*.mp3 / SV2_0_*.mp3，可自行改名或换成自己的音频）。categories 的键是游戏事件，值是候选 mp3 列表：每次随机抽一条且不连续重复，同类别 0.3 秒内去抖；多个事件同时触发时新语音默认打断旧语音。enabled=false 可整体静音；某类别删空或删除键即不播该类；volumeDb 为额外增益（0=原音量，负数为更小，单位 dB）；bus 默认 SFX（跟随游戏音效音量，总线不存在时退回 Master）；interrupt=false 时新语音不会打断正在播的语音。改完本文件无需重启游戏，下次触发/查询即生效（已解码的音频流按文件名缓存，替换同名音频内容需重启）。",
+  "enabled": true,
+  "volumeDb": 0.0,
+  "bus": "SFX",
+  "interrupt": true,
+  "categories": {
+    "attack": [
+      "002di_at1.mp3",
+      "002di_at2.mp3",
+      "002di_at3.mp3",
+      "SV2_0_攻击4.mp3",
+      "SV2_0_攻击5.mp3",
+      "SV2_0_攻击6.mp3",
+      "SV2_0_攻击7.mp3"
+    ],
+    "counter": [
+      "002di_exat.mp3",
+      "002di_exat_old.mp3",
+      "SV2_0_Extra2.mp3",
+      "SV2_0_Extra3.mp3",
+      "SV2_0_Extra4.mp3"
+    ],
+    "hit": [
+      "002di_da1.mp3",
+      "002di_da2.mp3"
+    ],
+    "skill": [
+      "002di_sk1.mp3",
+      "002di_sk2.mp3",
+      "SV2_0_技能1.mp3",
+      "SV2_0_技能2.mp3",
+      "SV2_0_技能3.mp3",
+      "SV2_0_技能4.mp3",
+      "SV2_0_技能5.mp3",
+      "SV2_0_技能6.mp3"
+    ],
+    "noble": [
+      "002di_np.mp3",
+      "SV2_0_宝具2.mp3",
+      "SV2_0_宝具3.mp3"
+    ],
+    "death": [
+      "002di_de1.mp3",
+      "002di_de2.mp3"
+    ],
+    "battle_start": [
+      "002di_btst1.mp3",
+      "002di_btst2.mp3",
+      "SV2_0_开始3.mp3",
+      "SV2_0_开始4.mp3"
+    ],
+    "victory": [
+      "002di_btf1.mp3",
+      "002di_btf2.mp3",
+      "SV2_0_胜利3.mp3",
+      "SV2_0_胜利4.mp3"
+    ]
+  },
+  "unused": {
+    "_说明": "以下语音已随资源一并放进 voice 目录，但默认没有事件触发，可按需把文件名移到上面任何类别：",
+    "选攻击牌": ["002di_atse1.mp3", "002di_atse2.mp3", "002di_atse3.mp3"],
+    "选宝具牌": ["002di_npse.mp3", "SV2_0_宝具卡2.mp3", "SV2_0_宝具卡3.mp3"],
+    "灵基再临": ["002di_asc1.mp3", "002di_asc2.mp3", "002di_asc3.mp3", "002di_asc4.mp3"],
+    "升级": ["002di_lvup.mp3"],
+    "召唤": ["002di_sum.mp3"]
+  }
+}

@@ -1208,3 +1208,73 @@
 | `t10_mana2`（headless，41s，成功） | 初始 energy 53；基础：desc「打出时恢复 1 点能量/获得 1 点临时力量」cost=0 → 打后 energy 54、AURA 1；`+`：desc 回能 1/力量 2 → energy 55、AURA 1→3；`++`：desc 回能 2/力量 2、cost 0 → energy 57、AURA 3→5；STRIKE（1 费）后 energy 56、STRENGTH 5、TEMP 5（+5=1+2+2 一次）；TWIN_STRIKE 两段后 STRENGTH/TEMP 10（只 +5 一次）；enemyattack + phaserun 后反伤正常、阶段末 AURA/STRENGTH/TEMP 清空 |
 | `t5_wind`（headless，73s，成功） | 新连击序列下数值与旧版一致：1 击 40→38 hits1；风王+ 3 击 38→32 hits4；风王++ 4 击 32→24 hits8；两敌同阶段各 8（hits16）；DAMP 三组 → 第 4 组被拒（collected 7 不变、hits24）；力量+易伤下 3 击击杀（stoppedEarly=1、hits27） |
 | `t2_phase_basic`（headless，36s，成功） | collected 4 / resolved 4 / hits 4；组上限、多段只 1 组等与旧版一致；最终 CALCIFIED 40→38（其余状态同旧日志） |
+
+## 3.12 第三轮：战斗立绘朝向/放大、宝具画面核查、语音接入（2027-01-01）
+
+> 触发：用户反馈①角色模型朝向反了（面向左，敌人在右）且过小，要求试 ×1.5；②Excalibur 演出中出现人物+金色光效，若是原动作自带则忽略；③`D:\AI\work\voice\` 里的语音要配置到攻击/受击/反击/宝具/技能等事件。本轮未改任何卡牌数值、伤害公式、辉光/新牌逻辑、命中时点、反击阶段流程与战场判定。
+
+### 3.12.1 战斗立绘朝向与缩放（`src/Anim/SaberSpine.cs`）
+
+- 现象确认：上一轮截图 `np_03`（现 `round3_shots/…-vp_00_idle.png` 为修复后）里立绘在左下、剑尖朝左而史莱姆在右；新 Atlas 骨架在转换后的坐标系里面朝 −X。旧库（文件缺失回退）保持原样。
+- `SaberSpine.FacingX`：新 Atlas = −1，旧库回退 = +1；`SpriteScaleVector = (SpriteScale × FacingX, SpriteScale)`；`Attach` 里 `actor.Scale = SpriteScaleVector`（`Scale.X` 取负 = 水平镜像）。
+- `AtlasSpriteScale`：1.3 → **1.95**（1.3 × 1.5）。
+- 镜像后角色身体相对节点原点左移，`HomePosition` X 由 −20 调到 **+36**（Y 仍 −30），窗口实测脚仍落在血条上方居中（vp_00_idle / vp_07_after_attack）。前冲 `BeginLunge`、`CancelLunge`、死亡补间仍以 `SaberSpine.HomePosition` 为锚点；死亡补间 rotation 78° 对镜像后的朝右角色是向前（右）倒下（vp_11_dead）。
+- 只改战斗立绘；宝具舞台 `NobleTheater` 的 Actor/网格仍按原版演出数据自带镜像（`_stage.Scale=(-k,k)`、`Actor.Scale=(-s,s)`），不做二次翻转。
+
+### 3.12.2 Excalibur 演出中“人物+金色特效”核查：原动作自带，不修
+
+- 用户附图对应本轮截图 `ArtoriaTests\round3_shots\…-vn_05.png`（宝具 play 后约 8.5s、`show≈8.5`）：右下角回身举剑人物 = `NobleTheater` 的 Spine Actor（时间线在 8.7s 前为 `treasureArms3_a`，蓄力保持姿态）；背景里的金色光点、火焰法阵、悬浮光剑 = np.geom 原始网格逐帧绘制。
+- 证据 1（原始数据）：参考模组（`D:\AI\work\3858259764`，未修改）`assets/saber/mesh/np.geom` 解码：30fps × 526 帧；第 0–44 帧几乎无部件，**第 45 帧（1.5s）起每帧已有 14 个部件**，含材质 8（`Start_nf_tex_add` 加法粒子，v100/200/600）、材质 3（`100100_tex002_add` 叠加光效）、材质 6（`100100_tex001_add`）；此后一直存在到 17s。复现脚本 `research\_geomstat.py`（`research\python313\python.exe -B -X utf8 research\_geomstat.py`）。本模组 `NobleTheater.Decode/Render/ApplyFrame` 只是按原始部件的材质/UV/顶点色/索引忠实绘制，没有额外叠加金粒、火焰或光剑。
+- 证据 2（原版逻辑）：参考模组 `research\decomp\FateSkins\FateSkinsRuntime.decompiled.cs` 的 `UnityMeshStage.Render`（约 15633 行）：`Actor.Visible = !flag2 && num10 > 0f && (!saber || !(time >= 9.0699997))` —— 原版 Saber 宝具在 9.07s 之前就是 Actor（人物）与 np.geom 网格特效同屏，9.07s 起隐藏 Actor 由网格接管。本模组 `NobleTheater.Render` 的 `visible = _frame.F > 0f && _frame.Z > 0f && time < ActorHideTime(9.0667)` 与之一致，9.07s 后不存在第二个重复人物。
+- 结论：该画面是原始宝具序列（events.fate + np.geom）本来就存在的演出，不是重复人物或多余特效；按用户要求忽略、不修复。本轮未改宝具计时/帧渲染/材质（vp2 实测：`NOBLE-START` → `NOBLE-HITPOINT show=12.211` → onHit → `NOBLE-COMPLETE show=17.506`，Normal 墙钟约 18.8s；vn_15 已是战后“搜刮!”画面，立绘回到新朝向）。
+
+### 3.12.3 语音系统（新增 `src/Audio/ArtoriaVoice.cs`、`src/Patches/ArtoriaCombatVoicePatch.cs`、`assets/saber/voice/`）
+
+- 资源：`D:\AI\work\voice\` 的 47 个 mp3 原样复制到 `assets/saber/voice/`（保留真实文件名 `002di_*.mp3`、`SV2_0_*.mp3`，合计约 3.0MB）+ 可编辑配置 `assets/saber/voice/voice.json`（随 assets 部署到各 mods 目录）。
+- 配置字段：`enabled`（总开关）、`volumeDb`（额外增益 dB，0=原音量）、`bus`（默认 `SFX`，跟随游戏音效音量；总线不存在时回退 `Master`）、`interrupt`（默认 true：新语音打断旧语音；false：不打断正在播的）、`categories`（事件 → 候选 mp3 列表）。`_说明`/`unused` 为说明用途被忽略；允许 `//` 注释与尾逗号。
+- 默认映射（8 个事件类别、35 条命中；其余 12 条放在 `unused` 供自行挪动）：
+
+| 事件类别 | 触发点（代码） | 默认语音文件 |
+|---|---|---|
+| attack | `PerformAttackAsync` 有视觉且非 Instant 时（普通打击 / 风王铁槌 / 反击阶段重击）；Animator fallback 的 `TryDefaultAttack` / `ConsumeHeavyAttack` | 002di_at1..3、SV2_0_攻击4..7（7 条） |
+| counter | `PerformCounterAsync` 开始（1/3/4 连击整组只播一次） | 002di_exat、002di_exat_old、SV2_0_Extra2..4（5 条） |
+| hit | `NotifyExternalTrigger` 的 `trigger=="Hit"` 且非宝具期间 | 002di_da1..2（2 条） |
+| skill | `PlaySpell` / `PlaySpell02`（骑士的迎击、魔力放出、直觉、骑士的挑战、反击架势、风王结界、王之守护、不动如山、防御等，宝具期间不播） | 002di_sk1..2、SV2_0_技能1..6（8 条） |
+| noble | `PlayNobleAtlasAsync` 有视觉时（新 Atlas 演出开始）；旧库回退分支同样播 | 002di_np、SV2_0_宝具2..3（3 条） |
+| death | `NotifyExternalTrigger` 的 `trigger=="Dead"` | 002di_de1..2（2 条） |
+| battle_start | `SaberSpine.Attach` 首次创建立绘节点（每场战斗开始一次） | 002di_btst1..2、SV2_0_开始3..4（4 条） |
+| victory | Harmony Postfix `Hook.AfterCombatVictory`（`ArtoriaCombatVoicePatch` 单独 try/catch 安装；本局有 Artoria 玩家才播；失败路径不播） | 002di_btf1..2、SV2_0_胜利3..4（4 条） |
+
+- 未接入（保留在 `unused`）：选攻击牌（002di_atse1..3）、选宝具牌/宝具卡（002di_npse、SV2_0_宝具卡2..3）、灵基再临（002di_asc1..4）、升级（002di_lvup）、召唤（002di_sum）——模组在这些时机没有对应事件或不在战斗内。想启用时把文件名挪到上面任意类别即可。
+- 播放实现：`ArtoriaVoice.Play(category)` → 读/热更新 voice.json（按修改时间）→ 过滤存在的文件 → 同类别 300ms 去抖 → 随机抽一条且不与上次相同 → `AudioStreamMP3.LoadFromFile(绝对路径)` 解码并按文件名缓存 → 在 `SceneTree.Root` 下建 `AudioStreamPlayer{Stream,Bus,VolumeDb,ProcessMode=Always}` → `Play()`；`Finished` 时释放节点；新语音默认 `Stop()` 并替换上一条。所有异常内部吞掉，只在 `ARTORIA_ANIM_TRACE=1` 时写 `VOICE play ...`/`VOICE-FAIL ...` 日志，绝不影响战斗结算。
+- 纯表现层：语音调用只是各驱动入口加一行 `ArtoriaVoice.Play(...)`；不改命中/伤害/能量/辉光。Instant 模式攻击/反击/宝具不播语音（动画被跳过）；headless（无视觉节点）不播攻击/反击/宝具语音。
+
+### 3.12.4 调试命令（DebugOnly，`artoria` 控制台）
+
+- `artoria voice` / `artoria voice info`：打印配置状态与各类别可用文件数（`VOICE enabled=True volumeDb=0 bus=SFX interrupt=True dir=... attack=7/7 ...`）。
+- `artoria voice <category>`：直接播放该类别的随机一条（attack / counter / hit / skill / noble / death / battle_start / victory）。
+- `artoria dismiss`：隔离测试实例在 Steam 客户端未运行时会弹出游戏内 Steam 错误框（`NGenericPopup`，遮住截图）；仅当 `NModalContainer.Instance.OpenModal` 是 NErrorPopup/NGenericPopup 时 `Clear()`。只服务测试截图，正常游戏不会出现该弹窗，不改游戏逻辑。
+
+### 3.12.5 新增/修改文件（本轮）
+
+新增：`src/Audio/ArtoriaVoice.cs`、`src/Patches/ArtoriaCombatVoicePatch.cs`、`assets/saber/voice/*.mp3`（47 个）、`assets/saber/voice/voice.json`。修改：`src/Anim/SaberSpine.cs`（FacingX / SpriteScaleVector / AtlasSpriteScale=1.95 / HomePosition=(36,-30) / Attach 缩放 + battle_start 语音）、`src/Anim/ArtoriaAnim.cs`（语音触发：PlaySpell、PlaySpell02、PerformAttackAsync、PerformCounterAsync、PlayNobleAtlasAsync、旧库宝具分支、NotifyExternalTrigger 的 Dead/Hit、fallback 攻击）、`src/ModEntry.cs`（安装胜利语音补丁）、`src/Testing/ArtoriaConsoleCmd.cs`（voice / dismiss 子命令）、`README.md`、`Artoria.dll`。未改：`CounterPhase.cs`、`CounterPower.cs`、`ExcaliburCard.cs`、`NobleTheater.cs`、`ArtoriaClips.cs`、`ManaBurstCard.cs` 等战斗/演出数值与计时逻辑。
+
+### 3.12.6 未解决/限制（本轮）
+
+1. 语音只接了上面 8 类；灵基再临/升级/召唤/选牌语音未接（无对应事件或不在战斗内），已随资源保留在 voice 目录并列入 voice.json 的 `unused`。
+2. 已解码音频流按文件名缓存：替换同名 mp3 内容需重启游戏；修改 voice.json（增删文件名/开关/音量/总线/interrupt）下次触发即生效，无需重启。
+3. 音频经 SFX 总线跟随游戏音效音量（或改 bus），没有独立于游戏音量设置的语音滑块；`volumeDb` 可额外增减。
+4. 测试为隔离实例窗口（800×450，渲染截图 2419×1361）+ DebugOnly `artoria model`；Steam 未运行时场景开头需 `artoria dismiss` 清掉测试环境弹窗后再截图。未在真实 Steam 在线环境用真实新档完整游玩验证语音听感/音量。
+5. 放大到 1.95 后近身攻击/反击时立绘与敌人（如邪教徒）重叠更多；站距 `LungeStandOffPx=165` 未改（vp3 vc_03）。若觉得过大，把 `SaberSpine.AtlasSpriteScale` 调回 1.3 即可。
+
+## 6.13 第三轮实测记录（2027-01-01）
+
+最终构建：`Artoria.dll` 174,592 字节，SHA-256 `A772CECA25E6AE172120933A1D8B1B7675B5DAF667FDD2CA25C657793EC7B52B`；编译 0 错误（仅原有 MSB3539 警告）。成品 / 真实游戏 mods / 独立实例 / 隔离实例四处 DLL 同哈希，`assets/saber/voice` 47 个 mp3 + voice.json 四处齐全（真实 mods 与独立实例随后同步；隔离实例每次运行自动同步）。截图归档 `ArtoriaTests\round3_shots\`（39 张），日志 `ArtoriaTests\vp*.log`、`vp*.godot.log`、`t2_phase_basic.*`、`t5_wind.*`。
+
+| 场景 | 结论 |
+|---|---|
+| `vp1_pose_voice`（窗口 Normal，47s，成功，最终构建） | `ARTORIA_DISMISS cleared=NGenericPopup` 清掉测试环境弹窗；`artoria voice` → `enabled=True volumeDb=0 bus=SFX interrupt=True … attack=7/7 counter=5/5 hit=2/2 skill=8/8 noble=3/3 death=2/2 battle_start=4/4 victory=4/4`。语音命中：`battle_start 002di_btst2.mp3 len=2.02s`、`attack SV2_0_攻击5.mp3 len=1.07s`、`skill SV2_0_技能5.mp3 len=1.51s`、`hit 002di_da2.mp3 len=0.65s`、`death 002di_de2.mp3 len=2.44s`。截图 vp_00_idle：立绘面向右、放大 1.95、脚落血条上方居中；vp_03_attack：向右侧史莱姆前冲命中 6 点；vp_11_dead：向前（右）倒下。 |
+| `vp2_noble_voice`（窗口 Normal，72s，成功） | 先打 3 张技能牌（骑士的迎击/魔力放出/王之守护）累计 9 辉光并触发 3 次 `skill` 语音；`artoria kill 0`×2 留 11 HP 敌人。`play ARTORIA-EXCALIBUR_CARD` → `NOBLE-START visual=True token=1 lib=atlas` → `VOICE noble SV2_0_宝具3.mp3 len=10.6s` → `NOBLE-HITPOINT reached=True show=12.211` → `onHit`（击杀最后敌人）→ `NOBLE-COMPLETE reachedEnd=True show=17.506` → `VOICE victory 002di_btf2.mp3 len=1.93s`（`Hook.AfterCombatVictory` 补丁生效）。截图 vn_05 与用户附图一致 = 原始金粒/火焰/悬浮光剑 + 回身举剑 Actor；vn_10/vn_11 为光束/光环；vn_15 为战后“搜刮!”奖励画面、立绘回到新朝向。 |
+| `vp3_counter_voice`（窗口 Normal，47s，成功） | 风王结界+ → 骑士的迎击 → `enemyattack 5 0 1`（触发 `hit 002di_da2.mp3`）→ `artoria phaserunbg`：`VOICE counter SV2_0_Extra4.mp3 len=2.44s` 紧接 `COUNTER-START hits=3 duration=5.833`；三段 `attack_b`/`attack_a`/`attack_a02` 全部 `reached=True runLive=True`，`COUNTER-END ended=True`；伤害 40→38→36→34；vc_03 立绘前冲至邪教徒前、面朝右。 |
+| `t2_phase_basic`（headless Fast，32s，成功，最终构建） | Scenario completed successfully，0 ERROR/Exception；collected 4 / resolved 4 / hits 4 与上一轮一致；语音改动不影响战斗结算。 |
+| `t5_wind`（headless Fast，67s，成功，最终构建） | Scenario completed successfully，0 ERROR/Exception；风王 1/3/4 击、上限 3 组、击杀停止等数值链路与上一轮一致。 |

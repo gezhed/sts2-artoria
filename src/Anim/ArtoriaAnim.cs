@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
+using Artoria.Audio;
 using BaseLib.Extensions;
 using Godot;
 using MegaCrit.Sts2.Core.Bindings.MegaSpine;
@@ -185,6 +186,10 @@ public static class ArtoriaAnim
     public static void PlaySpell(Creature? creature)
     {
         CancelLunge(creature);
+        if (creature != null && !Of(creature).PlayingNoble)
+        {
+            ArtoriaVoice.Play(ArtoriaVoice.Skill);
+        }
         Play(creature, TriggerSpell);
     }
 
@@ -192,6 +197,10 @@ public static class ArtoriaAnim
     public static void PlaySpell02(Creature? creature)
     {
         CancelLunge(creature);
+        if (creature != null && !Of(creature).PlayingNoble)
+        {
+            ArtoriaVoice.Play(ArtoriaVoice.Skill);
+        }
         Play(creature, TriggerSpell02);
     }
 
@@ -264,6 +273,7 @@ public static class ArtoriaAnim
         bool controlled = true;
         try
         {
+            ArtoriaVoice.Play(ArtoriaVoice.Attack);
             BeginLunge(creature, target, spec.Duration);
             Trace($"ATTACK-START clip={spec.Clip} target={DescribeCreature(target)}");
             (AnimRun run, bool reached) = await PlayToHitAsync(creature, spec);
@@ -351,6 +361,7 @@ public static class ArtoriaAnim
         bool controlled = true;
         try
         {
+            ArtoriaVoice.Play(ArtoriaVoice.Counter);
             BeginLunge(creature, target, ArtoriaClips.CounterDuration(totalHits));
             Trace($"COUNTER-START hits={totalHits} target={DescribeCreature(target)} duration={ArtoriaClips.CounterDuration(totalHits):0.###}");
             for (int i = 0; i < totalHits; i++)
@@ -442,6 +453,7 @@ public static class ArtoriaAnim
             Trace($"NOBLE-START visual={hasVisual} token={token}");
             if (hasVisual)
             {
+                ArtoriaVoice.Play(ArtoriaVoice.Noble);
                 AnimRun run = StartClip(creature, spec);
                 if (run.Live)
                 {
@@ -519,6 +531,7 @@ public static class ArtoriaAnim
             Trace($"NOBLE-START visual={hasVisual} token={token} lib=atlas");
             if (hasVisual)
             {
+                ArtoriaVoice.Play(ArtoriaVoice.Noble);
                 sabre = FindSaberNode(creature);
                 SceneTree? tree = sabre?.GetTree();
                 if (sabre != null && tree != null)
@@ -730,6 +743,7 @@ public static class ArtoriaAnim
             State state = Of(creature);
             if (trigger == "Dead")
             {
+                ArtoriaVoice.Play(ArtoriaVoice.Death);
                 state.PlayingNoble = false;
                 state.NobleToken++;
                 state.SequenceToken++;
@@ -745,6 +759,10 @@ public static class ArtoriaAnim
             // 非宝具期间：原版 CreatureAnimator 驱动的动画（Hit/Cast/PowerUp/spell/spell02/Attack 兜底…）与
             // 直接驱动的片段共用同一个 SpineAnimationState，统一在此把 state.timeScale 同步成游戏 Fast Mode 倍率。
             SyncPlaybackSpeed(creature);
+            if (trigger == "Hit")
+            {
+                ArtoriaVoice.Play(ArtoriaVoice.Hit);
+            }
             if (trigger == "Attack" || trigger == TriggerCounter || trigger == TriggerCounterEx || trigger == TriggerHeavy)
             {
                 // 攻击类：位移由 ArtoriaAnimator 条件分支或 PlayCounter/PerformAttack 驱动，此处不动。
@@ -778,6 +796,7 @@ public static class ArtoriaAnim
             return false;
         }
         state.HeavyUntilMs = 0;
+        ArtoriaVoice.Play(ArtoriaVoice.Attack);
         BeginAttackLunge(creature, heavy: true);
         return true;
     }
@@ -790,6 +809,7 @@ public static class ArtoriaAnim
         {
             return false;
         }
+        ArtoriaVoice.Play(ArtoriaVoice.Attack);
         BeginAttackLunge(creature, heavy: false);
         return true;
     }

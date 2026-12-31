@@ -24,6 +24,8 @@ public static class ModEntry
             Assembly assembly = typeof(ModEntry).Assembly;
             var harmony = new Harmony("Artoria");
             harmony.PatchAll(assembly);
+            // 胜利语音钩子单独安装：失败不影响其它补丁。
+            Artoria.Patches.ArtoriaCombatVoicePatch.Install(harmony);
             Logger.Info("[Artoria] V0.1 loaded: 防御反击流 prototype registered.", 1);
             // 仅当测试环境变量 ARTORIA_UI_AUTOSHOT=1 时安排启动阶段的视口截图；正常游玩为空操作。
             Artoria.Visuals.ArtoriaUiArt.ScheduleStartupShots();
