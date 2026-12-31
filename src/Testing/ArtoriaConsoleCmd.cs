@@ -30,13 +30,15 @@ namespace Artoria.Testing;
 ///  · artoria desc &lt;handIdx&gt;             打印某张手牌的当前卡面描述，以及“克隆并升到下一档”后的升级预览描述
 ///  · artoria revive                      查看阿瓦隆复活机会状态
 ///  · artoria restsmith / restheal        触发篝火锻造 / 休息后的钩子（验证复活机会恢复）
+///  · artoria enemyattack &lt;dmg&gt; &lt;enemyIdx&gt; &lt;hits&gt;  让一名敌人以真实 AttackCommand 对玩家侧发动多段攻击（走完整攻击流程与 AfterAttack）
+///  · artoria kill &lt;enemyIdx&gt;            直接击杀一名存活敌人（验证集火目标在反击阶段前死亡）
 /// 只是测试辅助，不改变任何游戏规则。
 /// </summary>
 public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
+    public override string Args => "state | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | kill <enemyIdx> | canplay <handIdx> | desc <handIdx> | revive | restsmith | restheal";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -81,6 +83,61 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     Creature enemy = enemies[idx];
                     return new CmdResult(SimulateHits(me, enemy, dmg, hits), true,
                         $"ARTORIA_HIT enemy={enemy.Monster?.Id.Entry} dmg={dmg} hits={hits}");
+                }
+
+                case "enemyattack":
+                {
+                    if (args.Length < 4)
+                    {
+                        return new CmdResult(false, "usage: artoria enemyattack <dmg> <enemyIdx> <hits>");
+                    }
+                    int dmg = int.Parse(args[1]);
+                    int idx = int.Parse(args[2]);
+                    int hits = int.Parse(args[3]);
+                    ICombatState? cs = me.Creature.CombatState;
+                    if (cs == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> enemies = cs.Enemies.Where(e => e.IsAlive).ToList();
+                    if (idx < 0 || idx >= enemies.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad enemy index {idx}; alive={enemies.Count}");
+                    }
+                    Creature enemy = enemies[idx];
+                    if (enemy.Monster == null)
+                    {
+                        return new CmdResult(false, $"ARTORIA enemy has no monster model: {enemy.Monster?.Id.Entry}");
+                    }
+                    // 走真实 AttackCommand：FromMonster 默认对玩家侧全体发动攻击，WithHitCount 产生多段伤害，
+                    // 结束时触发一次 Hook.AfterAttack（用于验证“不动如山”按整个攻击动作判定完全格挡）。
+                    Task t = DamageCmd.Attack((decimal)dmg)
+                        .FromMonster(enemy.Monster)
+                        .WithHitCount(hits)
+                        .Execute(null);
+                    return new CmdResult(t, true, $"ARTORIA_ENEMYATTACK enemy={enemy.Monster?.Id.Entry} dmg={dmg} hits={hits}");
+                }
+
+                case "kill":
+                {
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria kill <enemyIdx>");
+                    }
+                    int idx = int.Parse(args[1]);
+                    ICombatState? cs = me.Creature.CombatState;
+                    if (cs == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> enemies = cs.Enemies.Where(e => e.IsAlive).ToList();
+                    if (idx < 0 || idx >= enemies.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad enemy index {idx}; alive={enemies.Count}");
+                    }
+                    Creature enemy = enemies[idx];
+                    Task t = CreatureCmd.Kill(enemy);
+                    return new CmdResult(t, true, $"ARTORIA_KILL enemy={enemy.Monster?.Id.Entry} hp={enemy.CurrentHp}");
                 }
 
                 case "canplay":
@@ -273,7 +330,10 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
     }
 
     private static string DumpPowers(Creature c)
-        => string.Join(",", c.Powers.Select(p => $"{p.Id.Entry}:{p.Amount}" + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled}}}" : "")));
+        => string.Join(",", c.Powers.Select(p => $"{p.Id.Entry}:{p.Amount}"
+            + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled},focus={(cp.FocusTarget == null ? "-" : cp.FocusTarget.Monster?.Id.Entry + ":" + cp.FocusTarget.CurrentHp)},focusStages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus},used={cp.UsedCountText()}}}" : "")
+            + (p is CounterStancePower sp ? $"{{retaliates={sp.RetaliateCount},finish={sp.FinishPerTrigger}}}" : "")
+            + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")));
 
     private static string OneLine(string s) => (s ?? "").Replace("\r", "").Replace("\n", " / ");
 

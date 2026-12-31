@@ -5,7 +5,7 @@
 - 目标游戏版本：**v0.115.0**（Godot + .NET 9，Windows）
 - 依赖：**BaseLib 3.4.10+**
 - 模组 ID：`Artoria`，版本 `0.1.0`
-- 范围：仅实现防御反击流（6 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派，未扩充其他卡牌。
+- 范围：仅实现防御反击流（9 张核心牌 + 2 张起始基础牌 + 1 张宝具牌 + 3 件遗物 + 1 个角色），未实现其他流派。**2026-12-31 新增三张辅助技能牌：骑士的挑战、不动如山、反击架势**（见 3.4 节）。
 
 ---
 
@@ -42,7 +42,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `Artoria.dll` | 编译产物（Release，.NET 9，约 65 KB） |
+| `Artoria.dll` | 编译产物（Release，.NET 9，77,312 字节，含 2026-12-31 新增的三张辅助技能牌） |
 | `Artoria.json` | 模组清单（id、版本、依赖 BaseLib 3.4.10、min_game_version 0.115.0） |
 | `Artoria.pdb` | 调试符号（可选，随构建生成） |
 | `README.md` | 本文件（交付说明 + 测试报告） |
@@ -65,23 +65,28 @@
 | `Cards/StrikeAirCard.cs` | 风王铁槌（攻击，1 费，罕见，消耗） |
 | `Cards/InstinctCard.cs` | 直感（技能，1 费，罕见） |
 | `Cards/ExcaliburCard.cs` | Excalibur 宝具卡（Token 攻击，2 费，保留 + 消耗） |
+| `Cards/KnightsChallengeCard.cs` | 骑士的挑战（技能，1 费，罕见，选择一名敌人；2026-12-31 新增） |
+| `Cards/UnmovingCard.cs` | 不动如山（技能，1 费，罕见；2026-12-31 新增） |
+| `Cards/CounterStanceCard.cs` | 反击架势（技能，1 费，罕见；2026-12-31 新增） |
 | `Character/ArtoriaCharacter.cs` | 角色模型：75 起始生命、起始牌组、起始遗物、卡池/遗物池/药水池、中文文案 |
 | `Character/ArtoriaCardPool.cs` | 卡池（蓝色，复用原版能量图标路径） |
 | `Character/ArtoriaRelicPool.cs` | 遗物池 |
 | `Character/ArtoriaPotionPool.cs` | 药水池 |
 | `Powers/ArtoriaPower.cs` | 自定义 Power 基类（Buff、图标复用原版 Power 图） |
-| `Powers/CounterPower.cs` | 反击核心：每敌每回合 3 次、完全格挡加成、共享计数 |
+| `Powers/CounterPower.cs` | 反击核心：每敌每回合 3 次、完全格挡加成、共享计数；集火（目标/剩余阶段/额外伤害）、「反击架势」每次加成与实际反击触发计数都在 `Retaliate` 一处统一处理 |
 | `Powers/KingsGuardPower.cs` | 王之守护：伤害分担、经自身格挡、盟友受击反击 |
 | `Powers/GlowPower.cs` | 辉光（战斗内 Buff 资源） |
 | `Powers/ManaBurstAuraPower.cs` | 魔力放出光环：本回合每次攻击后给临时力量 |
 | `Powers/ManaBurstStrengthPower.cs` | 临时力量：持续到敌方回合结束（同时清除对应力量） |
 | `Powers/InsightGuardPower.cs` | 直感：登记某敌人本回合要添加的负面牌张数，生成时立即移除 |
+| `Powers/CounterStancePower.cs` | 反击架势：每次反击额外伤害（`Amount`）、++ 终结倍率/本回合实际触发次数、敌方回合结束时结算并清除（2026-12-31 新增） |
+| `Powers/UnmovingPower.cs` | 不动如山：下一次完全格挡敌人攻击（按整个 `AttackCommand` 判定）时额外触发一次反击（2026-12-31 新增） |
 | `Relics/ArtoriaRelic.cs` | 遗物基类（自定义图标键） |
 | `Relics/ExcaliburRelic.cs` | 固有遗物 Excalibur：战斗开始发牌 + 辉光获取统计 |
 | `Relics/AvalonRelic.cs` | 阿瓦隆：格挡保留、复活、篝火恢复 |
 | `Relics/FarAvalonRelic.cs` | 遥远的理想城：篝火双锻造选项 |
 | `Patches/TestScenarioGatePatch.cs` | 测试辅助：仅在环境变量 `ARTORIA_TEST_SCENARIO=1` 或模组目录存在 `test_scenario.flag` 时放开游戏自带 ScenarioRunner；正常游玩不生效 |
-| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友等）；正常游玩不触发 |
+| `Testing/ArtoriaConsoleCmd.cs` | 测试辅助：DebugOnly 控制台命令 `artoria ...`（状态查看、`artoria desc` 卡面描述查看、模拟受击、加同侧盟友、`artoria enemyattack` 真实 AttackCommand 多段攻击、`artoria kill` 击杀敌人等）；正常游玩不触发 |
 
 ### 测试资产（不属于模组交付物，位于 `D:\AI\work\ArtoriaTests\`）
 
@@ -114,7 +119,7 @@
 | 特殊生成牌 | 风王铁槌、Excalibur 与普通牌一样继承 `ArtoriaCard`（`MaxUpgradeLevel=2`），可正确显示 `+`/`++` 并走同一升级逻辑 |
 | 起始基础牌 | 打击/防御为模组自有的 `StrikeArtoria`/`DefendArtoria`，同样可强化两次（+3，再 +3） |
 
-> 说明：原版卡（其他角色或事件给的通用牌）仍遵循原版一次强化上限；「两次强化」只适用于本模组的 `ArtoriaCard` 家族（含 2 张起始基础牌、6 张核心牌、3 张生成/宝具牌）。
+> 说明：原版卡（其他角色或事件给的通用牌）仍遵循原版一次强化上限；「两次强化」只适用于本模组的 `ArtoriaCard` 家族（含 2 张起始基础牌、原 6 张核心牌 + 2026-12-31 新增的 3 张辅助技能牌、3 张生成/宝具牌）。
 
 > **卡面文案规则（2026-12-31 修正）**：早期版本用 `{TierText}` 在每张卡描述末尾固定附加「强化（+）/（++）」说明，导致未强化卡面也直接写出强化后的效果；同时正文手写的「消耗。」与游戏按 `CanonicalKeywords` 自动追加的关键字提示重复（截图中风王铁槌底部出现两次「消耗」）。现已移除 `TierText` 与手写关键字：
 > - 未强化卡面只写基础效果与基础数值；`+`、`++` 卡面由动态变量显示对应等级数值（直感 6→9→9 格挡、迎击 6→9→12 格挡、铁槌 75%→90%→100% 且费用 1→1→0、魔力放出 1→1→2 能量与 1→2→2 临时力量、结界 1→1→2 敏捷与 6→9→9 格挡）。
@@ -122,7 +127,7 @@
 > - 「消耗」「保留」等关键字由游戏根据 `CanonicalKeywords` 自动追加（卡面金色显示），不再写进正文。
 > - 升级预览（牌组/奖励界面的升级对比、牌组选牌预览等）走原版 `CloneCard` + `UpgradeInternal` + `GetDescriptionForUpgradePreview`：预览卡是下一档模型，因此显示下一档的数值与 `LevelNote`，数值差异为绿色；已满 `++` 的卡不可再预览升级。
 
-### 3.3 六张核心卡牌
+### 3.3 六张核心卡牌（原有，均未改动）
 
 #### 骑士王的迎击 — 能力，1 费，罕见
 
@@ -217,7 +222,52 @@
 - 阻止负面牌：`InsightGuardPower.AddBlock(owner, enemy, count, source)` 记录「该敌人本次行动要添加的负面牌张数」；在 `AfterCardGeneratedForCombat(card, creator)` 中，若是本玩家因敌人行动新生成的状态/诅咒牌、且战斗状态中正有该敌人在执行行动（`Monster.IsPerformingMove`）且其剩余阻止数 > 0，则立即把这张新牌从战斗移除并扣 1 次。只影响本次行动新生成的牌，不会移除牌组/手牌中已有的负面牌。
 - `++`：`TargetType` 覆写为 `AllEnemies`，`OnPlay` 遍历 `combatState.GetOpponentsOf(me)` 对每个敌人分别调用结算逻辑；各敌人的意图独立判断。
 
-### 3.4 遗物
+### 3.4 三张辅助技能牌（2026-12-31 新增）
+
+> 三张牌都是 `ArtoriaCard` 子类（技能，1 费，罕见，不消耗），自动注册进 Artoria 卡池并支持两次强化（`MaxUpgradeLevel=2`，`+` / `++`）。**没有改动任何既有卡牌的效果、数值、费用或反击触发规则**；共享反击逻辑仍然只有 `CounterPower.Retaliate` 一处，新卡只是在它上面加目标/伤害加成/计数，没有复制第二套反击实现。
+
+#### 骑士的挑战 — 技能，1 费，罕见，选择一名敌人
+
+| 等级 | 集火机制 | 每次反击额外伤害 | 集火持续 |
+|---|---|---|---|
+| 基础 | 接下来一次反击阶段，所有反击集中攻击所选敌人 | 0 | 1 个反击阶段（到下一个敌方回合结束） |
+| `+` | 同上 | **+2** | 1 个反击阶段 |
+| `++` | 同上 | **+2**（继承 `+`） | **2 个反击阶段**（当前 + 下一次） |
+
+- 实现：共享的 `CounterPower` 增加三个战斗内字段 `FocusTarget / FocusStagesRemaining / FocusDamageBonus`，由 `KnightsChallengeCard.OnPlay` 调用 `SetFocus(目标, 阶段数, 加成)`。没有 `CounterPower` 时按「王之守护」的既有约定以基础反击伤害 2 建立核心（`SelfRetaliateEnabled=false`：集火本身不开启受击自动反击）。
+- 生效方式：`CounterPower.Retaliate` 里统一生效——只把伤害对象从「触发反击的攻击者」换成集火目标，并把 `FocusDamageBonus` 加到伤害上。迎击（含完全格挡加成）、王之守护、不动如山的额外反击全都走同一个 `Retaliate`，所以都受集火与加成影响；触发条件、每敌每回合 3 次上限（仍按触发反击的敌人计数）、`ValueProp.Move` 的伤害修正（力量/易伤等）都不变。
+- 阶段结算：`CounterPower.AfterSideTurnEnd(side == Enemy)` 时消耗 1 个阶段（`++` 的 2→1，基础 / `+` 的 1→0），到 0 时清空 `FocusTarget / FocusStagesRemaining / FocusDamageBonus`。同一时间只保留最新一次打出的目标与阶段（再次打出会覆盖）。
+- 目标失效的安全处理：每次实际发动反击前检查集火目标是否仍存活、仍属于同一个战斗的敌方且未被移出战斗；失效则清空集火并回退为攻击者本人——这次反击照常结算，不报错、不丢失。典型场景：目标在反击阶段前被击杀/离场（实测 `challenge_c`）。
+- **没有改变反击触发次数上限**：`MaxPerEnemyPerTurn = 3` 与 `_used` 字典原样保留，且计次仍按触发反击的敌人（不是集火目标）。
+
+#### 不动如山 — 技能，1 费，罕见
+
+| 等级 | 格挡 | 下一次完全格挡时的额外反击 | 这次额外反击的额外伤害 |
+|---|---|---|---|
+| 基础 | 8 | 1 次 | 0 |
+| `+` | **11** | 1 次 | 0 |
+| `++` | 11 | 1 次 | **+3** |
+
+- 实现：打出先 `CreatureCmd.GainBlock`（8/11/11），再施加本模组 `UnmovingPower`（`Amount` = 可触发层数，每次打出 1 层；`BonusDamage` 记录 `++` 的额外伤害，取最大）。没有 `CounterPower` 时，额外反击按共享核心的既有约定以基础反击伤害 2 建立一次性结算能力（`SelfRetaliateEnabled=false`）。
+- 「完全格挡」的判定（按整个攻击动作）：`UnmovingPower.AfterAttack(AttackCommand)` 在**整次 `AttackCommand` 结束时只触发一次**；只统计该命令 `Results` 里 `Receiver == 阿尔托莉雅` 的伤害段——要求至少有一段命中，且所有命中段的 `UnblockedDamage`（实际未格挡的生命伤害）之和为 0。只要任意一段打掉了生命，整次攻击就不算完全格挡，Power 保留到下一次符合条件的攻击。因此多段攻击不会逐段重复触发，也不会因「第一段恰好被挡住」就提前触发（实测：两段全格挡只反击 1 次；一段被挡、一段破防则一次都不触发）。
+- 触发：先消耗一层（单层即移除；多层减 1 层），再调用 `CounterPower.Retaliate(choiceContext, attacker, fullyBlocked: false, extraDamage: bonus)`——直接进入现有结算：共享上限、集火、反击架势加成、`Flash` 与伤害结算全部一致。`extraDamage` 是 `Retaliate` 新加的可选参数（默认 0，既有调用不受影响）。这次额外反击计入共享上限（实测：有迎击时正常反击 1 次 + 额外反击 1 次，`_used` 计到 2；同一敌人已满 3 次时额外反击被上限拦截，不动如山仍按「触发即消耗」移除）。
+- 不会因反击伤害本身再次触发：反击走 `CreatureCmd.Damage`（不是 `AttackCommand`），且 `AfterAttack` 只接受 `Attacker.IsMonster` 且与阿尔托莉雅不同侧的攻击者；玩家主动打出的攻击牌同样不触发（实测 `TWIN_STRIKE` 两段后 Power 仍在、没有反击）。
+- 持续期：从打出起持续到下一个敌方回合结束；`AfterSideTurnEnd(side == Enemy)` 时若仍未触发则过期清除（「本回合中」覆盖即将到来的敌方回合，沿用魔放临时力量的同一口径）。
+
+#### 反击架势 — 技能，1 费，罕见
+
+| 等级 | 每次反击额外伤害（持续到下一个敌方回合结束） | 反击阶段结束（敌方回合结束）的额外伤害 |
+|---|---|---|
+| 基础 | **+2** | 无 |
+| `+` | **+4** | 无 |
+| `++` | **+4**（继承 `+`） | 仅当本回合实际触发过反击：对所有敌人造成「累计触发次数 × **2**」点伤害，只结算一次 |
+
+- 实现：`CounterStancePower`（`Amount` = 每次反击的额外伤害，`Counter` 叠层，多次打出可累加；`FinishPerTrigger` 记录 `++` 的终结倍率；`RetaliateCount` 记录本回合实际触发次数）。`CounterPower.Retaliate` 通过 `CounterStancePower.GetBonusDamage(Owner)` 把 `Amount` 加到每次反击伤害里；每次**真正完成**一次反击伤害后调用 `CounterStancePower.NotifyRetaliate(Owner)` 让 `RetaliateCount++`——一次 `Retaliate` 调用 = 一次反击触发，不按伤害动画段数、也不按伤害数值计；被上限拦截而没有发生的反击不计数。因此基础 / `+` / `++`、不动如山的额外反击、王之守护触发的反击都会计入「累计触发次数」。
+- 终结：`CounterStancePower.AfterSideTurnEnd(side == Enemy)` 时，若 `FinishPerTrigger > 0 && RetaliateCount > 0`，对场上所有存活敌人各造成一次 `RetaliateCount × FinishPerTrigger` 的 `ValueProp.Move` 伤害（dealer = 阿尔托莉雅、无卡牌来源），随后移除本 Power；`RetaliateCount == 0`（本回合没有触发过反击）时**不造成任何伤害**、同样清除；没有终结效果的等级（基础 / `+`）也在敌方回合结束时清除架势状态。终结伤害按反击事件次数算（实测 1 次 → 2 点；3 次 → 6 点，对全体存活敌人生效），整个回合只结算一次。
+- 范围：架势只影响本回合（到下一个敌方回合结束）；反击仍只在原有时机按原规则发生（`SelfRetaliateEnabled`、每敌每回合 3 次上限等都不变）。
+- 与其他系统的关系：「反击架势」的加成与终结伤害都通过 `Retaliate` 的既有 `CreatureCmd.Damage(..., ValueProp.Move, Owner, null, null)` 结算，吃力量/易伤等常规攻击修正；不带 `CardSource`/`CardPlay`，不算打出牌、不触发辉光的「打出牌」或「对敌人造成伤害」统计（与原有反击一致）。
+
+### 3.5 遗物
 
 #### Excalibur（固有遗物，起始遗物）
 
@@ -266,6 +316,8 @@
 | 复活 | 原版死亡预防链 `ShouldDie` → `AfterPreventingDeath`；原版 `CreatureCmd.Heal` 与 `DexterityPower` |
 | 篝火 | 原版 `RestSiteOption`/`SmithRestSiteOption`、`TryModifyRestSiteOptions` 钩子；BaseLib `CustomRestSiteOption`；原生 `CardSelectCmd.FromDeckForUpgrade`、`CardCmd.Upgrade`、`Hook.AfterRestSiteSmith`、`Hook.AfterRestSiteHeal` |
 | 反击时机 | 原版伤害结算后钩子 `AfterDamageReceived` / `AfterDamageGiven`；伤害预览修正钩子 `ModifyDamageAdditive` |
+| 攻击动作结束 | 原版 `AfterAttack(AttackCommand)`：整次攻击命令结束只触发一次，`command.Results` 给出每一段的 `DamageResult`（用于「不动如山」的完全格挡判定） |
+| 阶段结束 | 原版 `AfterSideTurnEnd(side == Enemy)`：用于反击架势 `++` 的终结结算、集火阶段递减与各类本回合状态清除 |
 | 攻击触发 | 原版 `AfterAttack(AttackCommand)`（按一次攻击命令计，多段只一次） |
 | 力量/敏捷/神器 | 原版 `StrengthPower`、`DexterityPower`、`ArtifactPower`、`PowerType`/`PowerStackType` |
 | 意图识别 | 原版 `monster.NextMove.Intents`、`IntentType`、`Monster.IsPerformingMove` |
@@ -279,6 +331,9 @@
 |---|---|
 | `MaxUpgradeLevel=2` + 分等级 `OnUpgrade` + `Title` / `LevelNote` | 原版只有一次强化；通过原生虚成员扩展，不复制卡牌、不改原版牌；卡面只显示当前等级效果，机制变化文本（`LevelNote`）按当前等级注入，数值由原版 `DynamicVars` 自动显示 |
 | `CounterPower` | 原版没有「共享每敌每回合 3 次计数 + 完全格挡加成 + 仅敌人攻击触发」的反击机制；普通 `ThornsPower` 的时机、计次、数值规则都不满足需求 |
+| `CounterPower` 的集火 / 架势加成 / 触发计数扩展 | 原版没有「集火目标跨阶段」「每次反击额外伤害」「按实际触发次数在阶段结束时全体结算」；全部加在共享 `Retaliate` 一处，不改变触发条件与 3 次上限 |
+| `CounterStancePower` | 原版没有对应机制：承载架势光环（`Amount` 叠层）、`++` 终结倍率、本回合实际触发的反击次数，并在敌方回合结束时结算/清除 |
+| `UnmovingPower` | 原版没有「下一次完全格挡敌人攻击时额外触发一次反击」的机制：按整次 `AttackCommand` 的 `Results` 聚合判定完全格挡，再走 `CounterPower.Retaliate` |
 | `KingsGuardPower` | 原版没有「队友伤害分担 + 转移经自身格挡 + 共享反击上限」机制；用 `ModifyDamageAdditive` + `AfterDamageGiven` 组合实现 |
 | `ManaBurstAuraPower`、`ManaBurstStrengthPower` | 原版 `TemporaryStrengthPower`（或等价物）在自身回合结束即清除，不满足「持续到敌方回合结束」；故自写临时力量并在敌方回合结束时移除与扣回 |
 | `GlowPower` 与辉光统计逻辑 | 原版没有按卡牌结算的辉光资源与「无伤 / 给予 Buff」加分规则 |
@@ -294,8 +349,8 @@
 
 - 工具链：.NET SDK 9.0.321（`dotnet build -c Release`），目标 `net9.0`；引用游戏目录 `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` 与 BaseLib 3.4.10 的 `BaseLib.dll`。
 - 结果：**已成功生成，0 个错误**。仅 1 个非功能性警告 `MSB3539`（`BaseIntermediateOutputPath` 在 csproj 内设置晚于 MSBuild 使用，只影响中间产物缓存位置，不影响产物）。
-- 产物：`Artoria.dll` 65,536 字节（2026-12-31 19:37 最终构建：清理诊断日志代码；风王铁槌 `++` 为 100% 倍率 + 0 费；卡面描述改为按当前强化等级显示，移除 `TierText` 与重复关键字；测试命令增加 `artoria desc`）。已同步部署到游戏 `mods/Artoria/`，部署文件与成品目录 SHA-256 一致（`09F3696EB26FB567…`）。
-- 清理确认：`grep Logger.Info` 仅剩 `ModEntry.cs` 的「模组加载」信息；无 `RetaliatePreview`/调试日志残留。
+- 产物：`Artoria.dll` **77,312 字节**（2026-12-31 20:32 构建：新增「骑士的挑战 / 不动如山 / 反击架势」三张牌与 `CounterStancePower`、`UnmovingPower`；`CounterPower.Retaliate` 增加可选 `extraDamage` 参数以及集火/架势加成/触发计数；测试命令增加 `artoria enemyattack`、`artoria kill` 与状态字段）。已同步部署到游戏 `mods/Artoria/`（覆盖文件时你正在运行的游戏进程未受影响；**重开游戏后**才会加载新 DLL）。成品目录、游戏 `mods/Artoria/` 与隔离测试实例的 DLL SHA-256 一致：`CC84583758A27ACB…`（完整值 `CC84583758A27ACB778F81CDD039D2DF8506753DCC58BF86A0799C8EA7F853A5`）。
+- 清理确认：`grep Logger.` 仅剩 `ModEntry.cs` 的「模组加载 / 初始化失败」两处；无诊断日志残留。
 
 ---
 
@@ -316,6 +371,11 @@
 - 重要说明：ScenarioRunner 在本版本中**固定以原版铁甲战士开局**（不能直接以阿尔托莉雅角色开新档）。因此上述测试是在真实游戏引擎内，通过 `card <卡牌ID>`、`relic add <遗物ID>`、`block/energy` 等场景命令把阿尔托莉雅卡牌/遗物/能力放入战斗，再验证其实际结算。**以阿尔托莉雅角色创建新存档并正常游玩的完整流程属于需人工验证项**（见第八节）。
 - 敌人布局在固定种子下仍可能不同（本次多次运行出现过 TWIG_SLIME/LEAF_SLIME 组合与血量的差异），故日志中数值以实际运行的敌人血量为准；下文引用均来自对应日志。
 - 日志中的 `artoria state` 行是模组测试命令输出的完整战斗状态（角色、血量、格挡、能量、Power、遗物、敌人血量/意图、同侧盟友、牌堆）。
+- **2026-12-31 新增测试命令与状态字段**（用于三张新牌）：
+  - `artoria enemyattack <dmg> <enemyIdx> <hits>`：让指定存活敌人以**真实 `AttackCommand`**（`DamageCmd.Attack(dmg).FromMonster(...).WithHitCount(hits)`）对玩家侧发动多段攻击，走完整攻击流程并触发 `AfterAttack`（用于验证「不动如山」按整个攻击动作判定完全格挡）。旧的 `artoria hit` 是逐段 `CreatureCmd.Damage`、不产生 `AttackCommand`，因此不会触发不动如山。
+  - `artoria kill <enemyIdx>`：直接击杀一名存活敌人（验证集火目标在反击阶段前死亡）。
+  - `artoria state` 的 `COUNTER_POWER` 增加 `focus=目标:当前HP / focusStages / focusBonus / used` 字段；`COUNTER_STANCE_POWER` 增加 `retaliates / finish`；`UNMOVING_POWER` 增加 `bonus`。
+  - 场景里的 `block <n>` 实测是增加格挡（`block 20` 使 block 6→26），不是覆盖；`play <卡牌ID> <目标>` 的敌人目标从 1 起、`artoria hit/enemyattack/kill` 的敌人索引从 0 起。
 - **卡面文案回归（`carddesc_a.log`，19:38 最终构建）**：本次使用你当前启用的模组列表（BaseLib、STS2-RitsuLib、RandomForeseer、Artoria）加 `test_scenario.flag` 运行。曾尝试按旧方式把模组裁剪到只留 BaseLib+Artoria，但你的进度存档已包含 WineFox 等模组的解锁项，禁用后在原版资源预加载阶段崩溃（`Preloading 'characters=IRONCLAD' assets` 处，与本模组描述代码无关）；因此卡面文本回归没有裁剪模组。该场景只读取卡牌描述文本（`artoria desc <手牌索引>` 调用原版 `GetDescriptionForPile`，并用原版 `CloneCard` + `UpgradeInternal` 模拟升级预览），不依赖随机遗物的伤害数值；场景中迎击格挡显示 8/11/14（= 6/9/12 基础 + 先打出的风王结界++ 提供的 2 点敏捷）属原版正确的战斗内修正。
 
 ### 6.2 各场景结果
@@ -340,7 +400,39 @@
 | 16 | `carddesc_a.log`（最终构建，19:38 重跑） | 卡面描述按强化等级显示、升级预览高亮、关键字不重复 | 9 张可升级卡（2 张起始基础牌、6 张核心牌、Excalibur）× 3 个等级共 27 条描述。未强化卡只显示基础效果，例如：打击「造成 6 点伤害。」；直感「选择一名敌人…6 格挡/1 临时力量/1 神器/1 张」；王之守护「…10%，最高 40%。」+ 自动关键字 `[gold]消耗[/gold]`；风王结界「1 敏捷、6 格挡…」；风王铁槌「75%…」；魔力放出「1 能量/1 力量」；Excalibur「每点辉光 2…最低 8」。全部不含「强化（+）」「强化（++）」「已强化」字样。升级预览（克隆并升一档）显示下一档并绿色高亮差异：打击 6→`[green]9[/green]`→`[green]12[/green]`；直感 6/1/1/1→`[green]9/2/2/2[/green]`，`+` 卡预览 `++` 时出现「对所有敌人分别生效，」；王之守护 `+` 预览 `++` 时 `[gold]消耗[/gold]` 消失并出现「可重复打出，继续叠加分担比例。」；风王结界 `+` 预览 `++` 时显示 `[green]2[/green]` 敏捷与「生成的风王铁槌自带一次强化。」；铁槌 `[green]90[/green]%`→`[green]100[/green]%`；迎击 2/3/3 反击与 2/3 完全格挡额外；魔力放出 1/1/2 能量与 1/2/2 临时力量；Excalibur `[green]3[/green]` 每点伤害→最低 `[green]6[/green]` 辉光。满级卡预览返回 `preview=none`；日志 0 个 `ERROR/Exception`；全文无「重放」字样 | 通过 |
 > 说明：`counter_d/e/f`、`instinct_survey` 等为早期探索日志，当时其它模组的随机符文遗物改写了伤害数值，结果作废。上表第 1–15 项取自「仅 BaseLib+Artoria」干净环境（`wind_c.log` 为 19:16 构建的日志）；第 16 项 `carddesc_a.log` 与第 1 项 `counter_g.log` 的最新一次重跑为 19:37–19:38 最终构建在「BaseLib+STS2-RitsuLib+RandomForeseer+Artoria」下的日志（原因见 6.1）。
 
-### 6.3 需求测试清单对照
+### 6.3 三张辅助技能牌实测（2026-12-31 新增，最终构建 `CC845837…`）
+
+> 全部在隔离测试实例（AppID 480、私有 APPDATA、只启用 BaseLib / RitsuLib / Artoria）中用 ScenarioRunner 运行，日志在 `D:\AI\work\ArtoriaTests\`；每个场景均 `Scenario completed` 且 `ERROR/Exception lines: 0`。同一种子下史莱姆群的种类/血量会变化，下表按各次日志的实际布局记录（攻击者与集火目标的名字/索引均来自对应日志）。
+
+| # | 场景/日志 | 验证内容 | 实测关键观测 | 结论 |
+|---|---|---|---|---|
+| N1 | `new_desc_a.log` | 三张牌的注册、ID、卡面描述、升级预览（基础 / + / ++ 各 3 条） | 三张牌 `ARTORIA-KNIGHTS_CHALLENGE_CARD` / `ARTORIA-UNMOVING_CARD` / `ARTORIA-COUNTER_STANCE_CARD` 均可用 `card`/`play`；标题依次为 `骑士的挑战`/`+`/`++` 等；基础描述不含强化预告，预览用原版克隆显示下一档并绿色高亮（不动如山 8→`[green]11[/green]`；架势 2→`[green]4[/green]`）；`++` 卡预览为 `preview=none`；无「强化（++）」字样、无重复关键字 | 通过 |
+| N2 | `challenge_a.log` | 骑士的挑战（基础）：不同来源的反击集中到指定敌人 | 迎击后 `COUNTER_POWER:2{fullBlockBonus=2,self=True}`；打出挑战指定 `LEAF_SLIME_M`（33）→ `focus=LEAF_SLIME_M:33,focusStages=1,focusBonus=0`。`LEAF_SLIME_S` 攻 5（全格挡，block 6→1，hp 80）→ `LEAF_SLIME_M` 33→29（**4** = 2+2 完全格挡加成），攻击者 `LEAF_SLIME_S` 仍 14；`TWIG_SLIME_S` 攻 4（部分格挡，hp 80→77）→ 29→27（**2**），攻击者仍 7；`LEAF_SLIME_S` 再攻 2（hp 77→75）→ 27→25（**2**），攻击者仍 14；`used=LEAF_SLIME_S=2/TWIG_SLIME_S=1` | 通过 |
+| N3 | `challenge_b.log` | 挑战 `+` 额外伤害；挑战 `++` 持续 2 个阶段、用尽后清除 | 挑战+ → `focusBonus=2, focusStages=1`；全格挡攻击 → `LEAF_SLIME_M` 33→27（**6** = 2+2+2）。改打挑战++ → `focusStages=2`；第一次 `endturn` 后 `focusStages=1`、目标仍在（敌方回合中两次反击各 4 = 2+2 集火加成 → 27→19）；新回合手动 `hit 5`（block 0、掉 5）→ 反击 **4**（19→15，仍在集火）；第二次 `endturn` 后 `focus=-, focusStages=0`；再 `hit 5` → 反击 **2** 打回攻击者 `LEAF_SLIME_S`（14→12） | 通过 |
+| N4 | `challenge_c.log` | 集火目标在反击阶段前死亡：安全回退、不丢失、不报错 | 指定 `LEAF_SLIME_M`（33）→ `artoria kill 1` → 状态 `focus=LEAF_SLIME_M:0`（已死、敌人列表只剩两个）；`LEAF_SLIME_S` 攻 5（全格挡）→ 反击 **4** 回退到攻击者 `LEAF_SLIME_S`（14→10），同时 `focus=-, focusStages=0` 清空；再攻 2 → 反击 **2** 打 `LEAF_SLIME_S`（10→8）；0 ERROR/Exception | 通过 |
+| N5 | `challenge_d.log` | 王之守护触发的反击受集火影响；与迎击共享上限 | 只打王之守护 → `KINGS_GUARD_POWER:10` + `COUNTER_POWER:2{fullBlockBonus=0,self=False}`；挑战指定 `TWIG_SLIME_M`（26）；`artoria ally` 加入教主（41/41）。`allyhit 20` → 教主 41→23、玩家 hp 80→78（转移 floor(20×10%)=2）、`TWIG_SLIME_M` 26→24（反击 **2** 打集火目标）、攻击者 `LEAF_SLIME_S` 仍 14、`used=LEAF_SLIME_S=1`；再次 `allyhit 20` → 教主 23→5、玩家 78→76、`TWIG_SLIME_M` 24→22。随后打迎击 → `COUNTER_POWER:4{fullBlockBonus=2,self=True}`（Amount 与迎击叠加）；`hit 5` 全格挡 → 反击 **6**（4+2）打 `TWIG_SLIME_M` 22→16、`used=LEAF_SLIME_S=3`；再 `hit 2`（破防）→ 上限已满，无反击、`TWIG_SLIME_M` 仍 16 | 通过 |
+| N6 | `challenge_e.log` | 与风王结界兼容（格挡/敏捷/生成铁槌不受影响，集火照常） | 风王结界 → `block=6, DEXTERITY_POWER:1`；迎击 → `block=13`（6+敏捷 1 的 7）、`COUNTER_POWER:2{self=True}`；挑战指定 `TWIG_SLIME_M`（26）；`hit 8`（全格挡，block 13→5）→ 反击 **4** 打 `TWIG_SLIME_M` 26→22、攻击者 `LEAF_SLIME_S` 仍 14；`hit 6`（部分格挡，hp 80→79）→ 反击 **2** 打 `TWIG_SLIME_M` 22→20、攻击者 `TWIG_SLIME_S` 仍 7；`DEXTERITY_POWER:1` 保持 | 通过 |
+| N7 | `unmoving_a.log` | 不动如山（基础）：只在完全格挡时触发一次、触发后移除 | 打出后 `block=8, UNMOVING_POWER:1{bonus=0}`，无 CounterPower；`artoria enemyattack 3 0 2`（真实 `AttackCommand`，3 伤 ×2 段，全格挡 block 8→2、hp 80）→ 只触发 **1 次** 额外反击：`COUNTER_POWER:2{fullBlockBonus=0,self=False}`、`LEAF_SLIME_S` 14→12（**-2**，两段全挡也只反击一次）、`UNMOVING_POWER` 移除；再 `enemyattack 3 0 1`（block 2→0、hp 80→79）→ 无反击、`LEAF_SLIME_S` 仍 12 | 通过 |
+| N8 | `unmoving_b.log` | 不动如山 `+`：格挡 8→11，仅一格挡数值变化 | 升级一次后 `artoria desc` → 标题 `不动如山+`、`获得 11 点格挡`；打出 → `block=11, UNMOVING_POWER:1{bonus=0}`；`enemyattack 5 0 2`（5×2=10 ≤ 11，全格挡 block 11→1、hp 80）→ 一次额外反击 **2**（`TWIG_SLIME_S` 10→8，其 2 段只触发一次）、`UNMOVING_POWER` 移除 | 通过 |
+| N9 | `unmoving_c.log` | 不动如山 `++`：额外反击伤害 +3 | 升两次后 `artoria desc` → `不动如山++`、`这次额外反击额外造成 3 点伤害。`；打出 → `block=11, UNMOVING_POWER:1{bonus=3}`；`enemyattack 5 0 2` 全格挡 → 额外反击 **5** = 2+3（`TWIG_SLIME_S` 10→5）、Power 移除、`COUNTER_POWER:2{self=False}` | 通过 |
+| N10 | `unmoving_d.log` | 多段攻击只在「整次动作完全格挡」时触发；一段破防则保留效果、不逐段触发 | 不动如山（基础）→ `block=8, UNMOVING_POWER:1`；`enemyattack 6 0 2`：第一段 6 被完全格挡（block 8→2）、第二段 6 只挡 2 → hp 80→76（实际生命伤害 4）→ **不触发**（仍是 `UNMOVING_POWER:1`，无 CounterPower、敌人未掉血）；`block 20` 后 `enemyattack 3 0 2`（全格挡 block 20→14、hp 76）→ 触发一次额外反击 **2**（`TWIG_SLIME_S` 10→8）、Power 移除 | 通过 |
+| N11 | `unmoving_e.log` | 不动如山与迎击同时存在：正常反击 + 额外反击各一次，走共享系统 | 迎击 + 不动如山 → `block=14`（6+8）、`COUNTER_POWER:2{fullBlockBonus=2,self=True}`、`UNMOVING_POWER:1{bonus=0}`；`enemyattack 5 0 1`（全格挡 block 14→9）→ 正常迎击反击 **4**（2+2）+ 不动如山额外反击 **2** = `TWIG_SLIME_S` 10→4（**-6**）；`used=TWIG_SLIME_S=2`（额外反击计入共享上限）、`UNMOVING_POWER` 移除 | 通过 |
+| N12 | `unmoving_f.log` | 不动如山不改变每敌每回合 3 次上限；满上限时额外反击被拦截 | 迎击 + 不动如山，`block 34`；`enemyattack 2 1 3`（3 段 ×2 全格挡，block 34→28）→ 每段迎击反击 4（Amount 2+完全格挡 2），共 3 次 = **12**（`LEAF_SLIME_M` 33→21）、`used=LEAF_SLIME_M=3`；`UNMOVING_POWER` 已触发消耗，AfterAttack 的额外反击被上限拦截（没有额外掉血）；再 `enemyattack 2 1 1`（全格挡 block 28→26）→ 无反击、`LEAF_SLIME_M` 仍 21、used 仍 3 | 通过 |
+| N13 | `unmoving_g.log` | 玩家自己的攻击（含多段）不触发不动如山；不动如山不会被反击自身再次触发 | 不动如山后 → `block=8, UNMOVING_POWER:1{bonus=0}`；用原版 `TWIN_STRIKE`（两段）攻击 `LEAF_SLIME_M` 33→23 后：`UNMOVING_POWER:1` 仍在、未消耗、`block=8`、无 `COUNTER_POWER`（玩家为攻击者不算「敌人攻击」） | 通过 |
+| N14 | `stance_a.log` | 反击架势（基础）：每次反击额外 +2；敌方回合结束后清除 | 迎击 + 架势 → `COUNTER_STANCE_POWER:2{retaliates=0,finish=0}`；`hit 5 1 1` 全格挡 → 反击 **6** = 2+2 完全格挡+2 架势（`TWIG_SLIME_M` 26→20）、`retaliates=1`；`hit 2 2 1` 部分格挡 → 反击 **4** = 2+0+2（`TWIG_SLIME_S` 7→3）、`retaliates=2`；`endturn` 后新回合：`COUNTER_STANCE_POWER` 消失、`COUNTER_POWER:2` 仍在 | 通过 |
+| N15 | `stance_b.log` | 反击架势 `+`：每次 +2→+4 | 升级后 `artoria desc` → `反击架势+`、`每次触发反击时，该次反击额外造成 4 点伤害`；打出 → `COUNTER_STANCE_POWER:4{retaliates=0,finish=0}`；全格挡 `hit 5 1 1` → 反击 **8** = 2+2+4（`LEAF_SLIME_M` 33→25）、`retaliates=1`；部分格挡 `hit 2 2 1` → 反击 **6** = 2+0+4（`TWIG_SLIME_S` 7→1）、`retaliates=2`；`endturn` 后架势清除 | 通过 |
+| N16 | `stance_c.log` | 反击架势 `++`：按实际触发次数在阶段结束时对全体造成「次数 × 2」，只结算一次，然后清除 | 升级两次 → `反击架势++` 描述含「本回合每累计触发 1 次反击，造成 2 点伤害」；`artoria kill 0`/`kill 1` 后只剩 `LEAF_SLIME_M`（33，意图 StatusCard）；`block 30`（block 6→36）；`enemyattack 5 0 1` 全格挡（36→31）→ 反击 **8** = 2+2+4（33→25）、`COUNTER_STANCE_POWER:4{retaliates=1,finish=2}`；`endturn` 后新回合：`COUNTER_STANCE_POWER` 消失、`LEAF_SLIME_M` 25→**23**（终结 1×2=2，仅一次）；随后 `hit 5 0 1`（block 0、hp 80→75）→ 反击 **2**（23→21），已无架势加成 | 通过 |
+| N17 | `stance_d.log` | 架势 `++` 但本回合没有触发反击：不产生终结伤害，仍清除架势 | 只打 `反击架势++`（无迎击/无 CounterPower）→ `COUNTER_STANCE_POWER:4{retaliates=0,finish=2}`；`endturn`（敌人攻击但无法触发反击）→ 新回合 `COUNTER_STANCE_POWER` 消失，三个敌人血量与回合前完全相同（14/26/7），玩家 hp 80→73（仅受到敌攻）；0 次触发 → 无额外伤害 | 通过 |
+| N18 | `stance_e.log` | 架势 `++` 终结对**所有**存活敌人生效；计数含敌方回合中触发的反击 | `block 46`；`enemyattack 5 1 1`（全格挡）→ 反击 8（`LEAF_SLIME_M` 33→25）、`retaliates=1`；`endturn` 敌方回合中 `TWIG_SLIME_S`（10）与 `LEAF_SLIME_S`（11）各攻击一次 → 各触发一次反击 8（分别剩 2 / 3）、总计数 3；回合结束终结 **3×2=6** 对全体存活敌人：两个小史莱姆被击杀，`LEAF_SLIME_M` 25→**19**（再 -6，总计 -14）；新回合 `COUNTER_STANCE_POWER` 消失、`COUNTER_POWER:2` 仍在、0 ERROR | 通过 |
+| N19 | `stance_f.log` | 反击架势与王之守护兼容：王之守护触发的反击同样吃架势加成 | 王之守护 + `反击架势++` → `KINGS_GUARD_POWER:10`、`COUNTER_POWER:2{self=False}`、`COUNTER_STANCE_POWER:4{retaliates=0,finish=2}`；加入教主（41/41）；`allyhit 20` → 教主 41→23、玩家 hp 80→78（转移 2）、攻击者 `TWIG_SLIME_S` 10→**4**（反击 2 + 架势 4 = **6**）、`retaliates=1`、`used=TWIG_SLIME_S=1` | 通过 |
+| N20 | `combo_a.log` | 三张新牌叠加 + 与迎击/集火/架势/不动如山全链路 | 迎击（基础）+ `挑战++` 集火 `TWIG_SLIME_M`(26) + `架势++` + `不动如山++` → `block=37`（迎击 6 + 不动如山 11 + `block 20`）、`COUNTER_POWER:2{fullBlockBonus=2,self=True,focus=TWIG_SLIME_M:26,focusStages=2,focusBonus=2}`、`COUNTER_STANCE_POWER:4{retaliates=0,finish=2}`、`UNMOVING_POWER:1{bonus=3}`；`enemyattack 5 0 1`（`LEAF_SLIME_S` 14 攻击 5，全格挡 block 37→32）→ 正常迎击反击 = 2+2+2+4 = **10**，随后 AfterAttack 额外反击 = 2+0+2+4+3 = **11**，全部打集火目标 `TWIG_SLIME_M` 26→**5**（共 -21）；攻击者 `LEAF_SLIME_S` 仍 14、`retaliates=2`、`used=LEAF_SLIME_S=2`、`UNMOVING_POWER` 移除。`endturn` 后（敌方回合中目标 `TWIG_SLIME_M` 被反击击杀 → 集火安全清除）新回合：`UNMOVING_POWER`/`COUNTER_STANCE_POWER` 消失、`focus=-, focusStages=0`、仅 `COUNTER_POWER:2` 保留，0 ERROR | 通过 |
+| N21 | `cleanup_a.log` | 战斗结束时的临时状态清理 | 迎击 + `挑战++` + `架势++` + `不动如山` 全开（`focus=LEAF_SLIME_M:33,focusStages=2,focusBonus=2`、`COUNTER_STANCE_POWER:4{retaliates=0,finish=2}`、`UNMOVING_POWER:1`）；依次 `artoria kill 0` 杀掉三个敌人 → `enemies=[]`（击杀瞬间战斗结算尚未推进，Power 仍在）；`endturn` 推动结算后再读状态：`powers=[] enemies=[] block=0` → `COUNTER_POWER`、`COUNTER_STANCE_POWER`、`UNMOVING_POWER` 全部清除；0 ERROR/Exception | 通过 |
+| N22 | 回归：`counter_g.log` | 迎击（基础）原规则不变 | `hit 5` 全格挡 → `TWIG_SLIME_M` 26→22（4）；`hit 3` 部分格挡 → 22→20（2）；`hit 2` → 20→18（2）；第 4 次 `hit 2` → 18 **不变**（上限 3 次）；hp 80→78→76→74 | 通过 |
+| N23 | 回归：`guard_a.log` | 王之守护：分担、经自身格挡、共享上限不变 | 迎击+王守护（`COUNTER_POWER:2{self=True}` + `KINGS_GUARD_POWER:10`）+ 教主 41/41；`allyhit 20` → block 6→4（转移 2 经自身格挡）、教主 41→23、敌 `TWIG_SLIME_S` 10→8（反击 2）；两次 `allyhit 6` → 教主 23→11、敌 8→4；第 4 次 `allyhit 6` → 教主 11→5、敌 4 不变（3 次用尽）；对己 `hit 5` → hp 80→79、敌 4 不变（共享上限） | 通过 |
+| N24 | 回归：`wind_c.log` | 风王铁槌 `++` 不受影响 | `铁槌++` 100%×6 格挡 = 6（`LEAF_SLIME_M` 33→27）、energy 23 不变（0 费）、block 仍 6 | 通过 |
+| N25 | 回归：`manaburst_a.log` | 魔力放出与反击联动不受影响 | 迎击后 hit 触发反击 → `STRENGTH_POWER:2`、`MANA_BURST_STRENGTH_POWER:2`、`LEAF_SLIME_S` 11→6；`endturn` 后光环/临时力量清除；与旧版一致 | 通过 |
+
+### 6.4 需求测试清单对照（V0.1 原需求）
 
 | 需求测试项 | 结论 |
 |---|---|
@@ -385,6 +477,23 @@
 
 ---
 
+### 6.5 新增三张牌需求测试清单对照（2026-12-31 任务要求）
+
+| 需求测试项 | 结论与证据 |
+|---|---|
+| 1. 骑士的挑战能否把不同来源的反击集中到指定敌人 | 通过：`challenge_a`（两名敌人 3 次攻击 → 全部打 `LEAF_SLIME_M`）、`challenge_d`（王之守护触发的反击也打集火目标）、`combo_a`（正常迎击反击 + 不动如山额外反击都打集火目标） |
+| 2. 集火目标死亡后反击能否安全结束 | 通过：`challenge_c`（目标被击杀 → 下一次反击安全回退到攻击者 4 点、再下一次 2 点；集火清空；0 ERROR/Exception）；`combo_a`（敌方回合中目标被反击击杀 → 集火安全清除） |
+| 3. 不动如山是否只在完全格挡时触发、且不会被多段攻击重复触发 | 通过：`unmoving_d`（两段中一段破防 → 不触发、Power 保留；补格挡后全格挡 → 触发 1 次）；`unmoving_a/b/c`（真实多段全格挡各只触发 1 次）；`unmoving_g`（玩家主动攻击/多段不触发）；`unmoving_f`（满 3 次上限时额外反击被拦截，Power 按触发即消耗移除） |
+| 4. 反击架势是否统计实际反击触发次数而非攻击动画段数 | 通过：计数写在 `CounterPower.Retaliate` 每次实际完成一次反击之后（`NotifyRetaliate`），一次 `Retaliate` 调用只 +1；`stance_c` 1 次 → 终结 2 点；`stance_e` 3 次 → 终结 6 点（两个小史莱姆各被反击 1 次 + `LEAF_SLIME_M` 一次手动反击 = 3 次真实事件；攻击段数分别为 1/1/1 段）；伤害动画/伤害段数不参与计数；被上限拦截没有发生的反击不计数 |
+| 5. 三张牌的 `+` 和 `++` 是否都能正常生效 | 通过：`new_desc_a`（三张牌 × 3 档描述 + 升级预览）；`challenge_b`（+ 额外 6 点、++ 两阶段）；`unmoving_b`（+ 格挡 11）、`unmoving_c`（++ 额外反击 5 = 2+3）；`stance_b`（+ 每次 8）、`stance_c`（++ 终结 2 = 1×2） |
+| 6. 与迎击、王之守护、风王结界的反击机制是否兼容 | 通过：`combo_a`（基础迎击 + 三张新牌全开：正常 10 + 额外 11 全打集火目标）；`challenge_d`（王之守护与迎击共享 3 次上限不变、都受集火影响）；`stance_f`（王之守护触发的反击吃架势 +4）；`challenge_e`（风王结界的格挡/敏捷加成与铁槌生成不受影响；集火照常）；回归 `counter_g`、`guard_a`、`wind_c`、`manaburst_a` 与改前一致 |
+| 7. 反击阶段的动画、伤害结算、死亡处理是否正常 | **部分通过**：伤害数值、死亡（反击击杀目标/敌人）、死亡后安全回退、0 ERROR/Exception 均已实测；动画表现（`Flash()` 与 `CreatureCmd.Damage` 的原有伤害表现）在 headless 下不可见——实现沿用了既有 `Retaliate` 的 Flash 与伤害动画链路、没有改动动画，但肉眼观感需人工进游戏确认一次 |
+| 8. 战斗结束、回合结束、目标死亡等情况下临时状态是否正确清理 | 通过：`cleanup_a`（击杀三个敌人后用 `endturn` 推进结算 → `powers=[] enemies=[] block=0`，`COUNTER_POWER` / `COUNTER_STANCE_POWER` / `UNMOVING_POWER` 全部清除）；回合结束：`stance_a/b/c/d/e`、`challenge_b`、`combo_a` 中架势/集火阶段/不动如山按预期清除或延续；目标死亡：`challenge_c`、`combo_a` |
+| 不擅自修改已完成卡牌的效果、数值、反击触发规则 | 通过：既有卡牌源码（`KnightsCounterCard`、`KingsGuardCard`、`InvisibleAirCard`、`StrikeAirCard`、`InstinctCard`、`ManaBurstCard` 等）未改；`CounterPower` 仅在原有 `Retaliate` 上加可选参数与统一加成/目标/计数，触发条件（敌人 powered 攻击、`SelfRetaliateEnabled`、王之守护 `AfterDamageGiven`）与上限（3 次/敌/回合）未改；回归场景结果与改前一致 |
+| 尽可能复用现有反击系统、不重复实现反击逻辑、不重构反击系统 | 通过：三张新牌的全部反击效果都经由 `CounterPower.Retaliate` 一处结算（集火目标替换、集火额外伤害、架势额外伤害、不动如山的 `extraDamage` 都只是给同一次 `CreatureCmd.Damage` 加数/换目标）；新增的两个 Power 只负责触发条件（完全格挡哨兵）与加成/统计（架势光环与终结），没有第二套反击函数；没有重构原有结构 |
+
+---
+
 ## 七、尚未解决的问题与已知限制
 
 1. **角色选择 UI 与新档完整流程未实机验证**：模型注册已验证，但游戏自带 ScenarioRunner 固定以铁甲战士开局，所有战斗测试都是在该角色上通过加卡/加遗物完成的。以阿尔托莉雅创建新存档、起始牌组/起始遗物/角色立绘/能量图标/卡池奖励出现的真实流程需要人工进游戏确认。
@@ -400,6 +509,16 @@
 11. **反击/伤害转移与新种类敌人攻击的兼容**：只对 `dealer.IsMonster` 且 `props.IsPoweredAttack()` 的敌人攻击触发；来自非敌人来源、非攻击型伤害（如某些自伤或纯效果伤害）不触发，符合需求「受到敌人的攻击」。未对所有 boss 特殊攻击逐一回归。
 12. **数值/描述文本为中文自写**：卡牌描述由模组 `Localization` 提供中文文案；卡面只显示当前等级已生效的数值与机制（`LevelNote`），不再写强化预告；升级预览由原版克隆升级机制显示下一档文本与绿色差异。不同游戏版本的原版钩子签名若变化需要重新编译适配。
 13. **其它模组共存**：测试时其它模组（含随机符文等遗物）会改变伤害数值，因此测试在仅 BaseLib+Artoria 下完成；与全部已安装模组同时启用时的兼容性未做完整回归（正常游玩时测试补丁不生效，`test_scenario.flag` 不存在）。
+14. **三张新牌的「本回合」口径**：反击与完全格挡只会在敌方回合发生，因此「本回合中」统一按「打出后持续到下一个敌方回合结束（下一个玩家回合开始前清除）」实现，沿用魔力放出临时力量的既有口径；`CounterStancePower.AfterSideTurnEnd(side == Enemy)` 与 `UnmovingPower.AfterSideTurnEnd(side == Enemy)` 负责清除。如果玩家在己方回合内就结束战斗或战斗结束，则随战斗内 Power 由引擎统一清除（`cleanup_a` 实测）。
+15. **「反击阶段」的定义**：当前游戏没有一个现成的「反击阶段」对象，本实现把一个敌方回合视为一个反击阶段：基础/`+` 的集火覆盖下一个敌方回合，`++` 覆盖当前 + 下一次（2 个敌方回合），每个敌方回合结束时消耗 1 个阶段。「本次/下一次」按这个定义实现；若希望「同一回合内多个阶段」或「连续多回合不消耗」之类的新语义，需要另行确认。同回合重复打出挑战会覆盖目标/阶段（取最新一张）。
+16. **集火目标的「无法被攻击」**：当前版本 `Creature` 没有通用的「不可选中/不可被攻击」标志，`IsValidFocusTarget` 按「存活 + 在同一个战斗的敌方列表 + 未被移出战斗」判定。集火目标死亡或被移出战斗（`kill` / 被反击击杀）时实测安全回退到原本的触发者并清空集火，不报错、不丢失这次反击。若其它模组/后续版本增加禁止选中状态，需要在该方法补充判断。
+17. **反击架势的计数细节**：一次 `CounterPower.Retaliate` 成功结算 = 1 次触发；现有反击伤害是单次 `CreatureCmd.Damage`（无多段动画），所以「一次反击」天然计 1；被每敌每回合 3 次上限拦截、或在 `amount <= 0` 时直接返回的尝试不计数。被反击击杀的目标在死亡后不会再被计入后续反击。终结伤害 = `RetaliateCount × FinishPerTrigger`（`++` 时 `FinishPerTrigger=2`），在敌方回合结束钩子中只遍历一次 `combatState.Enemies.Where(IsAlive)`，所以只结算一次且对每个当时存活的敌人各一次。
+18. **不动如山的「完全格挡」判定**：以整次 `AttackCommand` 的 `command.Results` 中 `Receiver == 阿尔托莉雅` 的各段 `UnblockedDamage`（实际未格挡的生命伤害）之和为 0 为准（至少有一段命中阿尔托莉雅）。与需求「没有造成任何实际生命伤害」一致；不直接用 `WasFullyBlocked`，因为「0 伤害且无格挡」时 `WasFullyBlocked` 为 false 但也没有实际生命伤害，而「有格挡但被 Intangible 之类削成 0」等边缘情况应以实际掉血为准。若伤害被其它效果重定向到宠物/召唤物（`Receiver` 不是阿尔托莉雅本人），不视为她完全格挡。
+19. **不动如山与迎击同时触发时的次数**：同一次完全格挡的敌人攻击会先由 `AfterDamageReceived` 中的迎击触发一次正常反击（含完全格挡加成），再在整次攻击结束的 `AfterAttack` 里由不动如山触发一次额外反击；两次都计入共享的每敌每回合 3 次上限（`unmoving_e` 实测 `used=2`）。当该敌人本回合已经用满 3 次时，额外反击会被上限拦截（`unmoving_f` 实测：3 段全格挡的 3 次正常反击后，不动如山的额外反击没有发生，Power 仍按「触发即消耗」移除）。这是有意的「不改变反击触发次数上限」行为；如未来希望额外反击绕过上限，需要产品另行确认。
+20. **新伤害的修正与来源**：集火额外伤害、架势每次加成、不动如山 `extraDamage` 都并入同一次 `CreatureCmd.Damage(..., ValueProp.Move, Owner, null, null)`，因此与反击一样吃力量/易伤等常规攻击修正；架势 `++` 的终结伤害用同样的 `CreatureCmd.Damage(..., ValueProp.Move, Owner, null, null)` 对每个存活敌人各一次。所有新伤害都无 `CardSource`/`CardPlay`（不算打出牌、不触发辉光或「打出牌」类效果），也不产生 `AttackCommand`（不会再次进入不动如山的 `AfterAttack`）。
+21. **多次打出的叠加规则（需求未明确，按既有 Power 惯例）**：反击架势多次打出时 `Amount` 叠层（每次分别贡献 +2/+4，`FinishPerTrigger` 取最大）；不动如山多次打出时 `Amount` 叠层（每层触发一次额外反击，`BonusDamage` 取最大）；骑士的挑战再次打出时覆盖集火目标与阶段（不叠加阶段数）。
+22. **新牌的美术占位**：骑士的挑战 / 不动如山 / 反击架势的卡图分别复用原版 `taunt` / `unmovable` / `outrage`，Power 图标复用 `thornspower` / `vigorpower`；没有独立 pck、立绘、音效或英文文案，且原版 `Unmovable` 与本模组「不动如山」可能中文译名重合但 ID 不同（`ARTORIA-UNMOVING_CARD` vs 原版 `UNMOVABLE`）。
+23. **既有卡牌升级与人工验证的边界不变**：两次强化仍依赖原版 `CurrentUpgradeLevel` 的序列化与升级重放；三张新牌的 `+`/`++` 在 ScenarioRunner 中通过 `card` + `upgrade` 两次验证，但未做真实篝火（双锻造选项）里选这三张新牌升两次的人工 UI 测试；`ScenarioRunner` 固定以铁甲战士开局、通过加卡验证，未用阿尔托莉雅真实新档验证新牌进入奖励/商店的流程。
 
 ---
 
@@ -412,12 +531,17 @@
 5. 用阿尔托莉雅完整打几场战斗（普通战斗/精英/Boss）：格挡保留、复活、辉光与宝具、反击与魔放在真实敌人 AI 意图（含 Debuff 意图）下的体验。
 6. 若进行多人联机：王之守护对真实队友（同侧玩家）的伤害分担、经自身格挡、反击、共享上限与网络同步；以及队友/宠物等同侧生物场景。
 7. 实机中让阿瓦隆「同场复活一次后再死亡」确认正常死亡；以及在冷却中进入下一场战斗确认不可复活、在篝火后确认恢复。
+8. 2026-12-31 新增三张牌：在真实 UI 中以阿尔托莉雅查看「骑士的挑战 / 不动如山 / 反击架势」的卡面（占位卡图、中文描述、`+`/`++` 标题与绿色差异）、奖励与商店的出现、真实拖牌选中敌人（骑士的挑战）的手感。
+9. 真实战斗（含多段攻击敌人）中观察：多段攻击只有整次完全格挡才出一次「不动如山」额外反击；「反击架势++」在回合结束对所有敌人的终结伤害表现；「骑士的挑战++」跨两个回合仍指向同一敌人；敌方回合的 `Flash`/伤害表现与既有迎击一致。headless 场景只验证了数值与流程，没有肉眼确认动画。
+10. 存档→退出→读档后三张新牌的强化等级与效果保持（依赖原版 `CurrentUpgradeLevel` 重放；本次只验证战斗内 `upgrade` 两次，未做读档回归）。
+11. 当前你正在运行的游戏进程（PID 16792，19:46 启动）加载的是旧版 DLL；新 DLL 已覆盖到游戏 `mods\Artoria\`（`CC845837…`），**退出并重新启动游戏后**才会出现三张新牌。旧存档不受影响，三张新牌的临时状态全部是战斗内字段，不新增存档字段。
 
 ---
 
 ## 九、复现测试（可选）
 
 - 测试脚本目录 `D:\AI\work\ArtoriaTests\`：`counter_g.txt`（最终反击回归）、`wind_c.txt`（最终铁槌 ++ 验证）、`manaburst_a.txt`、`wind_a.txt`、`wind_b.txt`、`instinct_a.txt`/`instinct_ctrl.txt`、`cultists_a.txt`、`excalibur_a.txt`/`excalibur_b.txt`、`avalon_a.txt`/`avalon_b.txt`、`guard_a.txt`/`guard_b.txt`、`restsite_a.txt` 等；对应 `*.log` 为实机日志。
+- 2026-12-31 新增三张牌的测试脚本（均在 `D:\AI\work\ArtoriaTests\`，对应 `*.log` 为最终构建 `CC845837…` 的实机日志）：`challenge_a`~`challenge_e`（集火、+ / `++` 两阶段、目标死亡回退、王之守护、风王结界）、`unmoving_a`~`unmoving_g`（基础 / + / ++、多段完全格挡只触发一次、破防不触发、与迎击共享上限、满上限拦截、玩家攻击不触发）、`stance_a`~`stance_f`（基础 / + / ++ 终结、0 次不触发、全体终结、与王之守护兼容）、`combo_a`（三牌 + 迎击叠加）、`cleanup_a`（战斗结束清理）、`new_desc_a`（三张牌 × 3 档描述与升级预览）。
 - 一次性初始化隔离环境（只需一次；工坊更新 BaseLib/RitsuLib 后重跑以刷新副本；加 `-ResetSettings` 可重置测试设置）：
   `powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\setup-artoria-testenv.ps1`
 - 运行方式（默认无窗口 `--headless`；会同步成品 DLL/JSON 到隔离实例自己的 mods；不需要 `test_scenario.flag`，也不需要退出你正在玩的游戏）：
@@ -440,3 +564,4 @@
 | 5. 编译及运行测试结果 | 第五节、第六节 |
 | 6. 尚未解决的问题和已知限制 | 第七节 |
 | 7. 需要人工进入游戏验证的部分 | 第八节 |
+| 8. 三张辅助技能牌（2026-12-31）：最终效果与数值、每张牌的强化、复用的现有反击机制、API 限制/边界情况、实际测试结果 | 3.4（效果/数值/强化/复用/边界）、4.1、4.2、第五节（编译）、6.3、6.5（实测与任务要求对照）、第七节 14–23（边界/限制）、第八节 8–11（人工验证） |

@@ -42,6 +42,46 @@ public sealed class CounterPower : ArtoriaPower
     /// <summary>完全格挡一次敌人攻击时，额外增加的反击伤害。</summary>
     public int FullBlockBonus;
 
+    /// <summary>「骑士的挑战」指定的集火目标；null 表示当前没有集火。</summary>
+    public Creature? FocusTarget;
+
+    /// <summary>集火效果剩余的敌人回合数（= 反击阶段数）：基础 1、++ 2；0 表示没有集火。</summary>
+    public int FocusStagesRemaining;
+
+    /// <summary>集火期间每次反击额外增加的伤害（「骑士的挑战+ / ++」）。</summary>
+    public int FocusDamageBonus;
+
+    /// <summary>指定集火目标与持续的反击阶段数（由「骑士的挑战」调用）。</summary>
+    public void SetFocus(Creature target, int stages, int bonusDamage)
+    {
+        FocusTarget = target;
+        FocusStagesRemaining = stages < 0 ? 0 : stages;
+        FocusDamageBonus = bonusDamage < 0 ? 0 : bonusDamage;
+    }
+
+    /// <summary>清除集火状态（阶段用尽、目标死亡/离场或战斗结束）。</summary>
+    public void ClearFocus()
+    {
+        FocusTarget = null;
+        FocusStagesRemaining = 0;
+        FocusDamageBonus = 0;
+    }
+
+    /// <summary>集火目标仍然可以被这次反击命中：存活、仍在同一战斗的敌方一侧且未被移出战斗。</summary>
+    private bool IsValidFocusTarget(Creature target)
+    {
+        if (target == null || !target.IsAlive || Owner == null)
+        {
+            return false;
+        }
+        ICombatState? state = Owner.CombatState;
+        if (state == null || target.CombatState != state)
+        {
+            return false;
+        }
+        return target.Side != Owner.Side && state.Enemies.Contains(target);
+    }
+
     private readonly Dictionary<Creature, int> _used = new Dictionary<Creature, int>();
 
     public override async Task AfterDamageReceived(PlayerChoiceContext choiceContext, Creature target, DamageResult result, ValueProp props, Creature? dealer, CardModel? cardSource)
@@ -72,8 +112,12 @@ public sealed class CounterPower : ArtoriaPower
     /// <summary>
     /// 尝试对 attacker 发动一次反击。超过该敌人本回合 3 次上限时直接返回。
     /// fullyBlocked 为 true 时加上完全格挡的额外伤害（仅阿尔托莉雅自己受击时传入）。
+    /// extraDamage 为「不动如山++」这种一次性额外反击附加的伤害（默认 0）。
+    /// 集火（「骑士的挑战」）在这里统一生效：所有反击（迎击 / 王之守护 / 不动如山）都走本方法，
+    /// 因此都集中在同一个集火目标上；集火目标已死亡/离场时安全回退为原本的触发者，这次反击不会丢失。
+    /// 「反击架势」的每次反击额外伤害、以及实际反击触发次数统计也在这里统一处理。
     /// </summary>
-    public async Task Retaliate(PlayerChoiceContext choiceContext, Creature attacker, bool fullyBlocked)
+    public async Task Retaliate(PlayerChoiceContext choiceContext, Creature attacker, bool fullyBlocked, int extraDamage = 0)
     {
         if (attacker == null || !attacker.IsAlive || Owner == null || Owner.IsDead)
         {
@@ -84,7 +128,25 @@ public sealed class CounterPower : ArtoriaPower
         {
             return;
         }
-        int amount = Amount + (fullyBlocked ? FullBlockBonus : 0);
+
+        // 集火目标仍然有效时改打集火目标；否则安全回退到触发这次反击的敌人（不报错、不丢失这次反击）。
+        Creature target = attacker;
+        int focusBonus = 0;
+        if (FocusStagesRemaining > 0 && FocusTarget != null)
+        {
+            if (IsValidFocusTarget(FocusTarget))
+            {
+                target = FocusTarget;
+                focusBonus = FocusDamageBonus;
+            }
+            else
+            {
+                ClearFocus();
+            }
+        }
+
+        int stanceBonus = CounterStancePower.GetBonusDamage(Owner);
+        int amount = Amount + (fullyBlocked ? FullBlockBonus : 0) + focusBonus + stanceBonus + extraDamage;
         if (amount <= 0)
         {
             return;
@@ -94,7 +156,10 @@ public sealed class CounterPower : ArtoriaPower
 
         // 反击伤害：ValueProp.Move 属于 powered 攻击伤害（吃力量/易伤），dealer 是阿尔托莉雅本人；
         // 不传卡牌来源，不打任何 CardPlay —— 不算打出攻击牌。
-        await CreatureCmd.Damage(choiceContext, attacker, (decimal)amount, ValueProp.Move, Owner, null, null);
+        await CreatureCmd.Damage(choiceContext, target, (decimal)amount, ValueProp.Move, Owner, null, null);
+
+        // 「反击架势」++：按实际发生的反击事件计一次（一次 Retaliate = 一次反击，与伤害动画段数无关）。
+        CounterStancePower.NotifyRetaliate(Owner);
 
         // 反击也算“阿尔托莉雅进行一次攻击”，可以触发魔力放出（在攻击结算后获得临时力量）。
         await ManaBurstAuraPower.NotifyAttackCompleted(choiceContext, Owner);
@@ -108,5 +173,29 @@ public sealed class CounterPower : ArtoriaPower
             _used.Clear();
         }
         return Task.CompletedTask;
+    }
+
+    public override Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)
+    {
+        // 敌方回合结束 = 一个反击阶段结束：消耗一个集火阶段；用尽后清除集火状态。
+        if (side == CombatSide.Enemy && FocusStagesRemaining > 0)
+        {
+            FocusStagesRemaining--;
+            if (FocusStagesRemaining <= 0)
+            {
+                ClearFocus();
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>测试状态输出用：当前各敌人的已用反击次数（仅供 artoria state 调试/测试，不影响任何游戏规则）。</summary>
+    public string UsedCountText()
+    {
+        if (_used.Count == 0)
+        {
+            return "-";
+        }
+        return string.Join("/", _used.Where(kv => kv.Value > 0).Select(kv => (kv.Key.Monster?.Id.Entry ?? "?") + "=" + kv.Value));
     }
 }
