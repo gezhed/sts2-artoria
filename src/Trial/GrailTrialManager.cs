@@ -47,21 +47,25 @@ namespace Artoria.Trial;
 ///
 /// 入口：阿尔托莉雅在篝火界面新增的独立选项「圣杯试炼」（GrailTrialRestSiteOption，不替换休息/锻造）。
 /// 挑战：最多六轮真实战斗，每轮使用当前幕的原版遭遇（集中配置见 GrailTrialConfig）。
-///   第一轮开始 → 每轮胜利后由 <see cref="OnRoundWonAsync"/> 接管原版战斗奖励流程：
-///   - 第一至第五轮：显示「第 X / 6 轮挑战胜利！」+ 当前累计待领取奖励 + 继续挑战 / 放弃挑战领取奖励；
-///   - 选择继续：启动下一轮（敌人更强）；选择放弃：按已完成轮次依次发放待领取奖励并结束；
-///   - 第六轮胜利：自动完成，先发放第一至第五轮奖励，再进入最终遗物三选一。
-/// 奖励：只由「已完成轮次」推导（不提前发放）；金币 25 + 50 分两轮发放、卡牌三选一、强化一次、
-///   遗物三选一（个人遗物池 ArtoriaRelicPool 优先，普通共享池补足）、最终遗物三选一。
+///   第一轮开始 → 每轮胜利后由 <see cref="OnRoundWonAsync"/> 接管原版战斗奖励流程（第二阶段）：
+///   - 每轮胜利后立即生成本轮基础+额外奖励并逐项发放；选牌/选遗物/强化/删牌/二选一全部处理完后，
+///     才显示「继续挑战 / 结束试炼，保留奖励」决策弹窗（附本轮实际已获奖励与本轮胜利台词）；
+///   - 继续挑战：进入下一轮（先有开始挑衅提示）；结束试炼：保留已得全部奖励、标记本幕成功、重置连败、返回地图；
+///   - 第六轮胜利：发完本轮奖励与最终遗物三选一后自动结算成功（附全通彩蛋台词提示），不再要求选择是否领取。
+/// 奖励记录（GrailTrialRewards.cs）：每轮每个奖励项一条独立记录（稳定 ID / 轮次 / 类型 / 具体对象或数量 /
+///   状态 pending→granting→granted、回滚 granted→revoking→revoked/consumed / 定位信息），存 run 级扩展存档。
 /// 失败：由 Hook.ShouldDie + ArtoriaCharacter.AfterPreventingDeath 接管（仅在包括阿瓦隆复活在内的
-///   所有正常死亡预防都无法阻止死亡时）：清空待领取奖励、按失败轮次一次性扣除最大生命值、
-///   当前生命限制到新上限并至少保留 1 点、标记本篝火已失败、返回地图，不触发普通游戏结束。
+///   所有正常死亡预防都无法阻止死亡时）：真正失败 +1 连续失败计数、选定失败台词、六轮进度清零并置
+///   failphase=processing 落盘 → 后台逐项撤回奖励（金币/卡牌/药水/遗物/强化/删牌恢复；回血不单独撤）→
+///   按失败轮次扣最大生命（3/5/7/10/13/16，最低 1）→ 当前生命回满至新最大生命值 → 保存最终失败状态 →
+///   返回地图显示失败惩罚说明与台词。不触发普通游戏结束；失败不增加 ClaimedActs。
 /// 可用性：用 RunState.Act 的真实 Act 标识（ActModel.Id.Entry）记录「本幕已领取」；
 ///   每幕最多成功领取一次；失败不算领取，后续篝火可重新挑战；同一处篝火失败后不可再次开启。
 /// 存档：状态字符串通过 BaseLib ExtendedSaveHandlers&lt;IRunState, SerializableRun&gt; 写入 run 级扩展存档
 ///   （save_dict_String 内的 grail_trial_state_v1 键），读档时由 BaseLib 的 Load 回调恢复。
+///   读档恢复：NGame.LoadRun 完成后（GrailTrialLoadPatches）自动续做未完成的发奖/决策/回滚/失败提示。
 /// </summary>
-public static class GrailTrialManager
+public static partial class GrailTrialManager
 {
     private const string SaveId = "grail_trial_state_v1";
     private const string TableRest = "rest_site_ui";
@@ -87,7 +91,6 @@ public static class GrailTrialManager
     private static PendingRelicPick? _pendingRelicPick;
     private static NChooseARelicSelection? _pendingRelicScreen;
 
-    private static bool _claimInProgress;
     private static bool _deathSettled;
 
     public sealed class GrailTrialState
@@ -103,11 +106,24 @@ public static class GrailTrialManager
         public int ClaimGrantedThrough;  // 已发放到第几轮（按轮次顺序，0 表示尚未发放）
         /// <summary>每轮额外奖励的选择记录，如 "1:heal,2:upgrade"（为第二阶段回滚/续发预留；本阶段只记录第 1、2 轮的二选一）。</summary>
         public string ExtraChoices = "";
+        // ---------------- 第二阶段（即时奖励 / 独立奖励记录 / 失败处理 / 连续失败 / 台词） ----------------
+        public int ChallengeSeq;              // 本次挑战序号（新挑战递增；奖励稳定 ID 的前缀）
+        public int ConsecutiveFailures;       // Run 级连续失败计数（真正触发试炼失败 +1；成功结束/全通重置；读档保留）
+        public string FailPhase = "";         // "" | "processing"（回滚/扣血中）| "notice"（待显示失败提示）| "done"
+        public int FailRound;                 // 失败轮次（用于扣血表与失败台词选择）
+        public string FailLine = "";          // 失败台词原文（含 {user} 占位符；显示时替换）
+        public string RewardsJson = "";       // Base64Url(JSON List<TrialRewardRecord>)
+        public string LinesJson = "";         // Base64Url(JSON LineState 台词轮换队列)
+        public string LastVictoryLine = "";   // 最近一次胜利决策弹窗选用的台词原文
+        public string LastStartLine = "";     // 最近一次开始/轮次挑衅选用的台词原文
+        public string LastEndLine = "";       // 最近一次主动结束试炼选用的台词原文
+        public string LastFinalLine = "";     // 最近一次六轮全通选用的彩蛋台词原文
+        public string LastFailureText = "";   // 最近一次失败提示完整文本（调试/测试核对）
 
         public string Serialize()
         {
             return string.Join(";",
-                "v=1",
+                "v=2",
                 "active=" + (Active ? "1" : "0"),
                 "round=" + Round,
                 "completed=" + CompletedRounds,
@@ -117,7 +133,19 @@ public static class GrailTrialManager
                 "claiming=" + (Claiming ? "1" : "0"),
                 "target=" + ClaimTarget,
                 "granted=" + ClaimGrantedThrough,
-                "extras=" + Sanitize(ExtraChoices));
+                "extras=" + Sanitize(ExtraChoices),
+                "challenge=" + ChallengeSeq,
+                "streak=" + ConsecutiveFailures,
+                "failphase=" + Sanitize(FailPhase),
+                "failround=" + FailRound,
+                "failline=" + U64Encode(FailLine),
+                "rewards=" + RewardsJson,
+                "lines=" + LinesJson,
+                "lastvictory=" + U64Encode(LastVictoryLine),
+                "laststart=" + U64Encode(LastStartLine),
+                "lastend=" + U64Encode(LastEndLine),
+                "lastfinal=" + U64Encode(LastFinalLine),
+                "lastfailtext=" + U64Encode(LastFailureText));
         }
 
         public static GrailTrialState Deserialize(string? text)
@@ -146,6 +174,29 @@ public static class GrailTrialManager
             s.ClaimTarget = ParseInt(map, "target");
             s.ClaimGrantedThrough = ParseInt(map, "granted");
             s.ExtraChoices = map.TryGetValue("extras", out string? extras) ? extras : "";
+            s.ChallengeSeq = ParseInt(map, "challenge");
+            s.ConsecutiveFailures = ParseInt(map, "streak");
+            s.FailPhase = map.TryGetValue("failphase", out string? fp) ? fp : "";
+            s.FailRound = ParseInt(map, "failround");
+            s.FailLine = map.TryGetValue("failline", out string? fl) ? U64Decode(fl) : "";
+            s.RewardsJson = map.TryGetValue("rewards", out string? rw) ? rw : "";
+            s.LinesJson = map.TryGetValue("lines", out string? ln) ? ln : "";
+            s.LastVictoryLine = map.TryGetValue("lastvictory", out string? lv) ? U64Decode(lv) : "";
+            s.LastStartLine = map.TryGetValue("laststart", out string? ls) ? U64Decode(ls) : "";
+            s.LastEndLine = map.TryGetValue("lastend", out string? le) ? U64Decode(le) : "";
+            s.LastFinalLine = map.TryGetValue("lastfinal", out string? lf) ? U64Decode(lf) : "";
+            s.LastFailureText = map.TryGetValue("lastfailtext", out string? ft) ? U64Decode(ft) : "";
+            int version = ParseInt(map, "v");
+            if (version < 2)
+            {
+                // 旧（第一阶段）存档兼容：第一阶段「领奖中途」的旧流程状态不能直接沿用（没有独立奖励记录）。
+                // 清掉旧的 Claim 进度字段；ExtraChoices / ClaimedActs / FailedAt 作为历史信息保留。
+                s.Claiming = false;
+                s.ClaimTarget = 0;
+                s.ClaimGrantedThrough = 0;
+                s.FailPhase = "";
+                s.FailRound = 0;
+            }
             return s;
         }
 
@@ -233,12 +284,12 @@ public static class GrailTrialManager
         {
             _bound = run;
             _state = new GrailTrialState();
+            ClearRewardRuntimeCaches();
             _pendingDecision = null;
             _pendingNotice = null;
             _pendingCardPick = null;
             _pendingRelicPick = null;
             _pendingRelicScreen = null;
-            _claimInProgress = false;
             _deathSettled = false;
         }
     }
@@ -247,6 +298,15 @@ public static class GrailTrialManager
     {
         Initialize();
         EnsureBound(run);
+        try
+        {
+            // 每次存档（包括游戏自动存档）都刷新奖励记录的定位信息，保证记录与玩家牌组/遗物/药水槽位同版本落盘。
+            RefreshRewardLocators(FindLocalPlayer(run));
+        }
+        catch (Exception ex)
+        {
+            Trace("GETSAVE-REFRESH-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
         return _state.Serialize();
     }
 
@@ -255,6 +315,7 @@ public static class GrailTrialManager
         Initialize();
         _bound = run;
         _state = GrailTrialState.Deserialize(value);
+        ClearRewardRuntimeCaches();
         Trace("SAVE-LOADED state=" + _state.Serialize());
     }
 
@@ -274,12 +335,21 @@ public static class GrailTrialManager
     {
         _bound = run;
         _state = GrailTrialState.Deserialize(serializedState);
+        DebugResetRuntimeForRecover();
     }
 
     private static async Task SaveAsync()
     {
         try
         {
+            try
+            {
+                RefreshRewardLocators(FindLocalPlayer(_bound));
+            }
+            catch (Exception ex)
+            {
+                Trace("SAVE-REFRESH-ERROR " + ex.GetType().Name + ": " + ex.Message);
+            }
             await SaveManager.Instance.SaveRun(null, saveProgress: false);
         }
         catch (Exception ex)
@@ -303,9 +373,9 @@ public static class GrailTrialManager
             {
                 ["OPTION_GRAIL_TRIAL.name"] = "圣杯试炼",
                 ["OPTION_GRAIL_TRIAL.description"] =
-                    "六轮连续挑战。每轮胜利后可选择继续或领取奖励；失败则失去未领取的奖励。",
+                    "六轮连续挑战。每轮胜利后立即获得本轮奖励；全部奖励处理完后可继续挑战，或结束试炼并保留已得奖励。失败将撤回本次试炼获得的奖励并扣除最大生命值。",
                 ["OPTION_GRAIL_TRIAL.descriptionDisabled"] =
-                    "本次篝火无法再次进行圣杯试炼。",
+                    "本次篝火已无法进行圣杯试炼（本处已失败，或上一场失败仍在结算中）。",
             });
             LocTable? game = LocManager.Instance.GetTable(TableGame);
             game?.MergeWith(new Dictionary<string, string>
@@ -314,7 +384,7 @@ public static class GrailTrialManager
                 ["GRAIL_TRIAL_OK"] = "确认",
                 ["GRAIL_TRIAL_START"] = "开始挑战",
                 ["GRAIL_TRIAL_CONTINUE"] = "继续挑战",
-                ["GRAIL_TRIAL_CLAIM"] = "放弃挑战，领取奖励",
+                ["GRAIL_TRIAL_CLAIM"] = "结束试炼，保留奖励",
                 ["GRAIL_TRIAL_HEAL"] = "恢复生命",
                 ["GRAIL_TRIAL_UPGRADE"] = "强化卡牌",
                 [KeyDynamicExtra] = "圣杯试炼",
@@ -463,6 +533,11 @@ public static class GrailTrialManager
         {
             return false;
         }
+        if (_state.FailPhase == "processing" || _state.FailPhase == "notice")
+        {
+            // 失败结算（回滚/扣血/提示确认）尚未完成：任何篝火都不能绕过回滚直接开新挑战
+            return false;
+        }
         return true;
     }
 
@@ -503,7 +578,8 @@ public static class GrailTrialManager
         List<string> lines = new();
         for (int r = 1; r <= throughRound && r <= GrailTrialConfig.RoundCount; r++)
         {
-            lines.Add($"  {r}. 基础：{GrailTrialConfig.BaseRewardDescription(r)}；额外：{GrailTrialConfig.ExtraRewardDescription(r)}");
+            List<string> got = RoundRewardSummaries(r);
+            lines.Add($"  {r}. " + (got.Count > 0 ? string.Join("；", got) : "无已发放奖励"));
         }
         return string.Join("\n", lines);
     }
@@ -511,22 +587,51 @@ public static class GrailTrialManager
     public static string VictoryText(int round)
     {
         round = Math.Clamp(round, 1, GrailTrialConfig.RoundCount);
+        List<string> got = RoundRewardSummaries(round);
         StringBuilder sb = new();
-        sb.Append($"第 {round} / {GrailTrialConfig.RoundCount} 轮胜利。\n\n本轮奖励：\n");
-        sb.Append($"  基础：{GrailTrialConfig.BaseRewardDescription(round)}\n");
-        sb.Append($"  额外：{GrailTrialConfig.ExtraRewardDescription(round)}");
+        sb.Append($"第 {round} / {GrailTrialConfig.RoundCount} 轮胜利！\n\n");
+        if (got.Count > 0)
+        {
+            sb.Append("本轮已获得奖励：\n");
+            foreach (string g in got)
+            {
+                sb.Append("  · " + g + "\n");
+            }
+        }
+        else
+        {
+            sb.Append("本轮奖励：\n");
+            sb.Append($"  基础：{GrailTrialConfig.BaseRewardDescription(round)}\n");
+            sb.Append($"  额外：{GrailTrialConfig.ExtraRewardDescription(round)}\n");
+        }
         if (round < GrailTrialConfig.RoundCount)
         {
-            sb.Append("\n\n继续挑战下一轮，或结束试炼并领取已获得的奖励。");
+            sb.Append("\n继续挑战：下一轮的敌人正等着你。\n结束试炼，保留奖励：已获得的全部奖励归你，本次挑战结束。");
         }
         return sb.ToString();
     }
 
     public static string FinalVictoryText()
-        => "圣杯试炼完成。你已通过六轮考验，请领取全部奖励并选择一件最终遗物。";
+        => "圣杯试炼完成！六轮全过！\n\n你已通过全部六轮考验，包括最终遗物三选一在内的全部奖励均已领取。";
+
+    public static string FinalVictoryText(string rawLine, Player? player)
+        => FinalVictoryText() + "\n\n「" + ResolveUser(rawLine, player) + "」";
 
     public static string FailureText(int round, int penalty)
-        => $"圣杯试炼失败。失去 {penalty} 点最大生命值，所有未领取奖励已作废。";
+        => $"圣杯试炼失败。本次试炼获得的奖励已撤回；最大生命值 -{penalty}。";
+
+    public static string FailureText(int round, int penalty, int maxHpAfter)
+        => $"圣杯试炼失败。本次试炼获得的奖励已撤回；最大生命值 -{penalty}（当前上限 {maxHpAfter}），当前生命已恢复至 {maxHpAfter}/{maxHpAfter}。";
+
+    public static string EndTrialText(string rawLine, Player? player)
+        => "试炼结束。你选择结束挑战，已经获得的全部奖励均已保留。\n\n「" + ResolveUser(rawLine, player) + "」";
+
+    public static string RoundStartText(int next, string rawLine, Player? player)
+        => $"圣杯试炼 · 第 {next} / {GrailTrialConfig.RoundCount} 轮即将开始。\n\n「" + ResolveUser(rawLine, player) + "」";
+
+    /// <summary>胜利决策弹窗的完整文本：本轮已获奖励 + 继续/结束说明 + 本轮胜利台词。</summary>
+    public static string VictoryDialogText(int round)
+        => VictoryText(round) + "\n\n「" + ResolveUser(_state.LastVictoryLine, FindLocalPlayer(_bound)) + "」";
 
     // ---------------- 弹窗 / 测试驱动 ----------------
 
@@ -536,6 +641,15 @@ public static class GrailTrialManager
         _activePopup = null;
         if (popup != null)
         {
+            try
+            {
+                // 先从模态容器移除/清掉 OpenModal 指向，再释放节点：否则重新显示弹窗时旧 OpenModal 指向已释放的 NGenericPopup
+                // 会触发「Screen invariant violated: NModalContainer.OpenModal NGenericPopup was freed」。
+                NModalContainer.Instance?.ClearIfOpen(popup);
+            }
+            catch
+            {
+            }
             try
             {
                 if (Godot.GodotObject.IsInstanceValid(popup))
@@ -597,7 +711,7 @@ public static class GrailTrialManager
         }
     }
 
-    /// <summary>显示本轮胜利选择（原版 NGenericPopup：否=继续挑战，是=放弃挑战并领取奖励）。</summary>
+    /// <summary>显示本轮胜利选择（原版 NGenericPopup：否=继续挑战，是=结束试炼并保留奖励）。文本含本轮已获奖励与本轮胜利台词。</summary>
     public static async Task<bool> AskContinueOrClaimAsync(int round)
     {
         TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -618,7 +732,7 @@ public static class GrailTrialManager
                 _activePopup = popup;
                 NModalContainer.Instance.Add(popup);
                 Task<bool> ui = popup.WaitForConfirmation(
-                    DynamicText(KeyDynamicDecision, VictoryText(round)),
+                    DynamicText(KeyDynamicDecision, VictoryDialogText(round)),
                     new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
                     new LocString(TableGame, "GRAIL_TRIAL_CONTINUE"),
                     new LocString(TableGame, "GRAIL_TRIAL_CLAIM"));
@@ -736,7 +850,7 @@ public static class GrailTrialManager
         }
     }
 
-    /// <summary>测试命令：完成当前胜利选择。true = 放弃挑战并领取奖励；false = 继续挑战。</summary>
+    /// <summary>测试命令：完成当前胜利选择。true = 结束试炼并保留奖励；false = 继续挑战。</summary>
     public static bool TryCompleteDecision(bool claim)
     {
         NGenericPopup? popup = _activePopup;
@@ -898,21 +1012,34 @@ public static class GrailTrialManager
             CurrentAct = ActKey(run),
             ClaimedActs = _state.ClaimedActs,
             FailedAt = _state.FailedAt,
+            ChallengeSeq = _state.ChallengeSeq + 1,
+            ConsecutiveFailures = _state.ConsecutiveFailures,
+            LinesJson = _state.LinesJson,
         };
-        Trace("SELECT start act=" + ActKey(run) + " coord=" + CoordKey(run));
-        await ShowNoticeAsync("圣杯试炼开始。第 1 / 6 轮挑战即将开始。\n\n每轮胜利后可选择继续挑战，或结束试炼并领取已获得的奖励。");
+        Trace("SELECT start act=" + ActKey(run) + " coord=" + CoordKey(run) + " challenge=" + _state.ChallengeSeq + " streak=" + _state.ConsecutiveFailures);
+        string startTaunt = PickLine(player, CatStartTaunt);
+        _state.LastStartLine = startTaunt;
         await SaveAsync();
+        await ShowNoticeAsync("圣杯试炼开始。第 1 / 6 轮挑战即将开始。\n\n「" + ResolveUser(startTaunt, player) + "」\n\n每轮胜利后立即获得本轮奖励；全部奖励处理完后可选择继续挑战，或结束试炼并保留奖励。");
         await LaunchRoundAsync(player, 1);
         return true;
     }
 
-    /// <summary>读档后遗留的进行中挑战：若不在试炼战斗，则直接从记录的当前轮开始（不重置已完成轮次）。</summary>
+    /// <summary>
+    /// 读档后遗留的进行中挑战：若本轮已胜利（CompletedRounds &gt;= Round），说明处于奖励/决策阶段，继续驱动奖励流程；
+    /// 否则直接从记录的当前轮重新开始战斗（不重置已完成轮次）。
+    /// </summary>
     private static async Task ResumeActiveChallengeAsync(Player player)
     {
         IRunState run = player.RunState;
         EnsureBound(run);
         int round = Math.Clamp(_state.Round, 1, GrailTrialConfig.RoundCount);
         Trace("RESUME round=" + round + " completed=" + _state.CompletedRounds);
+        if (_state.CompletedRounds >= round)
+        {
+            await RunRewardFlowAsync(player);
+            return;
+        }
         await LaunchRoundAsync(player, round);
     }
 
@@ -965,30 +1092,18 @@ public static class GrailTrialManager
                 return;
             }
             EnsureBound(run);
+            if (!_state.Active || _state.CurrentAct != ActKey(run))
+            {
+                Trace("WON ignored (not an active trial challenge)");
+                return;
+            }
             int round = Math.Clamp(_state.Round, 1, GrailTrialConfig.RoundCount);
+            // 1) 记录本轮胜利进度并保存
             _state.CompletedRounds = Math.Max(_state.CompletedRounds, round);
             Trace($"WON round={round} completed={_state.CompletedRounds} state={_state.Serialize()}");
             await SaveAsync();
-
-            if (round >= GrailTrialConfig.RoundCount)
-            {
-                await ShowNoticeAsync(FinalVictoryText());
-                await ClaimRewardsAsync(player, GrailTrialConfig.RoundCount);
-                return;
-            }
-
-            bool claim = await AskContinueOrClaimAsync(round);
-            Trace("DECISION claim=" + claim + " round=" + round);
-            if (claim)
-            {
-                await ClaimRewardsAsync(player, round);
-                return;
-            }
-            int next = round + 1;
-            _state.Round = next;
-            await SaveAsync();
-            Trace("CONTINUE next=" + next);
-            await LaunchRoundAsync(player, next);
+            // 2) 立即生成并发放本轮基础+额外奖励；全部处理完才显示继续/结束决策（第 6 轮自动完成）
+            await RunRewardFlowAsync(player);
         }
         catch (Exception ex)
         {
@@ -996,76 +1111,14 @@ public static class GrailTrialManager
         }
     }
 
-    /// <summary>测试/恢复入口：若状态里记录着进行中的领奖（Claiming），继续发放剩余轮次。</summary>
+    /// <summary>测试/恢复入口（保留旧命令名）：按持久化状态续做未完成的奖励发放或失败回滚。</summary>
     public static async Task<bool> ResumePendingClaimAsync(Player player)
     {
         IRunState run = player.RunState;
         EnsureBound(run);
-        if (!_state.Claiming || _claimInProgress)
-        {
-            return false;
-        }
-        int target = _state.ClaimTarget > 0 ? _state.ClaimTarget : Math.Max(_state.CompletedRounds, 1);
-        Trace("RESUME-CLAIM target=" + target + " granted=" + _state.ClaimGrantedThrough);
-        await ClaimRewardsAsync(player, target);
+        Trace($"RESUME-PENDING phase={_state.FailPhase} active={_state.Active} round={_state.Round} completed={_state.CompletedRounds} records={GetRewardRecords().Count}");
+        await TryResumeAfterLoadAsync();
         return true;
-    }
-
-    private static async Task ClaimRewardsAsync(Player player, int throughRound)
-    {
-        IRunState run = player.RunState;
-        EnsureBound(run);
-        if (_claimInProgress)
-        {
-            Trace("CLAIM skip (already in progress)");
-            return;
-        }
-        _claimInProgress = true;
-        try
-        {
-            _state.Claiming = true;
-            _state.ClaimTarget = throughRound;
-            if (_state.ClaimGrantedThrough < 0 || _state.ClaimGrantedThrough > throughRound)
-            {
-                _state.ClaimGrantedThrough = 0;
-            }
-            await SaveAsync();
-            for (int r = _state.ClaimGrantedThrough + 1; r <= throughRound; r++)
-            {
-                Trace("CLAIM round=" + r + " extra=" + GrailTrialConfig.ExtraRewardForRound(r));
-                await GrantRoundRewardAsync(player, r);
-                _state.ClaimGrantedThrough = r;
-                await SaveAsync();
-                Trace("CLAIM granted through=" + r);
-            }
-            _state.ClaimedActs = AddClaimedAct(_state.ClaimedActs, ActKey(run));
-            _state.Active = false;
-            _state.Claiming = false;
-            _state.Round = 0;
-            _state.CompletedRounds = 0;
-            _state.ClaimTarget = 0;
-            _state.ClaimGrantedThrough = 0;
-            _state.CurrentAct = "";
-            await SaveAsync();
-            Trace("CLAIM finished claimedActs=" + _state.ClaimedActs + " gold=" + player.Gold + " hp=" + player.Creature.CurrentHp + "/" + player.Creature.MaxHp);
-        }
-        catch (Exception ex)
-        {
-            Trace("CLAIM-ERROR " + ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace);
-        }
-        finally
-        {
-            _claimInProgress = false;
-        }
-        await ReturnToMapAsync();
-    }
-
-    private static async Task GrantRoundRewardAsync(Player player, int round)
-    {
-        GrailTrialConfig.ExtraRewardKind extra = GrailTrialConfig.ExtraRewardForRound(round);
-        Trace($"REWARD round={round} baseTier={GrailTrialConfig.BaseRewardRoomType(round)} extra={extra}");
-        await GrantBaseRewardsAsync(player, round);
-        await GrantExtraRewardAsync(player, round, extra);
     }
 
     /// <summary>
@@ -1083,6 +1136,21 @@ public static class GrailTrialManager
             if (room == null && player.Creature.CombatState is CombatState combatState)
             {
                 room = new CombatRoom(combatState);
+            }
+            if (room == null)
+            {
+                // 读档恢复（玩家回到篝火，不在战斗房间）时重新生成本轮奖励：用本轮配置的原版遭遇构造同型 CombatRoom，
+                // 让原版奖励生成 hooks / RewardsSet 按同一类型房间运行（奖励档位仍只由 round 决定）。
+                try
+                {
+                    EncounterModel enc = GrailTrialConfig.GetEncounter(run.Act, round).ToMutable();
+                    room = new CombatRoom(enc, run);
+                    Trace("BASE-ROLL virtual-room round=" + round + " encounter=" + enc.Id.Entry + " roomType=" + room.RoomType);
+                }
+                catch (Exception ex)
+                {
+                    Trace("BASE-ROLL virtual-room-error " + ex.GetType().Name + ": " + ex.Message);
+                }
             }
             if (room == null)
             {
@@ -1797,9 +1865,13 @@ public static class GrailTrialManager
     }
 
     /// <summary>
-    /// 由 ArtoriaCharacter.AfterPreventingDeath 调用（仅当上面的试炼保护成为 preventer 时才会到这里）：
-    /// 执行失败结算——清空待领取奖励、按失败轮次扣除最大生命值（不低于最小值）、当前生命限制并至少 1 点、
-    /// 标记当前篝火已尝试失败（不标记本幕已领取）、返回地图、显示失败提示。不触发普通游戏结束。
+    /// 由 ArtoriaCharacter.AfterPreventingDeath 调用（仅当上面所有正常死亡预防都失败、试炼保护成为 preventer 时才会到这里）：
+    /// 第二阶段把失败结算做成可中断的状态机：
+    ///   确认失败 -> 置「失败处理中」并保存（真正失败 +1 连败、选定失败台词、清空六轮进度）
+    ///   -> 后台 DriveFailureAsync：逐项撤回奖励 -> 扣最大生命（不低于 1）-> 回满至新最大生命值
+    ///   -> 保存最终失败状态（记录当前篝火坐标）-> 返回地图并显示失败台词与惩罚说明。
+    /// 伤害/死亡调用链内不 await 弹窗或房间切换（只做状态切换与保存，随后立即返回），其余放到后台任务。
+    /// 不触发普通游戏结束；失败不增加 ClaimedActs。
     /// </summary>
     public static async Task OnDeathPreventedAsync(Creature? creature)
     {
@@ -1826,6 +1898,10 @@ public static class GrailTrialManager
             {
                 return;
             }
+            if (_state.FailPhase == "processing" || _state.FailPhase == "notice")
+            {
+                return;
+            }
             if (_deathSettled)
             {
                 return;
@@ -1833,12 +1909,12 @@ public static class GrailTrialManager
             _deathSettled = true;
             try
             {
-                int penalty = GrailTrialConfig.MaxHpPenaltyForRound(round);
-                int oldMax = creature.MaxHp;
-                int oldHp = creature.CurrentHp;
-                string failedAt = CoordKey(run);
-
-                // 1) 清空本次挑战的所有待领取奖励（已完成轮次 / 当前轮 / 领奖进度），标记当前篝火已失败（不标记本幕已领取）。
+                // 1) 真正触发试炼失败：连续失败 +1（阿瓦隆等正常复活不会走到这里），并选定失败台词（第 3 轮从前期/后期池随机）
+                _state.ConsecutiveFailures += 1;
+                _state.FailPhase = "processing";
+                _state.FailRound = round;
+                _state.FailLine = PickFailureLine(player, round, _state.ConsecutiveFailures);
+                // 2) 六轮进度清零、本次挑战结束（不增加 ClaimedActs）；奖励记录保留给回滚用
                 _state.Active = false;
                 _state.Claiming = false;
                 _state.Round = 0;
@@ -1847,43 +1923,24 @@ public static class GrailTrialManager
                 _state.ClaimGrantedThrough = 0;
                 _state.CurrentAct = "";
                 _state.ExtraChoices = "";
-                _state.FailedAt = failedAt;
-
-                // 2) 扣除对应最大生命值（一次性，按失败轮次；最低不低于游戏允许的最小值 1）。
-                // 直接 SetMaxHp 而不用 CreatureCmd.LoseMaxHp：后者在“新上限低于当前生命”时会先结算一次伤害；
-                // 此刻玩家生命为 0 且试炼状态已清空，额外伤害会再次进入死亡流程（可能误触普通游戏结束）。
-                int targetMaxHp = Math.Max(GrailTrialConfig.MinMaxHp, oldMax - penalty);
-                try
+                _state.FailedAt = CoordKey(run);
+                // 死亡被阻止后当前生命可能为 0：先临时置 1 让玩家处于存活态（CardPileCmd.Add 等要求 IsDead=false），最终会回满。
+                if (player.Creature.CurrentHp < 1)
                 {
-                    await CreatureCmd.SetMaxHp(creature, targetMaxHp);
+                    try
+                    {
+                        await CreatureCmd.SetCurrentHp(player.Creature, 1m);
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace("FAILED-PRE-HP-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    Trace("SET-MAXHP-ERROR " + ex.GetType().Name + ": " + ex.Message);
-                }
-
-                // 3) 当前生命超过新最大生命值时限制到新最大生命值以内；被击败的玩家至少保留 1 点生命。
-                if (creature.CurrentHp > creature.MaxHp)
-                {
-                    await CreatureCmd.SetCurrentHp(creature, creature.MaxHp);
-                }
-                if (creature.CurrentHp < 1)
-                {
-                    await CreatureCmd.SetCurrentHp(creature, 1m);
-                }
-                if (creature.MaxHp >= 1 && creature.CurrentHp < 1)
-                {
-                    await CreatureCmd.Heal(creature, 1m, false);
-                }
-
-                // 4) 立即落盘（失败状态 + 新最大生命值 + 当前生命值），读档后不能绕过“本篝火已失败”。
+                // 3) 「失败处理中」落盘：读档后凭 failphase=processing 继续回滚，不能绕过回滚开新挑战
                 await SaveAsync();
-                Trace($"FAILED round={round} penalty={penalty} hp={oldHp}->{creature.CurrentHp} max={oldMax}->{creature.MaxHp} failedAt={failedAt} state={_state.Serialize()}");
-
-                // 5)+6) 结束战斗并返回地图流程、显示失败提示：放到后台任务。
-                // 不能在这里 await 弹窗确认或房间切换——当前仍在伤害/死亡调用链内，await 弹窗会让触发致命伤害的
-                // 调用者（真实敌方动作 / artoria hit 等）一直等待；而玩家/测试要等调用返回后才能操作确认弹窗。
-                TaskHelper.RunSafely(FinishFailureAsync(round, penalty));
+                Trace($"FAILED-BEGIN round={round} streak={_state.ConsecutiveFailures} line=[{_state.FailLine}] hp={player.Creature.CurrentHp}/{player.Creature.MaxHp} failedAt={_state.FailedAt}");
+                // 4) 回滚/扣最大生命/回满/提示放后台：不在伤害调用链内 await 弹窗或房间切换
+                _ = TaskHelper.RunSafely(DriveFailureAsync(player));
             }
             finally
             {
@@ -1893,37 +1950,6 @@ public static class GrailTrialManager
         catch (Exception ex)
         {
             Trace("FAILED-ERROR " + ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace);
-        }
-    }
-
-    /// <summary>失败结算的收尾（后台执行）：退出试炼战斗回到地图流程（MapRoom，不推进层数/路线），再显示失败提示。</summary>
-    private static async Task FinishFailureAsync(int round, int penalty)
-    {
-        try
-        {
-            await Task.Yield();
-            try
-            {
-                await RunManager.Instance.EnterRoom(new MapRoom());
-                Trace("FAILED-ROOM entered");
-            }
-            catch (Exception ex)
-            {
-                Trace("FAILED-EXIT-ERROR " + ex.GetType().Name + ": " + ex.Message);
-                try
-                {
-                    RunManager.Instance.Proceed();
-                }
-                catch
-                {
-                }
-            }
-            await ShowNoticeAsync(FailureText(round, penalty));
-            Trace("FAILED-DONE");
-        }
-        catch (Exception ex)
-        {
-            Trace("FINISH-FAILED-ERROR " + ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace);
         }
     }
 }

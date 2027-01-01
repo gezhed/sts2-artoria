@@ -738,7 +738,8 @@
 - 历史版本（2026-12-31 晚，选人/头像替换 + 占位键修正 + Atlas→Spine 验证探针）：`Artoria.dll` 99,840 字节，SHA-256 `6BF0BBDD5BF08BA408C6E17E18ECA1E9809937236730B139D314B2413E34B8FE`（前缀 `6BF0BBDD5BF08BA4`）。新增 `src/Visuals/ArtoriaUiArt.cs`、`src/Testing/SpineAtlasProbe.cs`、`assets/saber/ui/*`（约 6.1 MB）；修改 `ModEntry.cs`、`Testing/ArtoriaConsoleCmd.cs`（`uidump`/`spinetest`）、卡牌与 Power 的 `ArtKey`、遗物的 `IconKey`（占位键修正为原版真实资源名）。`assets` 合计约 38.2 MB（Spine 32.4 MB + UI 6.1 MB）。
 - 历史版本（2026-12-31 深夜，玩家可见文案二次精简）：`Artoria.dll` 101,888 字节，SHA-256 `39B5263809BDA26AAEBAFB8A0F7EB0ADDC23B7E69932B2E11C26F0463ED4A16F`（前缀 `39B5263809BDA26A`）。修改 `src/Cards` 的 10 张卡（`KnightsCounterCard`、`KingsGuardCard`、`InvisibleAirCard`、`StrikeAirCard`、`ManaBurstCard`、`InstinctCard`、`ExcaliburCard`、`KnightsChallengeCard`、`UnmovingCard`、`CounterStanceCard`；`ArtoriaBasicCards.cs` 的打击/防御原文案已符合要求、未改）的 `Localization`/`LevelNote`；8 个 Power（`CounterPower`、`CounterStancePower`、`GlowPower`、`InsightGuardPower`、`KingsGuardPower`、`ManaBurstAuraPower`、`ManaBurstStrengthPower`、`UnmovingPower`）与 3 件遗物（`ExcaliburRelic`、`AvalonRelic`、`FarAvalonRelic`）的 `Localization`；`ArtoriaCharacter.cs` 的角色简介与 `cardsModifierTitle`/`cardsModifierDescription`；`CounterPower` 实现 `IAddDumbVariablesToPowerDescription` 注入 `FullBlockLine`（完全格挡加成说明）；`Testing/ArtoriaConsoleCmd.cs` 新增 DebugOnly `texts` 测试命令。**未改数值、费用、稀有度、强化机制、关键词或战斗逻辑**。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。已同步部署到成品目录、游戏 `mods\Artoria`、独立实例 `ArtoriaStandalone` 与隔离测试实例；**重开游戏后生效**。
 - 历史版本（2026-12-31 深夜，战斗动画修复：攻击靠近目标 + Excalibur 完整演出）：`Artoria.dll` 104,448 字节，SHA-256 `2439030885C942C0CE8485FD1BA5FBF22A5C75E47624D74BE4E3065A406F8851`（前缀 `2439030885C942C0`）。当时仅改表现层（Attack 靠近 Tween、目标记录、NP_actor 17.5s 包络与计时器回待机），**未改伤害/数值/反击/回合逻辑**；其中「宝具纯表现不阻塞流程」「即时反击」「风王++ 仅表现」已被 2027-01-01 当前版本取代（见 3.10）。
-- **当前版本（2027-01-01，战斗机制与动画同步重做）**：`Artoria.dll` **144,384 字节**，SHA-256 `E437D79B08750DF96ADD1E0A8639CA41F7C31D71A74D773F74307D2C88EEFE48`（前缀 `E437D79B08750DF9`，编译时间 2027-01-01 00:55:33）。修改 `src/Anim/ArtoriaAnim.cs`（重写为可等待 Spine 演出驱动、事件/轨道命中、异常兜底与宝具保护）、`src/Anim/ArtoriaAnimator.cs`（去掉反击排队链，只留兜底分支）、`src/Cards/ManaBurstCard.cs`（0 费、无能量收益）、`src/Cards/InvisibleAirCard.cs`（`InvisibleAirPower` 反击模式、`++` 移除消耗、`CounterHits`）、`src/Cards/StrikeAirCard.cs` 与 `src/Cards/ArtoriaBasicCards.cs`（命中时结算，`WithNoAttackerAnim`）、`src/Cards/ExcaliburCard.cs`（异步完整演出、命中时消耗/伤害/生成新牌、最新强化表）、`src/Powers/CounterPower.cs`（请求收集/阶段入口/按敌人组数上限）、`src/Powers/CounterStancePower.cs`、`src/Powers/UnmovingPower.cs`、`src/Powers/KingsGuardPower.cs`、`src/Powers/ManaBurstAuraPower.cs`、`src/Powers/ManaBurstStrengthPower.cs`（生命周期与统一清理）、`src/Patches/ArtoriaDeathPatch.cs`（Prefix 宝具期间吞触发）、`src/Testing/ArtoriaConsoleCmd.cs`（新测试命令与状态输出）；新增 `src/Anim/ArtoriaClips.cs`、`src/Powers/CounterPhase.cs`、`src/Powers/InvisibleAirPower.cs`、`src/Patches/ArtoriaNoblePatch.cs`。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。**已部署**：成品目录、真实游戏 `mods\Artoria`、隔离测试实例与独立实例 `ArtoriaStandalone\game\mods\Artoria` 的 DLL 均为同一 144,384 字节 / `E437D79B08750DF9…`（独立实例以运行中进程 PID 53252 于 01:11:38 启动，加载的即该版本；本次未结束任何用户进程）。真实游戏与独立实例均需重新启动后加载更新。
+- 历史版本（2027-01-01，战斗机制与动画同步重做）：`Artoria.dll` **144,384 字节**，SHA-256 `E437D79B08750DF96ADD1E0A8639CA41F7C31D71A74D773F74307D2C88EEFE48`（前缀 `E437D79B08750DF9`，编译时间 2027-01-01 00:55:33）。修改 `src/Anim/ArtoriaAnim.cs`（重写为可等待 Spine 演出驱动、事件/轨道命中、异常兜底与宝具保护）、`src/Anim/ArtoriaAnimator.cs`（去掉反击排队链，只留兜底分支）、`src/Cards/ManaBurstCard.cs`（0 费、无能量收益）、`src/Cards/InvisibleAirCard.cs`（`InvisibleAirPower` 反击模式、`++` 移除消耗、`CounterHits`）、`src/Cards/StrikeAirCard.cs` 与 `src/Cards/ArtoriaBasicCards.cs`（命中时结算，`WithNoAttackerAnim`）、`src/Cards/ExcaliburCard.cs`（异步完整演出、命中时消耗/伤害/生成新牌、最新强化表）、`src/Powers/CounterPower.cs`（请求收集/阶段入口/按敌人组数上限）、`src/Powers/CounterStancePower.cs`、`src/Powers/UnmovingPower.cs`、`src/Powers/KingsGuardPower.cs`、`src/Powers/ManaBurstAuraPower.cs`、`src/Powers/ManaBurstStrengthPower.cs`（生命周期与统一清理）、`src/Patches/ArtoriaDeathPatch.cs`（Prefix 宝具期间吞触发）、`src/Testing/ArtoriaConsoleCmd.cs`（新测试命令与状态输出）；新增 `src/Anim/ArtoriaClips.cs`、`src/Powers/CounterPhase.cs`、`src/Powers/InvisibleAirPower.cs`、`src/Patches/ArtoriaNoblePatch.cs`。编译 0 错误（仅 1 个非功能性 MSB3539 警告）。**已部署**：成品目录、真实游戏 `mods\Artoria`、隔离测试实例与独立实例 `ArtoriaStandalone\game\mods\Artoria` 的 DLL 均为同一 144,384 字节 / `E437D79B08750DF9…`（独立实例以运行中进程 PID 53252 于 01:11:38 启动，加载的即该版本；本次未结束任何用户进程）。真实游戏与独立实例均需重新启动后加载更新。
+- **当前版本（2027-01-01 晚，圣杯试炼改版第二阶段）**：`Artoria.dll` **381,440 字节**，SHA-256 **620B07570350E1039793BDAE47978F58AE1BB330C5C40BC88FFA683529B7B31D**（`dotnet build src\Artoria.csproj -c Release` 0 错误，仅既有 MSB3539）。新增 `src/Trial/GrailTrialRewards.cs`、`src/Trial/GrailTrialLines.cs`、`src/Patches/GrailTrialLoadPatches.cs`；修改 `src/Trial/GrailTrialManager.cs`、`src/Testing/ArtoriaConsoleCmd.cs`（以及 `ArtoriaCharacter.cs`/`GrailTrialPatches.cs` 注释）。实现即时发奖、独立奖励记录与逐项幂等回滚、失败结算（扣最大生命后回满）、连续失败计数、56 句原台词与 9 类池轮换/`{user}` 替换、UI 文案；详见 3.16 与 6.17。已部署仅隔离测试目录 `D:\\AI\\work\\ArtoriaTests\\isolated\\game\\mods\\Artoria`（哈希核对一致）；真实游戏 Mods / 独立实例 / 真实 settings 未动。
 - 清理确认：日志输出仅剩 `ModEntry.cs` 的加载/初始化失败两处，以及 `ArtoriaAnim.Trace`/`CounterPhase.Trace` 的调试追踪（仅环境变量 `ARTORIA_ANIM_TRACE=1` 时输出 `[ArtoriaAnim][+ms=…]`/`[ArtoriaPhase][+ms=…]` 到 godot.log；正常游玩无该环境变量，零诊断输出）。
 
 ---
@@ -1623,3 +1624,141 @@
   6. 自定义 `EncounterModel` 会被 `ModelDb` 自动注册（`ModelDb.AllAbstractModelSubtypes` 包含 `ReflectionHelper.GetSubtypesInMods<AbstractModel>`），`ModelDb.Encounter<GrailTrialX>()` 可直接获取；复合遭遇以 `slot=null` 生成并避开依赖槽位的怪物（Myte/Exoskeleton/PhantasmalGardener/TwoTailedRat/Ovicopter/Wriggler/Fabricator 等）。
 - 复现：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name <场景名> [-Windowed -Resolution 1600x900] -TimeoutSec 260 -FastMode Fast`；`r6_*` 场景与本轮所有新资产在 `D:\AI\work\ArtoriaTests\`（仓库外，未提交）。
 - 注意：`r5_smoke`、`r5_round1_claim`、`r5_round2_claim`、`r5_round4_claim`、`r5_full6`、`r5_ui_*` 等第五轮场景断言的是旧固定奖励表（等待领取的卡牌/金币/强化/遗物顺序），已被本轮 `r6_*` 场景取代，属于历史记录、不再代表当前规则；可继续复用的旧回归场景是 `r5_fail_*`、`r5_avalon_*`、`r5_save_*`、`r5_relics_personal`。
+
+## 3.16 圣杯试炼改版第二阶段（2027-01-01：即时奖励 / 独立奖励记录与失败回滚 / 完整台词）
+
+> 需求：`D:\AI\work\任务要求.md`《圣杯试炼改版·第二阶段：即时奖励、失败回滚与完整台词》。本阶段只改即时发奖、奖励撤回、失败结算、连续失败计数、台词与 UI 文案；六轮真实战斗、四幕遭遇表、奖励档位（普通/Boss）、额外奖励配置、遗物池规则（ArtoriaRelicPool 优先/合法性过滤）、篝火外观全部保持 3.15 第一阶段不变。3.15.3 旧发放时机、3.15.5 旧限制（HP 留 1、无回滚、无台词）均已被本节取代。
+
+### 3.16.1 即时奖励流程与可恢复状态机
+1. 每轮战斗胜利 → `GrailTrialRoundRewardPatch`（`CombatRoom.OfferRoomEndRewards` Prefix）接管 → `OnRoundWonAsync`：`CompletedRounds = max(CompletedRounds, Round)` 并保存。
+2. `RunRewardFlowAsync`：若本轮尚无奖励记录 → `EnsureRoundRewardsAsync` 生成并记录（原版 `RewardsSet.GenerateWithoutOffering` / `BuildTierRewards` / `RollRarityCardRewardCards` / `BuildRelicCandidates` 全部沿用第一阶段配置与随机规则）→ 保存。
+3. 逐项处理 `pending → granting → granted`：
+   - 金币：`PlayerCmd.GainGold`，记录实际入账（after−before）。
+   - 药水：`PotionCmd.TryToProcure`（药水栏满 → skipped，不替换已有药水），成功记槽位。
+   - 基础/额外卡牌三选一：按候选快照重建并显示原版三选一（可跳过 → skipped）；选中后才把状态置 granting，`CardPileCmd.Add(chosen, Deck)` 成功后 granted，记录牌组索引。
+   - 第 1/2 轮额外 `choice`：原版二选一弹窗（恢复生命 / 强化卡牌）→ 记录 choice 后转为 `heal` 或 `upgrade` 项；强化走原版 `CardSelectCmd.FromDeckForUpgrade`（可取消）→ `CardCmd.Upgrade`（必要时 `UpgradeInternal` 兜底）并记录目标卡快照/强化前等级。
+   - 第 3 轮罕见 / 第 5 轮稀有：同卡牌三选一（`RollRarityCardRewardCards` 配置不变）。
+   - 第 4 轮：单遗物（`BuildRelicCandidates(player,1)[0]` → `RelicCmd.Obtain`，不三选一）+ 删牌（`CardSelectCmd.FromDeckForRemoval` 可取消 → `CardPileCmd.RemoveFromDeck`，保存被删卡完整快照与删除前索引、删后牌组长度）。
+   - 第 6 轮：基础三选一 + 遗物三选一（`PickRelicAsync` → `RelicCmd.Obtain`）。
+4. 本轮所有记录都终结（granted/skipped）后：
+   - 第 1–5 轮：抽本轮胜利台词（前期/中期/临门一脚池），显示 `VictoryDialogText`：「第 X / 6 轮胜利！」+「本轮已获得奖励」清单（来自实际发放记录）+「继续挑战 / 结束试炼，保留奖励」+「台词」。
+     - 继续挑战（`TryCompleteDecision(false)`）：`Round=next` 保存 → 抽开始/挑衅台词并显示 `RoundStartText` 提示（一次确认）→ `LaunchRoundAsync(next)`。
+     - 结束试炼（`TryCompleteDecision(true)`）：`FinishTrialSuccessAsync`：不再发奖、不撤回；`ClaimedActs+=本幕`、清空进行中进度与记录、连败清零 → 保存 → 抽放弃池台词显示 `EndTrialText` 提示（确认）→ 返回地图。已获得的金币/卡/药水/遗物/强化/删牌全部保留。
+   - 第 6 轮：`CompleteTrialSuccessAsync`：全部奖励已发 → `ClaimedActs+=本幕`、清空进度、连败清零、记录清空 → 保存 → 抽全通彩蛋台词显示 `FinalVictoryText`（突出全通与最终遗物三选一已完成）→ 确认后返回地图。不再有「是否领取」的选择。
+   - `RunRewardFlowAsync` 有重入保护（`_rewardFlowRunning` + 已有挂起界面时跳过）；只有记录中无 pending/granting 项才会进入决策，所以「本轮奖励没处理完」不可能进入下一轮。
+- 中断与幂等：每个需要交互的步骤在选择完成时保存；每个发放动作前先置 granting 并保存（若此时崩溃，读档时资源尚未变，重放一次）；发放成功立即在内存置 granted（其后任何自动保存都一致）并保存。已终结项后续流程一律跳过 → 不重复发奖/不重复扣。
+- 读档恢复：`src/Patches/GrailTrialLoadPatches.cs`（Harmony Postfix on `NGame.LoadRun`）在真实读档进入游戏后（等 LoadRun 完成 + 200ms）调用 `TryResumeAfterLoadAsync`：
+  - `failphase=processing` → `DriveFailureAsync` 续做回滚/扣血/回满/提示；
+  - `failphase=notice` → 重新显示失败提示并等待确认；
+  - `Active 且 CompletedRounds>=Round` → `RunRewardFlowAsync` 续做发奖/重新显示选牌或决策（读档后回到篝火也一样）；
+  - `Active 且 CompletedRounds<Round`（本轮战斗未胜利）→ 保持既有行为：玩家在篝火点「圣杯试炼」重新进入本轮战斗（`ResumeActiveChallengeAsync`）；若本轮已胜利则点击后进入奖励流程。
+- `IsRestSiteOptionEnabled` 在 `failphase=processing/notice` 时一律 false：回滚/失败提示未结束前任何篝火都不能开新挑战，不能绕过回滚。
+
+### 3.16.2 独立奖励记录（Run 级扩展存档）
+- 新增 `src/Trial/GrailTrialRewards.cs`（`GrailTrialManager` partial），`TrialRewardRecord` 每轮每项一条：`Id`（稳定奖励 ID：`c{挑战序号}-r{轮}-{kind}-{序号}`）、`Round`、`Kind`（gold/potion/card/relic/upgrade/remove/heal/choice）、`Source`（base/extra）、`Status`（pending→granting→granted；回滚 granting→revoking→revoked；skipped=玩家取消/未获得；consumed=已使用或已不持有的不可撤回边界）、`Choice`、`ModelKey`（卡牌/遗物/药水完整 ModelId 字符串）与 `ModelId`（Entry）、`Amount`、`Index`（定位：Deck 索引 / 遗物索引 / 药水槽位）、`BeforeLevel`、`PickedIndex`、`Candidates`（卡牌为 `SerializableCard` 的完整快照 JSON；遗物为 ModelId 列表）、`TargetJson`（强化前/删除时的完整 `SerializableCard` 快照）、`DeckCountAfter`、`LinkedRemoveId`、`ActualRevoked`、`Summary`、`Detail`。
+- 状态字段（`GrailTrialState`，`grail_trial_state_v1` 字符串 `v=2`）：新增 `challenge`、`streak`、`failphase`、`failround`、`failline`、`rewards`（Base64Url(JSON List<TrialRewardRecord>)）、`lines`（Base64Url(JSON 台词轮换队列)）、`lastvictory/laststart/lastend/lastfinal/lastfailtext`（Base64Url，调试/测试核对用）；`extras`（ExtraChoices）只保留作旧档兼容/历史信息。旧 `v=1` 读取时将旧 `claiming/target/granted` 置 0（不沿用第一阶段旧领奖状态），保留 ClaimedActs/FailedAt。
+- 定位一致性：`GetSave`（每次存档，包括游戏自动保存）与 `SaveAsync` 保存前都会 `RefreshRewardLocators`：进程内优先按对象引用刷新索引；读档后按存档索引 + Id 指纹解析一次并缓存引用。**删除卡牌时**在删除当下按对象引用确认同一张卡上的其它记录（如「先强化、后删除同一张卡」），把其 ID 写入这些记录的 `LinkedRemoveId`；回滚恢复该卡后只按 `LinkedRemoveId` 重新关联恢复出的新实例——不使用会因删牌左移而漂移的 Deck 索引（见 6.17 修复记录）。
+- 读档恢复以记录状态驱动：`pending/granting` 项才会发放；`granted/revoking` 项才会回滚；`revoked/consumed/skipped` 不再处理。
+
+### 3.16.3 各类奖励撤回规则与边界
+| 奖励 | 发放记录 | 失败撤回（`RevokeAllRewardsAsync` 逆序逐项、每项前 revoking 落盘、后置终态落盘） | 边界/说明 |
+|---|---|---|
+| 金币 | 记录实际入账 `Amount` | `PlayerCmd.LoseGold(Amount, Lost)` 扣到 0 为止；`ActualRevoked` 记录实扣 | 不恢复试炼前金币快照；已花掉的部分无法区分，最多扣到 0（r7_gold_spend_fail：116→消费 20→96→撤 17→79，不是 99） |
+| 卡牌 | 记录牌组索引、所选卡 Id；发放时 `CardPileCmd.Add(chosen, Deck)` | 只移除本次试炼添加的那个实例：先查进程内引用，读档后按索引+Id 定位；若在 Deck → `CardPileCmd.RemoveFromDeck`，并遍历全部战斗牌堆移除同一实例/`CloneOf`/`DupeOf` 克隆（`RemoveFromCombat`） | 同名卡按实例区分，不误删原有同名（r7_samecard_fail：原有 UNMOVING 保留）；找不到 → consumed 不计为撤回 |
+| 药水 | 记录药水 ModelId 与发放槽位 | 仅当记录的槽位仍是同一 ModelId 药水（或进程内引用命中）→ `PotionCmd.Discard(potion)`；否则 consumed | 已使用/已丢弃不逆转其效果、不误删其它槽位药水；原有 STRENGTH_POTION 保留（r7_rollback_multi） |
+| 遗物 | 记录获得实例的遗物索引+Id | `RelicCmd.Remove(relic)`（原版移除接口）只移除本次试炼获得的实例 | 不按 Id 删除原有同类；已触发的效果不逆转（r7_relic_existing_fail：原有 AVALON 保留，试炼 FAR_AVALON 撤回） |
+| 强化 | 记录目标卡完整快照（强化前等级 BeforeLevel）与索引 | 找到原实例（读档后按索引+Id+等级指纹）；`CurrentUpgradeLevel > BeforeLevel` 时 `DowngradeInternal(1)` 只降一级 | 不整体回滚到试炼开始状态；后续正常效果多升的等级保留；被删后恢复的同一张卡经 `LinkedRemoveId` 重关联再撤销（r7_rollback_multi：STRIKE 1→0） |
+| 删牌 | 删除时保存被删卡完整 `SerializableCard`（Id/强化等级/附魔/SavedProperties/FloorAddedToDeck）、删除前索引、删后牌组长度 | `RunState.LoadCard(saved, player)` 重建（不是按 Id 造默认卡）→ `CardPileCmd.Add(restored, Deck)` → 恢复原 `FloorAddedToDeck`；成功置 revoked 并记录 index | 防重复生成：恢复前若 deck.Count==DeckCountAfter+1 且末尾卡指纹（忽略 FloorAddedToDeck）匹配快照 → 视为已恢复直接 revoked；或 `LinkedRemoveId` 的后续记录会重关联 |
+| 回血 | 记录实际回血量 | 不单独撤销；标 revoked 注明由失败后回满覆盖 | 不恢复 HP 快照、不撤销正常战斗/其它来源 HP 变化 |
+- 回滚进行时仍保持玩家存活态（`OnDeathPreventedAsync` 若 HP<1 先临时 `SetCurrentHp(1)`，否则 `CardPileCmd.Add` 的 `creature.IsDead` 检查会拒绝恢复删牌）；最终回满至新最大生命。回滚逐项异常捕获并记 `REVOKE-ERROR`，有任一记录仍 granted/revoking 时 `DriveFailureAsync` 停在此处保存，不进入扣血——读档后可继续，绝不留下半套而结束失败结算。
+
+### 3.16.4 失败结算顺序、数值与生命
+- `OnDeathPreventedAsync`（只在 `GrailTrialDeathGuardPatch` 先跑完原版 `ShouldDie`/`ShouldDieLate` 全部监听、仍无法阻止且试炼保护成为 preventer 时被调用；阿瓦隆等正常 preventer 走原版 `AfterPreventingDeath`，不会进来）：
+  1. `ConsecutiveFailures += 1`（真正失败才加；阿瓦隆合法复活不加）；`FailPhase=processing`、`FailRound=round`、选定失败台词 `FailLine`；
+  2. `Active=false`、`Claiming=false`、`Round/CompletedRounds/ClaimTarget/ClaimGrantedThrough=0`、`CurrentAct=""`、`ExtraChoices=""`、`FailedAt=CoordKey(run)`（不增加 ClaimedActs）；
+  3. 保存「失败处理中」；后台 `DriveFailureAsync`（不在伤害/死亡调用链内 await 弹窗/切换房间/回滚）。
+- `DriveFailureAsync`：等 ~120ms → 逐项撤回（3.16.3）→ 扣最大生命 `SetMaxHp(max(1, oldMax−penalty))`（沿用 `SetMaxHp`/`SetCurrentHp`，**不用** `CreatureCmd.LoseMaxHp`）→ `SetCurrentHp(creature, MaxHp)` 回满（不足时 `Heal` 兜底）→ 清空进度/记录并保存最终失败状态（`FailPhase=notice`、`FailedAt`、`Round=0…`）→ `EnterRoom(new MapRoom())` 返回地图 → 显示失败提示。
+- 扣血表沿用：第 1..6 轮 3/5/7/10/13/16（`GrailTrialConfig.MaxHpPenaltyByRound` 未改）；最大生命最低 1。实测：R1 80→77 hp 77/77；R2 80→75 hp 75/75；R3 80→73 hp 73/73；R4 80→70 hp 70/70；R5 80→67 hp 67/67；R6 80→64 hp 64/64。`hasRunEnded=0`/`inProgress=1`，不触发普通游戏结束。
+- 失败提示 `FailureText(round, penalty, maxHpAfter)`：「圣杯试炼失败。本次试炼获得的奖励已撤回；最大生命值 -{penalty}（当前上限 {maxHp}），当前生命已恢复至 {maxHp}/{maxHp}。」+ 失败台词（`{user}` 已替换）。确认提示（`artoria trial ok`）后 `FailPhase=done` 并保存。
+- 失败后：本次六轮进度清零、本次已发奖励全部回滚、`FailedAt` 记当前篝火（同 coord 不可再开；换 coord 可重新挑战）、不增加 ClaimedActs；`failphase=processing/notice` 时所有篝火都禁用选项，读档必须先续做回滚。
+- 阿瓦隆优先：`GrailTrialDeathGuardPatch` 顺序保持原版遍历；阿瓦隆能量≥2 时正常复活 → 试炼不失败、不回滚、不扣最大生命、不增加连败、试炼继续（r7_avalon_priority：复活后 trial active=1 round=2 completed=1，奖励保留 gold 116/deck 11/max 80，后续 R2 正常领奖）；能量 1 时不能复活 → 试炼失败（r7_avalon_noenergy_fail）。
+
+### 3.16.5 连续失败计数与完整台词
+- `ConsecutiveFailures` 为 Run 级（存 `streak=`，读档保留）：真正触发试炼失败 +1；正常复活不加；成功「结束试炼」（第1~5轮）或第六轮全通后重置为 0；只用于选择失败台词。
+- 新 `src/Trial/GrailTrialLines.cs`：9 类原句池（共 56 句），逐字照抄任务要求第六节（不润色；保留「你不过是生在没有我的时代的凡夫」句末无标点、「绝对的强者，由此而生的孤独，教会你爱的是——」破折号、「杂口杂口～」、「‘我全都要’」等特殊写法）：
+  - `early_win` 7 条（第 1~2 轮胜利决策）；`mid_win` 9 条（第 3~4 轮）；`final_win` 9 条（第 5 轮，含「会赢的！」）；
+  - `fail_early` 7 条（第 1~2 轮失败）；`fail_late` 7 条（第 4~6 轮失败）；`fail_streak` 5 条（连续失败 ≥2 时优先）；第 3 轮失败从 fail_early/fail_late 随机选一个池再抽；
+  - `start_taunt` 2 条（开始挑战与进入下一轮前的提示）；`abandon` 6 条（玩家选「结束试炼，保留奖励」）；`all_clear` 4 条（第六轮全通）。
+- 随机与轮换：每类一个持久化 `LineBag { Remaining, Last }`（`lines=` 字段）；队列非空时依次取；空时 Fisher-Yates 洗牌（独立 `Random.Shared`，不消耗游戏 RNG）；池长>1 时保证新一轮首句不与上次相同。→ 随机抽取、同一分类内轮换、避免连续重复，跨读档保持。实测 r7_lines：early_win 7 条抽完无重复后再洗牌；final_win 9 条全出现（含「会赢的！」）；roundtrip / 落盘读回后 `remaining/last` 完全一致。
+- `{user}` 替换：`PlatformUtil.GetPlayerNameRaw(RunManager.Instance.NetService.Platform, player.NetId)`（不是角色名）；空白/异常时回退「御主」；`ResolveUser` 仅替换 `{user}` 占位（「{user}大人」→「Test Host大人」无多余空格）。实测 player 名 Test Host：「我打Test Host，真的假的？」「连一刻都没有为Test Host的死感到悲伤，接下来登场的是…」「很抱歉没让Test Host大人使用全力」「Test Host，希望你喜欢你这几轮以来的全部戏份」。
+- 台词只出现在弹窗/结算提示：胜利决策弹窗（本轮胜利池）、开始/轮次前提示（start_taunt）、结束提示（abandon）、全通提示（all_clear）、失败提示（失败池/连续失败池）；规则描述不含台词。不同场景池严格区分：失败台词不进胜利弹窗、全通彩蛋不进主动结束（见校验脚本断言）。
+- 台词状态也随 `lines` 持久化，便于「连续失败计数和台词选择状态能正确保存」。
+
+### 3.16.6 UI 文案（`EnsureLoc` 运行时注入，不改全局表）
+- `OPTION_GRAIL_TRIAL.description`：「六轮连续挑战。每轮胜利后立即获得本轮奖励；全部奖励处理完后可继续挑战，或结束试炼并保留已得奖励。失败将撤回本次试炼获得的奖励并扣除最大生命值。」
+- `OPTION_GRAIL_TRIAL.descriptionDisabled`：「本次篝火已无法进行圣杯试炼（本处已失败，或上一场失败仍在结算中）。」
+- `GRAIL_TRIAL_CLAIM`：由「放弃挑战，领取奖励」改为 **「结束试炼，保留奖励」**（仍是 `NGenericPopup` 的 yes 按钮；`GRAIL_TRIAL_CONTINUE`「继续挑战」= no 按钮）。
+- `VictoryText(round)`：「第 X / 6 轮胜利！」+「本轮已获得奖励：」逐条列出实际发放 Summary（金币数/药水名/卡牌名/遗物名/强化/删牌/恢复生命实际值）；下一轮说明「继续挑战：下一轮的敌人正等着你。结束试炼，保留奖励：已获得的全部奖励归你，本次挑战结束。」`VictoryDialogText` 再附本轮台词。
+- `FinalVictoryText()`：「圣杯试炼完成！六轮全过！你已通过全部六轮考验，包括最终遗物三选一在内的全部奖励均已领取。」+ 全通彩蛋台词。
+- `FailureText(round, penalty, maxHpAfter)` 见 3.16.4。
+- `EndTrialText`：「试炼结束。你选择结束挑战，已经获得的全部奖励均已保留。」+ 放弃台词；`RoundStartText`：「圣杯试炼 · 第 N / 6 轮即将开始。」+ 挑衅台词；开始提示带开始台词。
+- 清除玩家可见的「累计待领取奖励」「放弃并领取奖励」「未领取」等旧文案（`RewardsSummary` 改为已发放摘要；调试 `state` 用 `gotRewards=` 替代 `pendingRewards=`）。
+
+### 3.16.7 文件与构建
+- 新增：`src/Trial/GrailTrialRewards.cs`（记录模型/编码/定位刷新/奖励生成/发放/回滚/失败驱动/读档恢复/调试辅助）、`src/Trial/GrailTrialLines.cs`（9 类台词池与轮换、{user} 替换）、`src/Patches/GrailTrialLoadPatches.cs`（`NGame.LoadRun` Postfix → `AfterGameLoadRunAsync`）。
+- 修改：`src/Trial/GrailTrialManager.cs`（partial；`GrailTrialState` 新字段与 `v=2` 序列化/旧档兼容；`EnsureLoc` 文案；`IsRestSiteOptionEnabled` 失败处理中禁用；`AskContinueOrClaimAsync` 文本用 `VictoryDialogText`；`OnOptionSelectedAsync` 新挑战初始化 challenge/streak/台词、开始提示；`ResumeActiveChallengeAsync` 已胜利则进入奖励流程；`OnRoundWonAsync` 记录进度后即 `RunRewardFlowAsync`；删除旧 `ClaimRewardsAsync`/`GrantRoundRewardAsync` 统一发奖入口；`ResumePendingClaimAsync` 改为新恢复驱动；`RollBaseRewardsAsync` 读档回篝火时用本轮遭遇构造虚拟 CombatRoom；`OnDeathPreventedAsync` 改为「失败处理中」状态机并后台驱动，删除旧 `FinishFailureAsync`；`GetSave`/`SaveAsync` 前刷新定位、`EnsureBound/SetSave/DebugRebind` 清运行时缓存；`CleanupPopup` 先清模态再释放；类注释更新）。
+- 修改：`src/Testing/ArtoriaConsoleCmd.cs`（`state` 新字段 `potions/streak/challenge/failPhase/failRound/failLine/lastVictoryLine/lastStartLine/lastEndLine/lastFinalLine/gotRewards/rewards`；新命令 `lines`、`preview <cat>`、`rewards`、`setstreak <n>`、`recover`、`dumpsave <path>`、`loadfile <path>`、`loadsave`、`addcard <Entry>`、`addrelic <Entry>`、`addpotion <Entry>`、`discardpotion <slot>`、`debugfailstop`、`debugrevokeone`、`spendgold <n>`）；`src/Character/ArtoriaCharacter.cs` 与 `src/Patches/GrailTrialPatches.cs` 仅注释更新。
+- 未改：`GrailTrialConfig.cs`（惩罚表/档位/每轮额外奖励/四幕遭遇表）、`GrailTrialCompositeEncounters.cs`、`GrailTrialAppearance.cs`、`GrailTrialRestSiteOption.cs`、`ArtoriaRelicPool.cs`、`AvalonRelic.cs`/`FarAvalonRelic.cs`、所有卡牌/Power/动画/语音；`GrailTrialDeathGuardPatch`/`GrailTrialDeathPreventedPatch` 优先级逻辑未改；`ArtoriaCharacter.AfterPreventingDeath` 调用入口未改。旧发放辅助方法（`GrantBaseRewardsAsync`/`GrantExtraRewardAsync` 等）保留为未调用历史实现（不影响流程）。
+- 最终构建：`dotnet build src\Artoria.csproj -c Release` **0 错误**（仅既有 MSB3539）；`Artoria.dll` **381,440 字节**，SHA-256 **620B07570350E1039793BDAE47978F58AE1BB330C5C40BC88FFA683529B7B31D**。部署范围仅隔离测试目录 `D:\AI\work\ArtoriaTests\isolated\game\mods\Artoria`（run 脚本自动同步，哈希核对；未改真实游戏 Mods、独立实例、真实 settings/存档）。
+
+### 3.16.8 已知限制与需人工验收
+- **金币**：只能撤回本次试炼实际入账的数额；若玩家在试炼期间花掉了部分金币，无法精确区分哪一部分是试炼所得，采用 `PlayerCmd.LoseGold` 扣到 0 为止的保守处理，不恢复试炼前金币快照、不影响其它来源入账。报告输出实际撤回数（`ActualRevoked`）。
+- **药水**：已使用/已丢弃的那瓶只标记 `consumed` 并说明，不逆转已产生的战斗效果、不补发；槽位与 ModelId 相同才视为同一瓶，不误删其它药水。
+- **遗物/卡牌/强化的不可逆副作用**：遗物已触发的效果（如一局内的能量/护盾触发）、卡牌已用于战斗的效果不逆转；只撤回本次试炼添加/修改的对象。遗物通过 `RelicCmd.Remove` 移除（原版 AfterRemoved 钩子照常触发）。回血不单独撤销。
+- **删牌恢复的 `FloorAddedToDeck`**：`CardPileCmd.Add` 会写成当前层，恢复后手动还原为快照原值（保留完整状态）；若该字段影响运行历史显示，属既有原版行为。
+- **旧存档兼容**：第一阶段 `v=1` 的进行中状态在读取时会清掉旧 `claiming/target/granted`（不沿用旧领奖流水）；`ExtraChoices` 仅保留作历史信息；没有为第一阶段「正在领奖中途」的极端存档做流水迁移（第一阶段实际发奖是同一时刻连续完成、中途退出需 `resumeclaim`，正常游玩遇不到）。
+- **读档恢复验证方式**：本机 ScenarioRunner 无法在进程内触发完整「主菜单继续」流程，且隔离实例使用 AppID 480 时新进程启动的云同步会删除云端不存在的本地 `current_run.save`；因此恢复逻辑用 `artoria trial recover`（真实 `RunManager.ToSave → RunState.FromSerializable` 往返 + 清运行时挂起界面/引用缓存后走同一 `TryResumeAfterLoadAsync`）验证；跨进程读档用 `saveprobe` 真实写盘后同进程 `loadsave` 读盘 + `dumpsave` 写完整存档 JSON 后**新进程** `loadfile`（游戏自己的 `JsonSerializationUtility` → `RunState.FromSerializable`）验证扩展存档恢复。`NGame.LoadRun` Postfix 真实路径需人工以真实存档「继续」验证一次。
+- **无窗口 UI 验证**：本轮所有场景为 headless（测试选择器 + `NGenericPopup`/原版弹窗由 `pick/extra/continue/claim/ok` 驱动）；真实画面（新胜利弹窗文案/结束保留提示/失败惩罚提示/全通提示/台词显示、原版选牌/遗物三选一的真实点击、读档自动恢复后的界面）未做大范围窗口截图；仅验证逻辑与文本。
+- 前三轮/第一阶段已知限制（UI 外观、多端、Boss 进度跳过、复合遭遇 RoomType=Elite、药水奖励跳过满栏、第 4 轮单遗物非三选一、美术占位、多人未测等）仍然适用（见 3.15.5 与第七节）。
+- 需人工验收：真实以阿尔托莉雅新档完整跑一轮（六轮即时奖励 → 主动结束/全通）；在各轮失败看回滚后的牌组/遗物/药水/金币/HP；阿瓦隆复活与没有能量时失败；真实退出重进「继续」后的恢复（选牌界面/决策弹窗中途退出、失败回滚中途退出）；真实画面核对所有新文案与台词；连续两次失败看连续失败台词；真实玩家的 `{user}` 显示（Steam 名，回退「御主」）。
+
+
+## 6.17 第二阶段测试记录（圣杯试炼改版第二阶段，2027-01-01）
+> 最终构建 `Artoria.dll` **381,440 字节**，SHA-256 **620B07570350E1039793BDAE47978F58AE1BB330C5C40BC88FFA683529B7B31D**；`dotnet build src\Artoria.csproj -c Release` 0 错误（仅既有 MSB3539）。场景 `D:\AI\work\ArtoriaTests\r7_*.txt`（24 个，另有自动校验报告 `r7_verify_report.txt`）；日志同名 `.log` 与归档 `.godot.log`；`r7_verify.ps1` / `r7_verify_report.txt` 为自动断言脚本与输出。全部为 headless，`Scenario completed successfully` + `ERROR/Exception lines: 0`（下列标注的初测失败均已修复并在修复后复跑通过）。
+
+| 场景 | 耗时 | 关键结果 |
+|---|---|---|
+| `r7_smoke` | 37s | R1 胜利后立即 gold 99→116、deck 10→11（UNMOVING）、`pick 0`→`extra heal`→才 `pending=decision`；continue 后 `CONTINUE next=2`；`lastStartLine` 每轮轮换 |
+| `r7_full6` | 124s | 六轮六遭遇（FLYCONID_NORMAL→OVERGROWTH_CRAWLERS→R3→R4→R5→THE_KIN_BOSS）；R1 金17+卡+强化 STRIKE 0→1；R2 金20+卡+回血；R3 金100+药水 GIGANTIFICATION+两张卡（基础+额外罕见）；R4 金100+药水 BLESSING_OF_THE_FORGE+卡+遗物 AVALON+删 STRIKE；R5 金100+药水 BLOCK_POTION+两张 Rare；R6 金100+卡+遗物三选一→FAR_AVALON；`FINAL-PASS claimedActs=[OVERGROWTH] line=[六轮全过，算你狠。]`；最终 gold 536、deck 17、upgraded 1、relics[BURNING_BLOOD,AVALON,FAR_AVALON]、potions 3 瓶、canOffer=0/enabled=0 |
+| `r7_heal_r1` | 36s | 先 `hit 12 0 1` 掉血至 74/80；R1 即时发奖后 `extra heal` → `REWARD heal granted hp=74->80 amount=24.0`（实际 +6，上限封顶）；`claim` 结束保留：claimedActs=[OVERGROWTH]、gold 116、deck 11、pending=none、canOffer=0 |
+| `r7_end_r1` | 36s | R1 领奖完成后选「结束试炼，保留奖励」：`TRIAL-END round=1 claimedActs=[OVERGROWTH] line=[行吧，总比全输光强。]`；最终 active=0、gold 116、deck 11、pending=none、enabled=0；没有第二次发奖 |
+| `r7_end_r3` | 71s | 连续 3 轮领奖后在第 3 轮选结束：`TRIAL-END round=3 ... line=[行吧，总比全输光强。]`；保留 gold 236、deck 14、药水 GIGANTIFICATION；claimedActs=[OVERGROWTH]；canOffer=0 |
+| `r7_fail_r2` | 44s | R1 领奖后进入 R2 真实致命伤害：`FAILED-BEGIN round=2 streak=1 line=[很抱歉没让{user}大人使用全力] hp=1/80` → `REVOKE card ... deckCount=10`、`REVOKE gold 17 → gold=99` → `FAILED round=2 penalty=5 hp=1->75/75 max=80->75`；失败提示「…最大生命值 -5（当前上限 75），当前生命已恢复至 75/75。…『很抱歉没让Test Host大人使用全力』」；ok→done；同 coord `enabled=0`、换 coord 4,4 `enabled=1`；`hasRunEnded=0` |
+| `r7_fail_r1_streak` | 35s | 第 1 轮失败：80→77、hp 77/77、streak=1、failLine 来自 fail_early（「没事，反正本来也没攒下什么东西。」）；换 coord 新挑战 challenge=2（保留 streak=1）再失败：streak=2、failLine 来自 fail_streak（「别硬撑了，真不行就歇会儿再战。」）、max 77→74、hp 74/74（惩罚按失败轮次不累加） |
+| `r7_fail_r3` | 65s | R1（强化+卡）、R2（卡+回血）后 R3 失败：回滚两轮卡各 1 张 deck 12→10、金币 17/20→99、强化 STRIKE 1→0、回血不单独撤；`FAILED round=3 penalty=7 hp=1->73/73 max=80->73 streak=1`；failLine「第一二轮都能翻车，我是真没绷住。」（第 3 轮取 fail_early 池，允许） |
+| `r7_fail_r4` | 82s | R1–R3 领奖后 R4 失败：回滚 3 张卡、R3 药水 GIGANTIFICATION 撤回、强化 1→0、金币 17+20+100 逐项撤回→99；`FAILED round=4 penalty=10 hp=1->70/70`；failLine「刚才不是挺顺的吗？怎么这就全没了？」（fail_late）；deck 10/upgraded 0 |
+| `r7_rollback_multi` | 107s | **综合回滚**：原始药水 STRENGTH 进槽 0；R1 强化 STRIKE:0→1（index 0）；R3 药水 GIGANTIFICATION 进槽 1（R4 前 `discardpotion 1` 丢弃，已使用）；R4 单遗物 AVALON、删牌 `pick 0` 删掉同一张 STRIKE:1（`linked=[c1-r1-extra-choice-2]`）；R5 设 Avalon 能量 1 后致命：逆序处理 → 恢复删牌（STRIKE lvl=1 → restoredIndex=14）→ `REVOKE relink upgrade -> restoredIndex=14` → 撤销强化 STRIKE 1→0、撤回遗物 AVALON、撤回 R4 卡、R4 药水 BLESSING（剩原有 STRENGTH）、金币 100；R3 两张卡/药水 consumed（已丢）/金币 100；R2 卡/金币 20；R1 强化（level=1→0）/卡/金币 17；`FAILED round=5 penalty=13 hp=1->67/67`；最终 gold 99、deck 10（全 STRIKE/DEFEND/BASH，upgraded 0）、relics[BURNING_BLOOD]、potions[STRENGTH_POTION]、streak 1、failLine fail_late |
+| `r7_fail_r6` | 121s | 第 6 轮失败（R4 奖励 AVALON 先设能量 1）：`linked=[]`（R1 强化的是 index1 的第二张 STRIKE，与 R4 删除的 index0 不同卡）→ 撤回 R5 两卡+药水+金100；R4 恢复删 STRIKE:0、撤 AVALON、卡、药水 BLESSING、金100；R3 两卡+药水+金100；R2 卡+金20；R1 强化对原强化卡 `level=1->0`、卡、金17；`FAILED round=6 penalty=16 hp=1->64/64`；最终 gold 99、deck 10、upgraded 0、relics[BURNING_BLOOD]、potions[]、failLine fail_late（「辛苦半天，结果全给空气打工了。」）。本场景日志还出现第 5 轮决策台词「会赢的！」 |
+| `r7_samecard_fail` | 45s | 试炼前 `addcard ARTORIA-UNMOVING_CARD`（原有 1 张）→ deck 11→领奖 deck 12（两张同名）→ R2 失败只撤奖励那张 → deck 11、仍含原有 1 张 UNMOVING、gold 99、hp 75/75 |
+| `r7_gold_spend_fail` | 44s | R1 后 gold 116；R2 开始 `spendgold 20` → 96；失败回滚只扣 17 → **79**（不是快照 99/116）；hp 75/75、deck 10 |
+| `r7_relic_existing_fail` | 101s | 试炼前 `addrelic ARTORIA-AVALON_RELIC`（原有）；R4 个人池候选改为 FAR_AVALON 并即时获得（owned 3 件）；R5 设 Avalon 能量 1 后失败：`REVOKE relic ... removed=ARTORIA-FAR_AVALON_RELIC owned=[BURNING_BLOOD, ARTORIA-AVALON_RELIC]`（原有 Avalon 保留）；gold 99、hp 67/67；deck 10/upgraded 0 |
+| `r7_avalon_priority` | 53s | 持有 AVALON（能量 3）进入试炼；R1 领奖后 R2 真实 `hit 999` → 阿瓦隆正常复活（`ARTORIA_AVALON revived=True`；trial 不失败：`active=1 round=2 completed=1 streak=0 failPhase=[]`，奖励保留 gold 116/deck 11/max 80）；随后 `win` 完成 R2 → 即时发卡 COUNTER_STANCE（deck 12）→ `extra heal hp=26->50/80` → `pending=decision`；gold 136、streak 0 |
+| `r7_avalon_noenergy_fail` | 27s | `avalon set 1` 后 R1 致命伤无法复活 → 试炼失败：80→77、hp 77/77、streak=1、FAILED line fail_early（「没事，反正本来也没攒下什么东西。」）；阿瓦隆未触发复活 |
+| `r7_recover_cardpick` | 41s | 胜利后 `pending=cardpick` 时 `saveprobe` 写盘 → `recover`（往返 equal=1，清运行时挂起）→ 恢复后再次 `pending=cardpick`（记录 gold granted/卡 pending）→ `pick 0` → 重新发卡（deck 11，不重复）→ `extra heal` → `claim` → 结束保留 gold 116/deck 11 |
+| `r7_recover_decision` | 42s | 奖励全部发放后等待决策时 `saveprobe` → `recover`（equal=1）→ 再次显示 `pending=decision`，gold 116/deck 11 未重复发；`continue` → 开场提示 → `ok` → R2 战斗（round=2 completed=1，OVERGROWTH_CRAWLERS） |
+| `r7_recover_rollback` | 46s | 失败处理后停止（`debugfailstop`，failphase=processing、记录仍 granted）→ `recover` → `DriveFailureAsync` 续做：撤卡/金、扣 max 80→75、回满 75/75、`pending=notice`、failPhase=notice→ok→done；最终 gold 99/deck 10/hp 75/75/claimedActs=[]/failedHere=1/enabled=0 |
+| `r7_recover_partial` | 50s | 失败处理后只撤回 1 项（heal→revoked）后停住 → `recover` 续做余下卡/金撤回、扣血、回满；最终 gold 99/deck 10/hp 75/75/failPhase=done（无重复撤回） |
+| `r7_streak_roundtrip` | 30s | 一次失败后 `roundtrip equal=1`（含 streak=1、failLine、lines 状态）；`lines` 在往返前后一致（fail_early:last=1,remaining=0,3,6,2,4,5；start_taunt:last=1,remaining=0）；`saveprobe` 写盘后同进程 `loadsave` 读回 `active=0 round=0 streak=1 failPhase=done failRound=1` |
+| `r7_save_probe` | 36s | 本轮奖励发完等待决策时 `saveprobe`（真实 `SaveManager.SaveRun`，`grail_trial_state_v1` 写入隔离实例 current_run.save）；同进程 `loadsave` 读回 `active=1 round=1 completed=1 streak=0 rewards=[c1-r1-gold-0 gold granted… / c1-r1-card-1 card granted model=ARTORIA-UNMOVING_CARD idx=10 … / c1-r1-extra-choice-2 heal granted …]`；`dumpsave` 写 46,812 字节 JSON（hasState=1）到 `ArtoriaTests\r7_saved_run.json` |
+| `r7_save_load`（新进程） | 17s | 新进程 `loadfile r7_saved_run.json` → `ARTORIA_TRIAL_LOADFILE ok active=1 round=1 completed=1 … rewards=[3 项与 r7_save_probe 完全一致]`（跨进程扩展存档恢复） |
+| `r7_lines` | 17s | 各池计数：early_win7/mid_win9/final_win9/fail_early7/fail_late7/fail_streak5/start_taunt2/abandon6/all_clear4（共 56 句，与任务要求逐条一致）；preview：early_win 7 条一轮无重复→第 8 次开启新轮且不与上次相同；final_win 9 条全出现（含「会赢的！」）；`{user}` 替换为 Test Host：`我打Test Host，真的假的？`、`连一刻都没有为Test Host的死感到悲伤，接下来登场的是…`、`很抱歉没让Test Host大人使用全力`、`Test Host，希望你喜欢你这几轮以来的全部戏份`；resolved 无 `{user}` 残留；轮换后 failed lines 状态保留 |
+- 已发现并修复的坑：
+  1. **删牌恢复后的重关联不能用索引**：第一版 `RelinkRecordsToRestoredCard` 用「同 Id + 删除后刷新过的 Deck 索引」判断同一张卡——当 R1 强化了 index1 的第二张 STRIKE、R4 删除 index0 的第一张 STRIKE 时，删除使升级记录索引左移成 0，与 `deletedIndex` 相等 → 误把强化记录关联到恢复出的另一张卡，撤销强化作用在恢复卡（0→0），真正的强化卡仍为 1（`r7_fail_r6` 初测 `upgradedCount=1` 抓出）。修复：删牌当下按对象引用确认同一张卡上的记录，写入持久字段 `LinkedRemoveId`；恢复时只按 `LinkedRemoveId == remove.Id` 重关联。修复后复跑：`r7_rollback_multi` `linked=[c1-r1-extra-choice-2]`、relink→upgrade 1→0；`r7_fail_r6` `linked=[]`、原强化卡 1→0、恢复的 STRIKE:0 保留，最终均 upgradedCount=0。
+  2. **回滚期间 `CardPileCmd.Add` 要求玩家非死亡**（`Creature.IsDead = CurrentHp<=0`）：失败处理时若 HP<1 先 `SetCurrentHp(1)`，否则恢复删牌会 `success=false`。
+  3. **`CardCmd.Upgrade`/`Downgrade` 在 `CombatManager.IsEnding` 时跳过**：强化时若 `CardCmd.Upgrade` 未生效则走 `UpgradeInternal/FinalizeUpgradeInternal` 兜底；回滚直接用 `DowngradeInternal(1)`。
+  4. **`recover` 同进程模拟时旧 NGenericPopup 必须先从模态容器移除**：`CleanupPopup` 仅 `QueueFree` 会触发 `Screen invariant violated: NModalContainer.OpenModal NGenericPopup was freed`（r7_recover_decision 初测失败）。改为先 `NModalContainer.Instance?.ClearIfOpen(popup)` 再释放；复跑成功。
+  5. **隔离实例新进程启动的 Steam 云同步（AppID 480）会删除本地 `current_run.save`**（`Deleting modded/profile1/saves/current_run.save because it does not exist on remote`）→ 新进程 `loadsave` 报 FileNotFound。改用 `dumpsave` 写完整存档 JSON + 新进程 `loadfile`（游戏 `JsonSerializationUtility`→`RunState.FromSerializable`）做跨进程读档验证；真实 `SaveRun` 写盘→同进程 `loadsave` 读回验证落盘内容。
+  6. **`GetRewardRecords()` 每次反序列化出新对象**：修改记录一律通过 `ReplaceRewardRecord`/`StoreRewardRecords` 按稳定 ID 写回，避免对象引用不同步覆盖别的记录（例如删牌时给其它记录写 `LinkedRemoveId` 用列表回写）。
+  7. **奖励遗物 Avalon 会在后续试炼中正常复活**：R4 即时领到 Avalon 后，R5/R6 的致命伤害先由阿瓦隆复活（`r7_rollback_multi` 初测因此没有触发失败）；要验证后续轮次失败回滚，需先把阿瓦隆能量设为不足（`artoria avalon set 1`）——这本身也是「阿瓦隆优先」的正面证据。
+- 复跑：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name <场景>`。`ArtoriaTests\r7_verify.ps1` 对全部 `r7_*.log` 做场景完成/0 错误、台词池分类、{user} 残留与关键状态数值断言（结果见 `r7_verify_report.txt`）。最终构建上复跑 `r7_rollback_multi`/`r7_recover_cardpick`/`r7_end_r1` 后隔离实例哈希与成品一致。
+- 历史场景说明：`r6_*`（第一阶段「继续暂不发放、结束/第6轮补发、失败仅留 1 血、同篝火」）与 `r5_fail_*`/`r5_save_*` 等断言旧时机/旧 HP 的回归已不适用于第二阶段，保留为历史；第二阶段回归以 `r7_*` 为准。`r5_avalon_*`、`r5_relics_personal` 等奖励档位/遗物池规则未变。

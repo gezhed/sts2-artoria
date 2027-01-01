@@ -185,7 +185,7 @@ internal static class GrailTrialDeathPreventedPatch
 /// <summary>
 /// 读档后（RunState.FromSerializable 之后）确保本模组的 run 级状态与新的 RunState 实例绑定：
 /// 若 BaseLib 的扩展存档 Load 已经恢复了字段（setter 已绑定），这里不做任何事；
-/// 若存档里没有本模组字段（旧存档 / 新 run），重置为该 RunState 的默认状态（未领取 / 未失败 / 无进行中挑战）。
+/// 若存档里没有本模组字段（旧存档 / 新 run），重置为该 RunState 的默认状态（无已成功完成的幕 / 无失败标记 / 无进行中挑战）。
 /// </summary>
 [HarmonyPatch(typeof(RunState), nameof(RunState.FromSerializable))]
 internal static class GrailTrialRunLoadedPatch

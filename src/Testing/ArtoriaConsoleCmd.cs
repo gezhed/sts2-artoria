@@ -18,6 +18,7 @@ using MegaCrit.Sts2.Core.DevConsole.ConsoleCommands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.Entities.Powers;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Factories;
@@ -1030,6 +1031,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
     {
         string sub = args.Length > 1 ? args[1].ToLowerInvariant() : "state";
         IRunState run = me.RunState;
+        string DescribeRewardRecord(GrailTrialManager.TrialRewardRecord r) => $"{r.Id}:{r.Kind}:{r.Status}:model={r.ModelId}:idx={r.Index}:amt={r.Amount}:before={r.BeforeLevel}:picked={r.PickedIndex}:deckAfter={r.DeckCountAfter}:summary=[{r.Summary}]";
         switch (sub)
         {
             case "state":
@@ -1049,7 +1051,12 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 List<CardModel> deck = PileType.Deck.GetPile(me).Cards.ToList();
                 sb.Append($"deckCount={deck.Count} upgradedCount={deck.Count(c => c.CurrentUpgradeLevel > 0)} deck=[{string.Join(",", deck.Select(c => c.Id.Entry + ":" + c.CurrentUpgradeLevel))}] ");
                 sb.Append("relics=[" + string.Join(",", me.Relics.Select(r => r.Id.Entry)) + "] ");
-                sb.Append("pendingRewards=[" + (through > 0 ? GrailTrialManager.RewardsSummary(through).Replace("\n", " / ").Replace("  ", "") : "-") + "]");
+                List<PotionModel> potionsNow = me.Potions.ToList();
+                sb.Append($"potions=[{string.Join(",", potionsNow.Select(p => p.Id.Entry))}] ");
+                sb.Append($"streak={s.ConsecutiveFailures} challenge={s.ChallengeSeq} failPhase=[{s.FailPhase}] failRound={s.FailRound} ");
+                sb.Append($"failLine=[{s.FailLine}] lastVictoryLine=[{s.LastVictoryLine}] lastStartLine=[{s.LastStartLine}] lastEndLine=[{s.LastEndLine}] lastFinalLine=[{s.LastFinalLine}] ");
+                sb.Append("gotRewards=[" + (through > 0 ? GrailTrialManager.RewardsSummary(through).Replace("\n", " / ").Replace("  ", "") : "-") + "] ");
+                sb.Append("rewards=[" + string.Join(" | ", GrailTrialManager.GetRewardRecords().Select(DescribeRewardRecord)) + "]");
                 return new CmdResult(true, sb.ToString());
             }
             case "options":
@@ -1402,6 +1409,227 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             case "skinprobe":
             {
                 return new CmdResult(true, $"ARTORIA_TRIAL_SKIN shouldShow={(GrailTrialManager.ShouldShowTrialRestSkin(run) ? 1 : 0)} assets={(GrailTrialAppearance.AssetsPresent() ? 1 : 0)} title=[{GrailTrialAppearance.RestSiteTitle}] bg=[{GrailTrialAppearance.RestBackgroundPath}] icon=[{GrailTrialAppearance.MapIconPath}] optionIcon=[{GrailTrialAppearance.OptionIconPath}] room={run.CurrentRoom?.GetType().Name ?? "null"}");
+            }
+            case "lines":
+            {
+                _ = GrailTrialManager.Snapshot(run);
+                return new CmdResult(true, "ARTORIA_TRIAL_LINES " + GrailTrialManager.DescribeLines());
+            }
+            case "preview":
+            {
+                string cat = args.Length > 2 ? args[2].ToLowerInvariant() : "";
+                if (string.IsNullOrEmpty(cat) || GrailTrialManager.LinePoolFor(cat).Length == 0)
+                {
+                    return new CmdResult(false, "usage: artoria trial preview <early_win|mid_win|final_win|fail_early|fail_late|fail_streak|start_taunt|abandon|all_clear>");
+                }
+                _ = GrailTrialManager.Snapshot(run);
+                string raw = GrailTrialManager.PickLine(me, cat);
+                string resolved = GrailTrialManager.ResolveUser(raw, me);
+                return new CmdResult(true, $"ARTORIA_TRIAL_PREVIEW cat={cat} raw=[{raw}] resolved=[{resolved}] user=[{GrailTrialManager.ResolveUserName(me)}]");
+            }
+            case "rewards":
+            {
+                _ = GrailTrialManager.Snapshot(run);
+                List<GrailTrialManager.TrialRewardRecord> recs = GrailTrialManager.GetRewardRecords();
+                return new CmdResult(true, "ARTORIA_TRIAL_REWARDS count=" + recs.Count + " [" + string.Join(" | ", recs.Select(DescribeRewardRecord)) + "]");
+            }
+            case "setstreak":
+            {
+                if (args.Length < 3 || !int.TryParse(args[2], out int streakVal) || streakVal < 0)
+                {
+                    return new CmdResult(false, "usage: artoria trial setstreak <n>");
+                }
+                GrailTrialManager.DebugSetStreak(run, streakVal);
+                return new CmdResult(true, "ARTORIA_TRIAL_SETSTREAK streak=" + streakVal);
+            }
+            case "recover":
+            {
+                try
+                {
+                    // 模拟进程重启后的读档：真实 RunManager.ToSave -> RunState.FromSerializable 往返，
+                    // 取反序列化得到的状态并清空运行时挂起界面/引用缓存，再走与真实读档相同的恢复驱动。
+                    string before = GrailTrialManager.Snapshot(run).Serialize();
+                    MegaCrit.Sts2.Core.Saves.SerializableRun save = RunManager.Instance.ToSave(null);
+                    RunState reloaded = RunState.FromSerializable(save);
+                    string after = GrailTrialManager.Snapshot(reloaded).Serialize();
+                    GrailTrialManager.DebugRebind(run, after);
+                    GrailTrialManager.GrailTrialState rs = GrailTrialManager.Snapshot(run);
+                    GrailTrialManager.Trace($"RECOVER-REQUEST equal={(before == after ? 1 : 0)} phase={rs.FailPhase} active={rs.Active} round={rs.Round} completed={rs.CompletedRounds}");
+                    TaskHelper.RunSafely(GrailTrialManager.TryResumeAfterLoadAsync());
+                    return new CmdResult(true, $"ARTORIA_TRIAL_RECOVER requested equal={(before == after ? 1 : 0)} beforeLen={before.Length} afterLen={after.Length}");
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_RECOVER error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "dumpsave":
+            {
+                // 测试用：把当前 run 的完整存档 JSON（含 grail_trial_state_v1 扩展存档字符串）另存到指定路径，供另一进程读取验证。
+                if (args.Length < 3)
+                {
+                    return new CmdResult(false, "usage: artoria trial dumpsave <path>");
+                }
+                try
+                {
+                    string dumpPath = args[2];
+                    MegaCrit.Sts2.Core.Saves.SerializableRun dumpSave = RunManager.Instance.ToSave(null);
+                    string json = System.Text.Json.JsonSerializer.Serialize(dumpSave, MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.Options);
+                    System.IO.File.WriteAllText(dumpPath, json, new UTF8Encoding(false));
+                    return new CmdResult(true, "ARTORIA_TRIAL_DUMPSAVE ok path=" + dumpPath + " bytes=" + new System.IO.FileInfo(dumpPath).Length + " hasState=" + (json.Contains("grail_trial_state_v1") ? 1 : 0));
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_DUMPSAVE error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "loadfile":
+            {
+                // 测试用（跨进程读档验证）：读取 dumpsave 写出的存档 JSON，用游戏自己的 JsonSerializationUtility 反序列化 SerializableRun，
+                // 再走 RunState.FromSerializable（BaseLib 扩展存档恢复）后报告试炼状态与奖励记录。
+                if (args.Length < 3)
+                {
+                    return new CmdResult(false, "usage: artoria trial loadfile <path>");
+                }
+                try
+                {
+                    string beforeState = GrailTrialManager.Snapshot(run).Serialize();
+                    string fileJson = System.IO.File.ReadAllText(args[2], new UTF8Encoding(false));
+                    MegaCrit.Sts2.Core.Saves.SerializableRun loaded = System.Text.Json.JsonSerializer.Deserialize<MegaCrit.Sts2.Core.Saves.SerializableRun>(fileJson, MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.Options);
+                    if (loaded == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_TRIAL_LOADFILE failed null");
+                    }
+                    RunState reloadedFile = RunState.FromSerializable(loaded);
+                    GrailTrialManager.GrailTrialState s = GrailTrialManager.Snapshot(reloadedFile);
+                    string summary = $"ARTORIA_TRIAL_LOADFILE ok active={(s.Active ? 1 : 0)} round={s.Round} completed={s.CompletedRounds} streak={s.ConsecutiveFailures} failPhase=[{s.FailPhase}] failRound={s.FailRound} failLine=[{s.FailLine}] lastEndLine=[{s.LastEndLine}] rewards=[{string.Join(" | ", GrailTrialManager.GetRewardRecords().Select(DescribeRewardRecord))}]";
+                    GrailTrialManager.DebugRebind(run, beforeState);
+                    return new CmdResult(true, summary);
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_LOADFILE error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "loadsave":
+            {
+                try
+                {
+                    // 跨进程验证：读当前隔离实例磁盘上的 current_run.save（由 saveprobe 写出），反序列化后看本模组状态。
+                    string beforeState = GrailTrialManager.Snapshot(run).Serialize();
+                    MegaCrit.Sts2.Core.Saves.ReadSaveResult<MegaCrit.Sts2.Core.Saves.SerializableRun> res = MegaCrit.Sts2.Core.Saves.SaveManager.Instance.LoadRunSave();
+                    if (res == null || !res.Success || res.SaveData == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_TRIAL_LOADSAVE failed status=" + (res?.Status.ToString() ?? "null"));
+                    }
+                    RunState reloadedSave = RunState.FromSerializable(res.SaveData);
+                    GrailTrialManager.GrailTrialState s = GrailTrialManager.Snapshot(reloadedSave);
+                    string summary = $"ARTORIA_TRIAL_LOADSAVE ok active={(s.Active ? 1 : 0)} round={s.Round} completed={s.CompletedRounds} streak={s.ConsecutiveFailures} failPhase=[{s.FailPhase}] failRound={s.FailRound} rewards=[{string.Join(" | ", GrailTrialManager.GetRewardRecords().Select(DescribeRewardRecord))}]";
+                    GrailTrialManager.DebugRebind(run, beforeState);
+                    return new CmdResult(true, summary);
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_LOADSAVE error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "addcard":
+            {
+                if (args.Length < 3)
+                {
+                    return new CmdResult(false, "usage: artoria trial addcard <Entry>");
+                }
+                string entryCard = args[2];
+                CardModel? canonicalCard = ModelDb.AllCards.FirstOrDefault(c => c.Id.Entry.Equals(entryCard, StringComparison.OrdinalIgnoreCase));
+                if (canonicalCard == null)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_ADDCARD notfound=" + entryCard);
+                }
+                async Task AddCardAsync()
+                {
+                    CardModel mutable = canonicalCard.ToMutable();
+                    MegaCrit.Sts2.Core.Saves.Runs.SerializableCard snap = mutable.ToSerializable();
+                    CardModel loaded = run.LoadCard(snap, me);
+                    await CardPileCmd.Add(loaded, PileType.Deck);
+                    GrailTrialManager.Trace($"ADDCARD entry={loaded.Id.Entry} deck={PileType.Deck.GetPile(me).Cards.Count}");
+                }
+                Task tAddCard = AddCardAsync();
+                return new CmdResult(tAddCard, true, "ARTORIA_TRIAL_ADDCARD requested entry=" + canonicalCard.Id.Entry);
+            }
+            case "addrelic":
+            {
+                if (args.Length < 3)
+                {
+                    return new CmdResult(false, "usage: artoria trial addrelic <Entry>");
+                }
+                string entryRelic = args[2];
+                RelicModel? canonicalRelic = ModelDb.AllRelics.FirstOrDefault(r => r.Id.Entry.Equals(entryRelic, StringComparison.OrdinalIgnoreCase));
+                if (canonicalRelic == null)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_ADDRELIC notfound=" + entryRelic);
+                }
+                async Task AddRelicAsync()
+                {
+                    RelicModel got = await RelicCmd.Obtain(canonicalRelic.ToMutable(), me);
+                    GrailTrialManager.Trace($"ADDRELIC entry={got.Id.Entry} relics=[" + string.Join(",", me.Relics.Select(r => r.Id.Entry)) + "]");
+                }
+                Task tAddRelic = AddRelicAsync();
+                return new CmdResult(tAddRelic, true, "ARTORIA_TRIAL_ADDRELIC requested entry=" + canonicalRelic.Id.Entry);
+            }
+            case "addpotion":
+            {
+                if (args.Length < 3)
+                {
+                    return new CmdResult(false, "usage: artoria trial addpotion <Entry>");
+                }
+                string entryPotion = args[2];
+                PotionModel? canonicalPotion = ModelDb.AllPotions.FirstOrDefault(p => p.Id.Entry.Equals(entryPotion, StringComparison.OrdinalIgnoreCase));
+                if (canonicalPotion == null)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_ADDPOTION notfound=" + entryPotion);
+                }
+                async Task AddPotionAsync()
+                {
+                    PotionProcureResult pres = await PotionCmd.TryToProcure(canonicalPotion.ToMutable(), me);
+                    GrailTrialManager.Trace($"ADDPOTION entry={canonicalPotion.Id.Entry} ok={(pres.success ? 1 : 0)} potions=[" + string.Join(",", me.Potions.Select(p => p.Id.Entry)) + "]");
+                }
+                Task tAddPotion = AddPotionAsync();
+                return new CmdResult(tAddPotion, true, "ARTORIA_TRIAL_ADDPOTION requested entry=" + canonicalPotion.Id.Entry);
+            }
+            case "discardpotion":
+            {
+                if (args.Length < 3 || !int.TryParse(args[2], out int slotIdx) || slotIdx < 0 || slotIdx >= me.MaxPotionCount)
+                {
+                    return new CmdResult(false, "usage: artoria trial discardpotion <slot>");
+                }
+                PotionModel? potionToDiscard = me.GetPotionAtSlotIndex(slotIdx);
+                if (potionToDiscard == null)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_DISCARDPOTION empty slot=" + slotIdx);
+                }
+                Task tDiscardPotion = PotionCmd.Discard(potionToDiscard);
+                return new CmdResult(tDiscardPotion, true, "ARTORIA_TRIAL_DISCARDPOTION requested slot=" + slotIdx + " potion=" + potionToDiscard.Id.Entry);
+            }
+            case "debugfailstop":
+            {
+                // 测试用：只做「失败确认 + 失败处理中落盘」，不启动后台回滚（模拟此处立刻退出）
+                Task<bool> tFailStop = GrailTrialManager.DebugBeginFailureStopAsync(me);
+                return new CmdResult(tFailStop, true, "ARTORIA_TRIAL_DEBUGFAILSTOP requested");
+            }
+            case "debugrevokeone":
+            {
+                // 测试用：在 failphase=processing 状态下只撤回一个 granted 项后停住（模拟撤回多项途中退出）
+                Task<int> tRevokeOne = GrailTrialManager.DebugRevokeOneAsync(me);
+                return new CmdResult(tRevokeOne, true, "ARTORIA_TRIAL_DEBUGREVOKEONE requested");
+            }
+            case "spendgold":
+            {
+                if (args.Length < 3 || !int.TryParse(args[2], out int spendAmt) || spendAmt < 0)
+                {
+                    return new CmdResult(false, "usage: artoria trial spendgold <n>");
+                }
+                Task<int> tSpend = GrailTrialManager.DebugSpendGoldAsync(me, spendAmt);
+                return new CmdResult(tSpend, true, "ARTORIA_TRIAL_SPENDGOLD requested amount=" + spendAmt);
             }
             case "desc":
             {

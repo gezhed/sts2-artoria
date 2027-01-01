@@ -42,9 +42,10 @@ public sealed class ArtoriaCharacter : PlaceholderCharacterModel
 
     /// <summary>
     /// 圣杯试炼的失败保护：只有当所有正常死亡预防机制（包括阿瓦隆的合法复活）都无法阻止死亡时，
-    /// 试炼保护才会把本角色设为 preventer 并调用到这里，执行试炼失败结算（清空未领取奖励、按失败轮次扣最大生命、
-    /// 至少保留 1 点生命、标记本篝火已失败、返回地图；不会触发普通游戏结束）。
-    /// 其它情况下（不是试炼保护触发的 preventer）不做任何事。
+    /// 试炼保护才会把本角色设为 preventer 并调用到这里，进入第二阶段失败结算（真正失败 +1 连败并选定失败台词、
+    /// 置失败处理中并落盘 → 后台逐项撤回本次试炼已发奖励 → 按失败轮次扣最大生命 → 当前生命回满至新最大生命值 →
+    /// 保存最终失败状态并返回地图显示失败提示；不会触发普通游戏结束）。
+    /// 阿瓦隆等正常 preventer 不会调用到这里（试炼不失败、不回滚、不扣最大生命、不增加连败）。
     /// </summary>
     public override async Task AfterPreventingDeath(Creature creature)
     {
