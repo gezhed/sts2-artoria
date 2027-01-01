@@ -28,10 +28,12 @@ using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Models.RelicPools;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Multiplayer;
 using MegaCrit.Sts2.Core.Nodes.Relics;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
@@ -83,15 +85,158 @@ public static partial class GrailTrialManager
     /// <summary>测试模式：由调试命令打开后，奖励流程里的卡牌选择走 ICardSelector 测试选择器，由 `artoria trial pick` 驱动。</summary>
     public static bool UseTestSelectors;
 
-    private static TaskCompletionSource<bool>? _pendingDecision;
-    private static TaskCompletionSource<bool>? _pendingNotice;
-    private static TaskCompletionSource<bool>? _pendingExtra;
+    /// <summary>
+    /// 统一 UI 等待结果分类。
+    ///  · Completed：原版 UI 正常完成（按钮/选择/跳过）。
+    ///  · Unavailable：正常游戏模式下 UI 创建失败、挂载被拒绝或重试后仍无法显示 → 调用方必须走业务回退。
+    ///  · Interrupted：UI 生命周期被外部终止（节点销毁/场景切换/读档/run 变更）→ 旧流程必须中止，由新场景恢复接管。
+    /// </summary>
+    public enum UiWaitOutcome
+    {
+        Completed,
+        Unavailable,
+        Interrupted,
+    }
+
+    /// <summary>弹窗类 UI 的等待结果：Outcome 为 Completed 时 Value 有意义（decision: true=结束并保留；extra: true=回血）。</summary>
+    public readonly struct TrialChoiceResult
+    {
+        public UiWaitOutcome Outcome { get; }
+        public bool Value { get; }
+
+        public TrialChoiceResult(UiWaitOutcome outcome, bool value)
+        {
+            Outcome = outcome;
+            Value = value;
+        }
+    }
+
+    /// <summary>选牌/选遗物结果：Outcome 为 Completed 且 Card/Relic 为 null 表示玩家跳过/空选择。</summary>
+    public readonly struct CardPickResult
+    {
+        public UiWaitOutcome Outcome { get; }
+        public CardModel? Card { get; }
+
+        public CardPickResult(UiWaitOutcome outcome, CardModel? card)
+        {
+            Outcome = outcome;
+            Card = card;
+        }
+    }
+
+    public readonly struct RelicPickResult
+    {
+        public UiWaitOutcome Outcome { get; }
+        public RelicModel? Relic { get; }
+
+        public RelicPickResult(UiWaitOutcome outcome, RelicModel? relic)
+        {
+            Outcome = outcome;
+            Relic = relic;
+        }
+    }
+
+    private sealed class PendingBool
+    {
+        public string Kind = "";
+        public int Generation;
+        public NGenericPopup? Popup;
+        public readonly TaskCompletionSource<TrialChoiceResult> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Complete(UiWaitOutcome outcome, bool value) => Tcs.TrySetResult(new TrialChoiceResult(outcome, value));
+    }
+
+    /// <summary>
+    /// 正在等待的确认/选择弹窗。_activePopup 始终指向当前挂起的 NGenericPopup；
+    /// 三个字段互斥（同一时刻只有一个 UI 等待）。
+    /// </summary>
+    private static PendingBool? _pendingDecision;
+    private static PendingBool? _pendingNotice;
+    private static PendingBool? _pendingExtra;
     private static NGenericPopup? _activePopup;
     private static PendingCardPick? _pendingCardPick;
     private static PendingRelicPick? _pendingRelicPick;
     private static NChooseARelicSelection? _pendingRelicScreen;
 
     private static bool _deathSettled;
+
+    /// <summary>
+    /// 流程代际：每次 run 绑定切换（读档/新 run）或 recover 重置时递增。
+    /// 旧代的奖励/失败/回退异步链在 await 醒来后据此立刻退出，不触碰新代的状态、不重复发奖。
+    /// </summary>
+    private static int _flowGeneration;
+
+    /// <summary>测试专用故障注入（只由 DebugOnly 命令 `artoria trial uifault` 或测试环境变量设置；正常游玩恒为空）。</summary>
+    private static string _debugUiFault = "";
+
+    public static string DebugUiFault => _debugUiFault;
+
+    public static void DebugSetUiFault(string fault)
+    {
+        string f = (fault ?? "").Trim().ToLowerInvariant();
+        if (f != "popup-create" && f != "popup-add-reject" && f != "relic-create" && f != "card-create")
+        {
+            f = "";
+        }
+        _debugUiFault = f;
+        Trace("DEBUG-UI-FAULT " + (f.Length == 0 ? "none" : f));
+    }
+
+    /// <summary>测试用途：立即按原版方式销毁当前挂起的弹窗（模拟外部清理/节点被销毁）。</summary>
+    public static bool DebugKillActivePopup(bool viaModalClear)
+    {
+        NGenericPopup? popup = _activePopup;
+        if (popup == null || !GodotObject.IsInstanceValid(popup))
+        {
+            return false;
+        }
+        if (viaModalClear)
+        {
+            try
+            {
+                NModalContainer.Instance?.Clear();
+                Trace("DEBUG-UI-POPUP cleared via NModalContainer.Clear");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Trace("DEBUG-UI-POPUP clear-error " + ex.GetType().Name + ": " + ex.Message);
+                return false;
+            }
+        }
+        try
+        {
+            // 故意绕过 NModalContainer：模拟外部直接 QueueFree 节点（用于验证失效 OpenModal 的清理与重建）。
+            popup.QueueFree();
+            Trace("DEBUG-UI-POPUP queued-free directly");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Trace("DEBUG-UI-POPUP kill-error " + ex.GetType().Name + ": " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>测试用途：立即按原版 Overlay 生命周期移除当前挂起的选牌/选遗物屏幕（模拟节点被销毁）。</summary>
+    public static bool DebugKillActiveOverlay()
+    {
+        NChooseARelicSelection? relic = _pendingRelicPick?.Screen;
+        if (relic != null && GodotObject.IsInstanceValid(relic))
+        {
+            CloseOverlayScreen(relic);
+            Trace("DEBUG-UI-RELIC-OVERLAY removed");
+            return true;
+        }
+        NChooseACardSelectionScreen? card = _pendingCardPick?.Screen;
+        if (card != null && GodotObject.IsInstanceValid(card))
+        {
+            CloseOverlayScreen(card);
+            Trace("DEBUG-UI-CARD-OVERLAY removed");
+            return true;
+        }
+        return false;
+    }
 
     public sealed class GrailTrialState
     {
@@ -214,27 +359,54 @@ public static partial class GrailTrialManager
     private sealed class PendingCardPick
     {
         public List<CardModel> Options = new();
-        public TaskCompletionSource<IEnumerable<CardModel>> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<CardPickResult> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Generation;
+        public bool CancelledByLifecycle;
+        public UiWaitOutcome LastOutcome = UiWaitOutcome.Completed;
+        /// <summary>真实原版选牌屏（正常游戏路径）；null 表示测试选择器（ICardSelector）或 TestMode 无屏等待。</summary>
+        public NChooseACardSelectionScreen? Screen;
     }
 
     private sealed class PendingRelicPick
     {
         public List<RelicModel> Candidates = new();
-        public TaskCompletionSource<RelicModel?> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<RelicPickResult> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Generation;
+        public bool CancelledByLifecycle;
+        public NChooseARelicSelection? Screen;
     }
 
     private sealed class TrialCardSelector : ICardSelector
     {
         public Task<IEnumerable<CardModel>> GetSelectedCards(IEnumerable<CardModel> options, int minSelect, int maxSelect)
         {
-            PendingCardPick pending = new() { Options = options.ToList() };
+            PendingCardPick pending = new() { Options = options.ToList(), Generation = _flowGeneration };
             _pendingCardPick = pending;
             Trace($"CARD-SELECT pending count={pending.Options.Count} min={minSelect} max={maxSelect}");
-            return pending.Tcs.Task;
+            return WaitSelectorPickAsync(pending);
         }
 
         public CardRewardSelection GetSelectedCardReward(IReadOnlyList<CardCreationResult> options, IReadOnlyList<CardRewardAlternative> alternatives)
             => default;
+    }
+
+    /// <summary>测试选择器（ICardSelector）路径：等待 `artoria trial pick &lt;idx&gt;` 或生命周期解除；取消/不可用返回空集合并留下标记供上层判断。</summary>
+    private static async Task<IEnumerable<CardModel>> WaitSelectorPickAsync(PendingCardPick pending)
+    {
+        CardPickResult r = await pending.Tcs.Task;
+        pending.LastOutcome = r.Outcome;
+        pending.CancelledByLifecycle = r.Outcome == UiWaitOutcome.Interrupted;
+        if (r.Outcome == UiWaitOutcome.Completed)
+        {
+            Trace("CARD-SELECT completed=" + (r.Card?.Id.Entry ?? "none"));
+            if (ReferenceEquals(_pendingCardPick, pending))
+            {
+                _pendingCardPick = null;
+            }
+            return r.Card != null ? new[] { r.Card } : Array.Empty<CardModel>();
+        }
+        Trace("CARD-SELECT cancelled outcome=" + r.Outcome);
+        return Array.Empty<CardModel>();
     }
 
     // ---------------- 初始化 / 存档 ----------------
@@ -282,14 +454,14 @@ public static partial class GrailTrialManager
     {
         if (!ReferenceEquals(_bound, run))
         {
+            // 读档 / 新 run：递增代际并解除所有旧挂起 UI 任务（不完成旧 TCS 会让旧异步链永远挂起）。
+            _flowGeneration++;
+            InterruptPendingUi("run-changed");
             _bound = run;
             _state = new GrailTrialState();
             ClearRewardRuntimeCaches();
-            _pendingDecision = null;
-            _pendingNotice = null;
-            _pendingCardPick = null;
-            _pendingRelicPick = null;
-            _pendingRelicScreen = null;
+            _rewardFlowRunning = false;
+            _failureDriveRunning = false;
             _deathSettled = false;
         }
     }
@@ -635,24 +807,266 @@ public static partial class GrailTrialManager
 
     // ---------------- 弹窗 / 测试驱动 ----------------
 
-    private static void CleanupPopup()
+    /// <summary>
+    /// 释放一个原版 NGenericPopup：严格遵循原版关闭顺序——
+    /// 先经 NModalContainer.ClearIfOpen（它负责把 OpenModal 置空、移除 hotkey 阻断、更新 ActiveScreenContext、隐藏 backstop 并按原版 QueueFreeSafely 释放子节点），
+    /// 只有在它已经不归模态容器管理时才自行释放节点。绝不在 ClearIfOpen 之前把 popup 从树里摘掉/释放。
+    /// </summary>
+    private static void ReleasePopupNode(NGenericPopup? popup)
     {
+        if (popup == null)
+        {
+            return;
+        }
+        try
+        {
+            NModalContainer? mc = NModalContainer.Instance;
+            if (mc != null)
+            {
+                bool valid = GodotObject.IsInstanceValid(popup);
+                if (valid)
+                {
+                    mc.ClearIfOpen(popup);
+                }
+                else
+                {
+                    // 节点已被外部释放但 OpenModal 仍指向它：原版 Add 会因「another modal already open」拒绝新弹窗，
+                    // 这里按原版 Clear() 把失效的 OpenModal/hotkey/backstop 一并复位。
+                    var open = mc.OpenModal;
+                    if (open == null || open is not GodotObject go || !GodotObject.IsInstanceValid(go))
+                    {
+                        mc.Clear();
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("POPUP-CLEAR-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        try
+        {
+            if (GodotObject.IsInstanceValid(popup))
+            {
+                popup.QueueFree();
+            }
+        }
+        catch
+        {
+            // 节点已随场景释放。
+        }
+    }
+
+    /// <summary>清理“OpenModal 指向已失效节点”的悬挂状态（只清失效的；有效且不属于本模组的模态不抢占）。</summary>
+    private static void ClearStaleModalIfNeeded(string kind)
+    {
+        try
+        {
+            NModalContainer? mc = NModalContainer.Instance;
+            if (mc == null)
+            {
+                return;
+            }
+            var open = mc.OpenModal;
+            if (open == null)
+            {
+                return;
+            }
+            if (open is not GodotObject go || !GodotObject.IsInstanceValid(go))
+            {
+                Trace(kind + "-MODAL-STALE open=" + open.GetType().Name + " -> Clear");
+                mc.Clear();
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace(kind + "-MODAL-STALE-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    /// <summary>等待结束时清理本次弹窗：先按原版生命周期从模态容器解除并释放节点，再清挂起引用（只清仍属于本次等待的引用）。</summary>
+    private static void CleanupPendingPopup(string kind, PendingBool pending)
+    {
+        switch (kind)
+        {
+            case "NOTICE":
+                if (ReferenceEquals(_pendingNotice, pending)) _pendingNotice = null;
+                break;
+            case "DECISION":
+                if (ReferenceEquals(_pendingDecision, pending)) _pendingDecision = null;
+                break;
+            case "EXTRA":
+                if (ReferenceEquals(_pendingExtra, pending)) _pendingExtra = null;
+                break;
+        }
+        NGenericPopup? popup = pending.Popup;
+        if (ReferenceEquals(_activePopup, popup))
+        {
+            _activePopup = null;
+        }
+        ReleasePopupNode(popup);
+    }
+
+    /// <summary>
+    /// 统一解除所有挂起的 UI 任务（生命周期结束 / 场景切换 / 读档 / recover 重置）：
+    ///  1) 先按原版生命周期清理弹窗/Overlay；
+    ///  2) 再把所有尚未完成的 TCS 置为 Interrupted，等待方据此中止旧流程，不再永久挂起。
+    /// 已由按钮/选择正常完成的 TCS 不会被覆盖（TrySetResult 幂等）。
+    /// </summary>
+    private static void InterruptPendingUi(string reason)
+    {
+        PendingBool? notice = _pendingNotice;
+        PendingBool? decision = _pendingDecision;
+        PendingBool? extra = _pendingExtra;
+        PendingCardPick? card = _pendingCardPick;
+        PendingRelicPick? relic = _pendingRelicPick;
         NGenericPopup? popup = _activePopup;
+        _pendingNotice = null;
+        _pendingDecision = null;
+        _pendingExtra = null;
+        _pendingCardPick = null;
+        _pendingRelicPick = null;
+        _pendingRelicScreen = null;
         _activePopup = null;
+        Trace("UI-INTERRUPT reason=" + reason + " notice=" + (notice != null ? 1 : 0) + " decision=" + (decision != null ? 1 : 0) + " extra=" + (extra != null ? 1 : 0) + " card=" + (card != null ? 1 : 0) + " relic=" + (relic != null ? 1 : 0));
         if (popup != null)
+        {
+            ReleasePopupNode(popup);
+        }
+        try
+        {
+            if (relic?.Screen != null && GodotObject.IsInstanceValid(relic.Screen))
+            {
+                CloseOverlayScreen(relic.Screen);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("UI-INTERRUPT-RELIC-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        try
+        {
+            if (card?.Screen != null && GodotObject.IsInstanceValid(card.Screen))
+            {
+                CloseOverlayScreen(card.Screen);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("UI-INTERRUPT-CARD-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        notice?.Complete(UiWaitOutcome.Interrupted, false);
+        decision?.Complete(UiWaitOutcome.Interrupted, false);
+        extra?.Complete(UiWaitOutcome.Interrupted, false);
+        if (card != null)
+        {
+            card.CancelledByLifecycle = true;
+            card.LastOutcome = UiWaitOutcome.Interrupted;
+            card.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Interrupted, null));
+        }
+        if (relic != null)
+        {
+            relic.CancelledByLifecycle = true;
+            relic.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Interrupted, null));
+        }
+    }
+
+    private static void SetPending(string kind, PendingBool pending)
+    {
+        switch (kind)
+        {
+            case "NOTICE":
+                _pendingNotice = pending;
+                break;
+            case "DECISION":
+                _pendingDecision = pending;
+                break;
+            case "EXTRA":
+                _pendingExtra = pending;
+                break;
+        }
+    }
+
+    private static void OnPopupTreeExiting(PendingBool pending, NGenericPopup popup)
+    {
+        if (pending.Tcs.Task.IsCompleted)
+        {
+            return;
+        }
+        Trace(pending.Kind + "-UI TreeExiting（节点退出树/被移出模态容器）→ Interrupted");
+        pending.Complete(UiWaitOutcome.Interrupted, false);
+    }
+
+    /// <summary>每帧核对弹窗节点仍存活且在树内；外部清理/场景切换导致节点消失时解除等待（TreeExiting 的信号兜底）。</summary>
+    private static async Task WatchPopupAsync(PendingBool pending, NGenericPopup popup)
+    {
+        try
+        {
+            SceneTree? tree = popup.IsInsideTree() ? popup.GetTree() : null;
+            while (tree != null && !pending.Tcs.Task.IsCompleted)
+            {
+                if (pending.Generation != _flowGeneration)
+                {
+                    pending.Complete(UiWaitOutcome.Interrupted, false);
+                    return;
+                }
+                if (!GodotObject.IsInstanceValid(popup) || !popup.IsInsideTree())
+                {
+                    pending.Complete(UiWaitOutcome.Interrupted, false);
+                    return;
+                }
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
+        }
+        catch
+        {
+            pending.Complete(UiWaitOutcome.Interrupted, false);
+        }
+    }
+
+    /// <summary>
+    /// 尝试呈现一个原版 NGenericPopup 并挂上任务/节点/生命周期监听。
+    /// 返回 false 时：TestMode 下保持待命等待 `artoria trial ok/continue/claim/extra` 调试命令；
+    /// 正常游戏模式下创建失败/挂载被拒绝会立即 Complete(Unavailable)（绝不停留在永远无法完成的 TCS 上）。
+    /// </summary>
+    private static bool TryPresentPopup(PendingBool pending, string kind, Func<NGenericPopup, Task<bool>> init)
+    {
+        ClearStaleModalIfNeeded(kind);
+        NGenericPopup? popup = null;
+        if (_debugUiFault != "popup-create")
         {
             try
             {
-                // 先从模态容器移除/清掉 OpenModal 指向，再释放节点：否则重新显示弹窗时旧 OpenModal 指向已释放的 NGenericPopup
-                // 会触发「Screen invariant violated: NModalContainer.OpenModal NGenericPopup was freed」。
-                NModalContainer.Instance?.ClearIfOpen(popup);
+                popup = NGenericPopup.Create();
             }
-            catch
+            catch (Exception ex)
             {
+                Trace(kind + "-UI-CREATE-ERROR " + ex.GetType().Name + ": " + ex.Message);
             }
+        }
+        else
+        {
+            Trace(kind + "-UI-CREATE injected-failure");
+        }
+        if (popup == null)
+        {
+            if (TestMode.IsOn)
+            {
+                // 原版 TestMode 下 NGenericPopup.Create() 恒为 null：保留既有约定，等待调试命令完成 TCS。
+                Trace(kind + "-UI testmode-wait (popup=null)");
+                return false;
+            }
+            Trace(kind + "-UI-UNAVAILABLE create-null(TestMode=off)");
+            pending.Complete(UiWaitOutcome.Unavailable, false);
+            return false;
+        }
+        NModalContainer? mc = NModalContainer.Instance;
+        if (mc == null)
+        {
+            Trace(kind + "-UI-UNAVAILABLE no-modal-container");
             try
             {
-                if (Godot.GodotObject.IsInstanceValid(popup))
+                if (GodotObject.IsInstanceValid(popup))
                 {
                     popup.QueueFree();
                 }
@@ -660,160 +1074,179 @@ public static partial class GrailTrialManager
             catch
             {
             }
+            pending.Complete(UiWaitOutcome.Unavailable, false);
+            return false;
+        }
+        pending.Popup = popup;
+        _activePopup = popup;
+        try
+        {
+            if (_debugUiFault == "popup-add-reject")
+            {
+                // 注入：模拟已有其它模态时 NModalContainer.Add 的静默拒绝（不调用 Add，直接清理该节点）。
+                Trace(kind + "-UI-UNAVAILABLE add-rejected(injected)");
+                ReleasePopupNode(popup);
+                pending.Popup = null;
+                if (ReferenceEquals(_activePopup, popup)) _activePopup = null;
+                pending.Complete(UiWaitOutcome.Unavailable, false);
+                return false;
+            }
+            mc.Add(popup);
+            // 原版 Add 在「已有别的模态」时会直接 return（不抛异常）：必须核对是否真的挂上了，
+            // 否则会出现创建“成功”但 WaitForConfirmation 永远收不到按钮的永久等待。
+            bool mounted = GodotObject.IsInstanceValid(popup) && popup.IsInsideTree() && ReferenceEquals(mc.OpenModal, popup);
+            if (!mounted)
+            {
+                Trace(kind + "-UI-UNAVAILABLE add-rejected open=" + (mc.OpenModal?.GetType().Name ?? "none"));
+                ReleasePopupNode(popup);
+                pending.Popup = null;
+                if (ReferenceEquals(_activePopup, popup)) _activePopup = null;
+                pending.Complete(UiWaitOutcome.Unavailable, false);
+                return false;
+            }
+            // 生命周期解除：节点退出树（NModalContainer.Clear / 外部 QueueFree / 场景销毁）时仍未完成 → Interrupted。
+            popup.TreeExiting += () => OnPopupTreeExiting(pending, popup);
+            Task<bool> ui = init(popup);
+            // 成功 / 异常 / 取消都必须得到处理；ExecuteSynchronously 保证正常按钮回调里 SetResult 后先写入我们的结果，
+            // 随后的 QueueFree/TreeExiting 不会把已成功的结果覆盖成 Interrupted。
+            _ = ui.ContinueWith(t =>
+            {
+                try
+                {
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        pending.Complete(UiWaitOutcome.Completed, t.Result);
+                    }
+                    else if (t.IsCanceled)
+                    {
+                        Trace(kind + "-UI task-canceled");
+                        pending.Complete(UiWaitOutcome.Interrupted, false);
+                    }
+                    else
+                    {
+                        string msg = t.Exception?.GetBaseException().Message ?? "unknown";
+                        Trace(kind + "-UI-TASK-ERROR " + msg);
+                        pending.Complete(UiWaitOutcome.Unavailable, false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Trace(kind + "-UI-CONTINUATION-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                    pending.Complete(UiWaitOutcome.Unavailable, false);
+                }
+            }, TaskContinuationOptions.ExecuteSynchronously);
+            _ = WatchPopupAsync(pending, popup);
+            Trace(kind + "-UI shown");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Trace(kind + "-UI-SHOW-ERROR " + ex.GetType().Name + ": " + ex.Message);
+            ReleasePopupNode(popup);
+            pending.Popup = null;
+            if (ReferenceEquals(_activePopup, popup)) _activePopup = null;
+            pending.Complete(UiWaitOutcome.Unavailable, false);
+            return false;
         }
     }
 
-    /// <summary>显示一条确认提示（原版 NGenericPopup）。无可用 UI（TestMode）时不等待；由 `artoria trial ok` 或点击确认完成。</summary>
-    public static async Task ShowNoticeAsync(string text)
+    /// <summary>
+    /// 弹窗等待统一入口：
+    ///  · 正常完成 → Completed + 值；
+    ///  · 正常游戏 UI 创建失败/挂载被拒绝 → 至多重试一次；仍失败 → Unavailable（调用方业务回退，绝不无限等待）；
+    ///  · 节点被销毁/外部清理但 run 未切换 → 至多重试一次重建；仍不可用 → 降级为 Unavailable 走回退；
+    ///  · run 切换/读档/recover 重置（代际变化）→ Interrupted，旧流程必须直接中止；
+    ///  · TestMode 下 popup 恒为 null → 保持等待 `artoria trial ok/continue/claim/extra` 调试命令。
+    /// </summary>
+    private static async Task<TrialChoiceResult> RunPopupCoreAsync(string kind, Func<NGenericPopup, Task<bool>> init)
     {
-        TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingNotice = tcs;
-        try
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            NGenericPopup? popup = null;
-            try
+            PendingBool pending = new() { Kind = kind, Generation = _flowGeneration };
+            SetPending(kind, pending);
+            bool shown = TryPresentPopup(pending, kind, init);
+            TrialChoiceResult r = await pending.Tcs.Task;
+            CleanupPendingPopup(kind, pending);
+            if (r.Outcome == UiWaitOutcome.Interrupted)
             {
-                popup = NGenericPopup.Create();
-            }
-            catch (Exception ex)
-            {
-                Trace("NOTICE-UI-ERROR " + ex.Message);
-            }
-            if (popup != null && NModalContainer.Instance != null)
-            {
-                _activePopup = popup;
-                NModalContainer.Instance.Add(popup);
-                Task<bool> ui = popup.WaitForConfirmation(
-                    DynamicText(KeyDynamicNotice, text),
-                    new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
-                    null,
-                    new LocString(TableGame, "GRAIL_TRIAL_OK"));
-                _ = ui.ContinueWith(t =>
+                if (pending.Generation != _flowGeneration)
                 {
-                    try
-                    {
-                        if (t.IsCompletedSuccessfully)
-                        {
-                            tcs.TrySetResult(true);
-                        }
-                    }
-                    catch
-                    {
-                    }
-                });
-                await tcs.Task;
+                    Trace(kind + "-UI interrupted by generation change");
+                    return r;
+                }
+                if (attempt == 0)
+                {
+                    Trace(kind + "-UI-LIFECYCLE-RETRY attempt=1");
+                    await Task.Delay(120);
+                    continue;
+                }
+                Trace(kind + "-UI-LIFECYCLE-EXHAUSTED → Unavailable");
+                return new TrialChoiceResult(UiWaitOutcome.Unavailable, r.Value);
             }
+            if (r.Outcome == UiWaitOutcome.Unavailable)
+            {
+                if (pending.Generation != _flowGeneration)
+                {
+                    return new TrialChoiceResult(UiWaitOutcome.Interrupted, false);
+                }
+                if (attempt == 0)
+                {
+                    Trace(kind + "-UI-UNAVAILABLE-RETRY attempt=1");
+                    await Task.Delay(120);
+                    continue;
+                }
+                return r;
+            }
+            return r;
         }
-        finally
-        {
-            _pendingNotice = null;
-            _activePopup = null;
-        }
+        return new TrialChoiceResult(UiWaitOutcome.Unavailable, false);
     }
 
-    /// <summary>显示本轮胜利选择（原版 NGenericPopup：否=继续挑战，是=结束试炼并保留奖励）。文本含本轮已获奖励与本轮胜利台词。</summary>
-    public static async Task<bool> AskContinueOrClaimAsync(int round)
+    /// <summary>
+    /// 显示一条确认提示（原版 NGenericPopup）。
+    /// 返回 Completed=确认；Unavailable=正常游戏 UI 不可用（提示可跳过、继续后续流程）；Interrupted=run 已切换/重置（旧流程应中止）。
+    /// TestMode 下 popup 为 null 仍保持等待，由 `artoria trial ok` 或点击确认完成（保留既有 headless 测试驱动方式）。
+    /// </summary>
+    public static async Task<UiWaitOutcome> ShowNoticeAsync(string text)
     {
-        TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingDecision = tcs;
-        try
-        {
-            NGenericPopup? popup = null;
-            try
-            {
-                popup = NGenericPopup.Create();
-            }
-            catch (Exception ex)
-            {
-                Trace("DECISION-UI-ERROR " + ex.Message);
-            }
-            if (popup != null && NModalContainer.Instance != null)
-            {
-                _activePopup = popup;
-                NModalContainer.Instance.Add(popup);
-                Task<bool> ui = popup.WaitForConfirmation(
-                    DynamicText(KeyDynamicDecision, VictoryDialogText(round)),
-                    new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
-                    new LocString(TableGame, "GRAIL_TRIAL_CONTINUE"),
-                    new LocString(TableGame, "GRAIL_TRIAL_CLAIM"));
-                _ = ui.ContinueWith(t =>
-                {
-                    try
-                    {
-                        if (t.IsCompletedSuccessfully)
-                        {
-                            tcs.TrySetResult(t.Result);
-                        }
-                    }
-                    catch
-                    {
-                    }
-                });
-                Trace("DECISION-UI shown round=" + round);
-            }
-            return await tcs.Task;
-        }
-        finally
-        {
-            if (ReferenceEquals(_pendingDecision, tcs))
-            {
-                _pendingDecision = null;
-                _activePopup = null;
-            }
-        }
+        TrialChoiceResult r = await RunPopupCoreAsync("NOTICE", popup => popup.WaitForConfirmation(
+            DynamicText(KeyDynamicNotice, text),
+            new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
+            null,
+            new LocString(TableGame, "GRAIL_TRIAL_OK")));
+        Trace("NOTICE-UI result=" + r.Outcome);
+        return r.Outcome;
     }
 
-    /// <summary>第 1、2 轮额外奖励二选一：强化卡牌（no 按钮，false）或恢复生命（yes 按钮，true）。</summary>
-    public static async Task<bool> AskHealOrUpgradeAsync(int round)
+    /// <summary>
+    /// 显示本轮胜利选择（原版 NGenericPopup：否=继续挑战，是=结束试炼并保留奖励）。文本含本轮已获奖励与本轮胜利台词。
+    /// 返回 Completed(bool=是否结束并保留) / Unavailable(正常游戏 UI 不可用→调用方回退为结束并保留已得奖励) / Interrupted(旧流程中止)。
+    /// </summary>
+    public static async Task<TrialChoiceResult> AskContinueOrClaimAsync(int round)
     {
-        TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingExtra = tcs;
-        try
-        {
-            NGenericPopup? popup = null;
-            try
-            {
-                popup = NGenericPopup.Create();
-            }
-            catch (Exception ex)
-            {
-                Trace("EXTRA-UI-ERROR " + ex.Message);
-            }
-            if (popup != null && NModalContainer.Instance != null)
-            {
-                _activePopup = popup;
-                NModalContainer.Instance.Add(popup);
-                string text = $"第 {round} 轮额外奖励（二选一）：\n\n恢复生命：恢复相当于最大生命值 30% 的生命（受原版篝火回血加成影响）。\n强化卡牌：选择一张牌组中的卡牌进行一次强化。";
-                Task<bool> ui = popup.WaitForConfirmation(
-                    DynamicText(KeyDynamicExtra, text),
-                    new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
-                    new LocString(TableGame, "GRAIL_TRIAL_UPGRADE"),
-                    new LocString(TableGame, "GRAIL_TRIAL_HEAL"));
-                _ = ui.ContinueWith(t =>
-                {
-                    try
-                    {
-                        if (t.IsCompletedSuccessfully)
-                        {
-                            tcs.TrySetResult(t.Result);
-                        }
-                    }
-                    catch
-                    {
-                    }
-                });
-                Trace("EXTRA-UI shown round=" + round);
-            }
-            return await tcs.Task;
-        }
-        finally
-        {
-            if (ReferenceEquals(_pendingExtra, tcs))
-            {
-                _pendingExtra = null;
-                _activePopup = null;
-            }
-        }
+        TrialChoiceResult r = await RunPopupCoreAsync("DECISION", popup => popup.WaitForConfirmation(
+            DynamicText(KeyDynamicDecision, VictoryDialogText(round)),
+            new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
+            new LocString(TableGame, "GRAIL_TRIAL_CONTINUE"),
+            new LocString(TableGame, "GRAIL_TRIAL_CLAIM")));
+        Trace("DECISION-UI result=" + r.Outcome + " value=" + r.Value + " round=" + round);
+        return r;
+    }
+
+    /// <summary>
+    /// 第 1、2 轮额外奖励二选一：强化卡牌（no 按钮，false）或恢复生命（yes 按钮，true）。
+    /// 返回 Completed(bool=是否回血) / Unavailable(正常游戏 UI 不可用→调用方跳过该额外奖励、不发放) / Interrupted(旧流程中止)。
+    /// </summary>
+    public static async Task<TrialChoiceResult> AskHealOrUpgradeAsync(int round)
+    {
+        string text = $"第 {round} 轮额外奖励（二选一）：\n\n恢复生命：恢复相当于最大生命值 30% 的生命（受原版篝火回血加成影响）。\n强化卡牌：选择一张牌组中的卡牌进行一次强化。";
+        TrialChoiceResult r = await RunPopupCoreAsync("EXTRA", popup => popup.WaitForConfirmation(
+            DynamicText(KeyDynamicExtra, text),
+            new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
+            new LocString(TableGame, "GRAIL_TRIAL_UPGRADE"),
+            new LocString(TableGame, "GRAIL_TRIAL_HEAL")));
+        Trace("EXTRA-UI result=" + r.Outcome + " value=" + r.Value + " round=" + round);
+        return r;
     }
 
     /// <summary>通过原版弹窗按钮的私有回调（OnYesButtonPressed / OnNoButtonPressed）来完成确认，保证 NModalContainer 的模态栈被正常关闭。</summary>
@@ -858,12 +1291,8 @@ public static partial class GrailTrialManager
         {
             return true;
         }
-        TaskCompletionSource<bool>? t = _pendingDecision;
-        if (t == null)
-        {
-            return false;
-        }
-        return t.TrySetResult(claim);
+        PendingBool? t = _pendingDecision;
+        return t != null && t.Tcs.TrySetResult(new TrialChoiceResult(UiWaitOutcome.Completed, claim));
     }
 
     public static bool TryCompleteNotice()
@@ -873,12 +1302,8 @@ public static partial class GrailTrialManager
         {
             return true;
         }
-        TaskCompletionSource<bool>? t = _pendingNotice;
-        if (t == null)
-        {
-            return false;
-        }
-        return t.TrySetResult(true);
+        PendingBool? t = _pendingNotice;
+        return t != null && t.Tcs.TrySetResult(new TrialChoiceResult(UiWaitOutcome.Completed, true));
     }
 
     /// <summary>测试命令：完成第 1、2 轮额外奖励的二选一。true = 恢复生命（弹窗 yes 按钮）；false = 强化卡牌（弹窗 no 按钮）。</summary>
@@ -889,12 +1314,8 @@ public static partial class GrailTrialManager
         {
             return true;
         }
-        TaskCompletionSource<bool>? t = _pendingExtra;
-        if (t == null)
-        {
-            return false;
-        }
-        return t.TrySetResult(heal);
+        PendingBool? t = _pendingExtra;
+        return t != null && t.Tcs.TrySetResult(new TrialChoiceResult(UiWaitOutcome.Completed, heal));
     }
 
     public static bool HasPendingNotice => _pendingNotice != null;
@@ -919,7 +1340,134 @@ public static partial class GrailTrialManager
         return parts.Count == 0 ? "none" : string.Join("+", parts);
     }
 
-    /// <summary>测试命令：在当前挂起的卡牌/遗物选择里选第 idx 项。</summary>
+    /// <summary>调试/测试探针：输出当前原版 UI 栈（模态、Overlay、地图）、试炼挂起任务、流程标志与宝具舞台计数。</summary>
+    public static string DescribeUiProbe(IRunState? run)
+    {
+        string modalName = "none";
+        bool modalValid = false;
+        try
+        {
+            var open = NModalContainer.Instance?.OpenModal;
+            if (open != null)
+            {
+                modalName = open.GetType().Name;
+                modalValid = open is GodotObject go && GodotObject.IsInstanceValid(go);
+            }
+        }
+        catch
+        {
+        }
+        int overlays = -1;
+        string overlayTop = "none";
+        try
+        {
+            overlays = NOverlayStack.Instance?.ScreenCount ?? -1;
+            overlayTop = NOverlayStack.Instance?.Peek()?.GetType().Name ?? "none";
+        }
+        catch
+        {
+        }
+        bool mapOpen = false;
+        bool mapVisible = false;
+        bool mapInTree = false;
+        try
+        {
+            NMapScreen? map = NMapScreen.Instance;
+            if (map != null && GodotObject.IsInstanceValid(map))
+            {
+                mapOpen = map.IsOpen;
+                mapVisible = map.Visible;
+                mapInTree = map.IsInsideTree();
+            }
+        }
+        catch
+        {
+        }
+        string room = "null";
+        try
+        {
+            room = run?.CurrentRoom?.GetType().Name ?? "null";
+        }
+        catch
+        {
+        }
+        string saberVisible = "na";
+        try
+        {
+            Player? probePlayer = FindLocalPlayer(run);
+            NCreature? probeCreature = probePlayer?.Creature.GetCreatureNode();
+            Node2D? probeSabre = probeCreature?.Visuals?.FindChild("ArtoriaSaberSpine", true, false) as Node2D;
+            if (probeSabre != null && GodotObject.IsInstanceValid(probeSabre))
+            {
+                saberVisible = probeSabre.Visible ? "1" : "0";
+            }
+        }
+        catch
+        {
+        }
+        return $"ARTORIA_UI modal={modalName} modalValid={(modalValid ? 1 : 0)} activePopup={(_activePopup != null ? 1 : 0)} overlays={overlays} overlayTop={overlayTop} mapOpen={(mapOpen ? 1 : 0)} mapVisible={(mapVisible ? 1 : 0)} mapInTree={(mapInTree ? 1 : 0)} pending={DescribePending()} rewardFlow={(_rewardFlowRunning ? 1 : 0)} failureDrive={(_failureDriveRunning ? 1 : 0)} gen={_flowGeneration} room={room} uiFault=[{_debugUiFault}] nobleActive={Artoria.Anim.ArtoriaAnim.ActiveNobleCount} nobleTheaters={Artoria.Anim.NobleTheater.ActiveCount} saberVisible={saberVisible}";
+    }
+
+    /// <summary>按原版 Overlay 生命周期关闭选遗物屏：NOverlayStack.Remove → AfterOverlayClosed（fade tween Kill + QueueFreeSafely）→ _ExitTree 取消内部 TCS。</summary>
+    private static void CloseOverlayScreen(NChooseARelicSelection? screen)
+    {
+        if (screen == null || !GodotObject.IsInstanceValid(screen))
+        {
+            return;
+        }
+        try
+        {
+            if (screen.IsInsideTree())
+            {
+                NOverlayStack.Instance?.Remove(screen);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("CLOSE-RELIC-OVERLAY-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        try
+        {
+            if (GodotObject.IsInstanceValid(screen))
+            {
+                screen.QueueFree();
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static void CloseOverlayScreen(NChooseACardSelectionScreen? screen)
+    {
+        if (screen == null || !GodotObject.IsInstanceValid(screen))
+        {
+            return;
+        }
+        try
+        {
+            if (screen.IsInsideTree())
+            {
+                NOverlayStack.Instance?.Remove(screen);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("CLOSE-CARD-OVERLAY-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        try
+        {
+            if (GodotObject.IsInstanceValid(screen))
+            {
+                screen.QueueFree();
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>测试命令：在当前挂起的卡牌/遗物选择里选第 idx 项（同时支持测试选择器、TestMode 无屏模式与真实原版选牌/选遗物屏）。</summary>
     public static bool TryPick(int idx)
     {
         PendingCardPick? card = _pendingCardPick;
@@ -929,8 +1477,51 @@ public static partial class GrailTrialManager
             {
                 return false;
             }
-            _pendingCardPick = null;
-            return card.Tcs.TrySetResult(new[] { card.Options[idx] });
+            CardModel option = card.Options[idx];
+            NChooseACardSelectionScreen? cardScreen = card.Screen;
+            if (cardScreen != null && GodotObject.IsInstanceValid(cardScreen))
+            {
+                bool invoked = false;
+                try
+                {
+                    FieldInfo? rowField = typeof(NChooseACardSelectionScreen).GetField("_cardRow", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Control? row = rowField?.GetValue(cardScreen) as Control;
+                    List<Control> holders = row?.GetChildren().Where(c => c.GetType().Name == "NGridCardHolder").Cast<Control>().ToList() ?? new List<Control>();
+                    if (idx < holders.Count)
+                    {
+                        MethodInfo? select = typeof(NChooseACardSelectionScreen).GetMethod("SelectHolder", BindingFlags.Instance | BindingFlags.NonPublic);
+                        if (select != null)
+                        {
+                            select.Invoke(cardScreen, new object[] { holders[idx] });
+                            invoked = true;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Trace("CARD-PICK-REFLECT-ERROR " + ex.Message);
+                }
+                if (invoked && card.Tcs.Task.IsCompleted)
+                {
+                    // 原版 SelectHolder → 内部 TCS.SetResult → CardsSelected() 恢复后自行 NOverlayStack.Remove + QueueFree。
+                    return true;
+                }
+                // 原版 SelectHolder 在屏幕打开 350ms 内会忽略点击/或反射失败：直接完成我们的等待，再按原版 Overlay 生命周期关闭屏幕。
+                Trace("CARD-PICK fallback-direct invoked=" + (invoked ? 1 : 0));
+                if (ReferenceEquals(_pendingCardPick, card))
+                {
+                    _pendingCardPick = null;
+                }
+                card.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Completed, option));
+                CloseOverlayScreen(cardScreen);
+                return true;
+            }
+            // 测试选择器（ICardSelector）或 TestMode 无屏：直接完成等待，由 `artoria trial pick` 驱动。
+            if (ReferenceEquals(_pendingCardPick, card))
+            {
+                _pendingCardPick = null;
+            }
+            return card.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Completed, option));
         }
         PendingRelicPick? relic = _pendingRelicPick;
         if (relic != null)
@@ -939,9 +1530,10 @@ public static partial class GrailTrialManager
             {
                 return false;
             }
-            NChooseARelicSelection? screen = _pendingRelicScreen;
+            RelicModel chosen = relic.Candidates[idx];
+            NChooseARelicSelection? screen = relic.Screen ?? _pendingRelicScreen;
             bool invoked = false;
-            if (screen != null)
+            if (screen != null && GodotObject.IsInstanceValid(screen))
             {
                 try
                 {
@@ -951,8 +1543,11 @@ public static partial class GrailTrialManager
                     if (idx < holders.Count)
                     {
                         MethodInfo? select = typeof(NChooseARelicSelection).GetMethod("SelectHolder", BindingFlags.Instance | BindingFlags.NonPublic);
-                        select?.Invoke(screen, new object[] { holders[idx] });
-                        invoked = select != null;
+                        if (select != null)
+                        {
+                            select.Invoke(screen, new object[] { holders[idx] });
+                            invoked = true;
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -960,24 +1555,22 @@ public static partial class GrailTrialManager
                     Trace("RELIC-PICK-REFLECT-ERROR " + ex.Message);
                 }
             }
-            if (!invoked)
+            if (invoked && relic.Tcs.Task.IsCompleted)
             {
-                try
-                {
-                    if (screen != null)
-                    {
-                        NOverlayStack.Instance?.Remove(screen);
-                    }
-                }
-                catch
-                {
-                }
-                relic.Tcs.TrySetResult(relic.Candidates[idx]);
+                // 屏幕的 TCS 在 SelectHolder 内同步完成（ContinueWith ExecuteSynchronously 写入我们的结果），
+                // RelicsSelected() 随后按原版流程 NOverlayStack.Remove + QueueFree。
+                return true;
             }
-            else
+            Trace("RELIC-PICK fallback-direct invoked=" + (invoked ? 1 : 0));
+            if (ReferenceEquals(_pendingRelicPick, relic))
             {
-                // 屏幕的 TCS 在 SelectHolder 内同步完成，ContinueWith 会写入结果；这里再兜底一次（幂等）。
-                relic.Tcs.TrySetResult(relic.Candidates[idx]);
+                _pendingRelicPick = null;
+                _pendingRelicScreen = null;
+            }
+            relic.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Completed, chosen));
+            if (screen != null)
+            {
+                CloseOverlayScreen(screen);
             }
             return true;
         }
@@ -1020,7 +1613,12 @@ public static partial class GrailTrialManager
         string startTaunt = PickLine(player, CatStartTaunt);
         _state.LastStartLine = startTaunt;
         await SaveAsync();
-        await ShowNoticeAsync("圣杯试炼开始。第 1 / 6 轮挑战即将开始。\n\n「" + ResolveUser(startTaunt, player) + "」\n\n每轮胜利后立即获得本轮奖励；全部奖励处理完后可选择继续挑战，或结束试炼并保留奖励。");
+        UiWaitOutcome notice = await ShowNoticeAsync("圣杯试炼开始。第 1 / 6 轮挑战即将开始。\n\n「" + ResolveUser(startTaunt, player) + "」\n\n每轮胜利后立即获得本轮奖励；全部奖励处理完后可选择继续挑战，或结束试炼并保留奖励。");
+        if (notice == UiWaitOutcome.Interrupted)
+        {
+            Trace("SELECT start aborted (run changed while notice pending)");
+            return false;
+        }
         await LaunchRoundAsync(player, 1);
         return true;
     }
@@ -1048,6 +1646,7 @@ public static partial class GrailTrialManager
     {
         IRunState run = player.RunState;
         EnsureBound(run);
+        int gen = _flowGeneration;
         _state.Active = true;
         _state.Round = round;
         _state.CurrentAct = ActKey(run);
@@ -1058,6 +1657,11 @@ public static partial class GrailTrialManager
         EncounterModel canonical = GrailTrialConfig.GetEncounter(run.Act, round);
         EncounterModel mutable = canonical.ToMutable();
         await SaveAsync();
+        if (gen != _flowGeneration)
+        {
+            Trace("LAUNCH aborted (generation changed) round=" + round);
+            return;
+        }
         Trace($"LAUNCH round={round} encounter={canonical.Id.Entry} hp={player.Creature.CurrentHp}/{player.Creature.MaxHp} floor={run.ActFloor} coord={CoordKey(run)}");
         CombatRoom room = new(mutable, run);
         // 与原生 EnterMapPointInternal / EnterRoomDebug 一致：进入战斗前记录战斗录像初始状态
@@ -1075,6 +1679,11 @@ public static partial class GrailTrialManager
             Trace("REPLAY-INIT-ERROR " + ex.GetType().Name + ": " + ex.Message);
         }
         await RunManager.Instance.EnterRoom(room);
+        if (gen != _flowGeneration)
+        {
+            Trace("LAUNCH entered old room after generation changed round=" + round);
+            return;
+        }
         await SaveAsync();
     }
 
@@ -1082,19 +1691,31 @@ public static partial class GrailTrialManager
 
     public static async Task OnRoundWonAsync(CombatRoom room)
     {
+        bool aborted = false;
+        int gen = 0;
+        Player? player = null;
         try
         {
             IRunState run = room.CombatState.RunState;
-            Player? player = LocalContext.GetMe(run.Players);
-            if (player == null)
+            if (_bound != null && !ReferenceEquals(_bound, run))
             {
-                Trace("WON no-local-player");
+                Trace("WON ignored (bound run already changed)");
                 return;
             }
             EnsureBound(run);
+            gen = _flowGeneration;
+            player = LocalContext.GetMe(run.Players);
+            if (player == null)
+            {
+                Trace("WON no-local-player -> return-to-map");
+                await ReturnToMapAsync();
+                return;
+            }
             if (!_state.Active || _state.CurrentAct != ActKey(run))
             {
-                Trace("WON ignored (not an active trial challenge)");
+                // 奖励入口已被本模组 Prefix 接管（原版奖励被跳过）：即使状态已不是进行中试炼，也必须给出返回地图的出口，不能把玩家留在战斗结束画面。
+                Trace("WON ignored (not an active trial challenge) -> return-to-map");
+                await ReturnToMapAsync();
                 return;
             }
             int round = Math.Clamp(_state.Round, 1, GrailTrialConfig.RoundCount);
@@ -1102,12 +1723,37 @@ public static partial class GrailTrialManager
             _state.CompletedRounds = Math.Max(_state.CompletedRounds, round);
             Trace($"WON round={round} completed={_state.CompletedRounds} state={_state.Serialize()}");
             await SaveAsync();
+            if (gen != _flowGeneration)
+            {
+                Trace("WON aborted (generation changed) after save");
+                return;
+            }
             // 2) 立即生成并发放本轮基础+额外奖励；全部处理完才显示继续/结束决策（第 6 轮自动完成）
             await RunRewardFlowAsync(player);
         }
         catch (Exception ex)
         {
             Trace("WON-ERROR " + ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace);
+            aborted = true;
+        }
+        if (aborted && gen == _flowGeneration)
+        {
+            try
+            {
+                if (player != null)
+                {
+                    await AbortRewardFlowAfterErrorAsync(player, "on-round-won-exception");
+                }
+                else
+                {
+                    await ReturnToMapAsync();
+                }
+            }
+            catch (Exception ex2)
+            {
+                Trace("WON-ABORT-ERROR " + ex2.GetType().Name + ": " + ex2.Message);
+                await ReturnToMapAsync();
+            }
         }
     }
 
@@ -1278,7 +1924,8 @@ public static partial class GrailTrialManager
                             Trace("REWARD base round=" + round + " card: no candidates");
                             break;
                         }
-                        CardModel? chosen = await PickCardAsync(player, cards);
+                        CardPickResult pickBase = await PickCardAsync(player, cards);
+                        CardModel? chosen = pickBase.Outcome == UiWaitOutcome.Completed ? pickBase.Card : null;
                         if (chosen != null)
                         {
                             await CardPileCmd.Add(chosen, PileType.Deck);
@@ -1328,7 +1975,8 @@ public static partial class GrailTrialManager
         {
             case GrailTrialConfig.ExtraRewardKind.HealOrUpgrade:
             {
-                bool heal = await AskHealOrUpgradeAsync(round);
+                TrialChoiceResult extraChoice = await AskHealOrUpgradeAsync(round);
+                bool heal = extraChoice.Outcome == UiWaitOutcome.Completed && extraChoice.Value;
                 RecordExtraChoice(round, heal ? "heal" : "upgrade");
                 Trace("EXTRA round=" + round + " choice=" + (heal ? "heal" : "upgrade"));
                 if (heal)
@@ -1408,7 +2056,8 @@ public static partial class GrailTrialManager
             return;
         }
         Trace("REWARD extra round=" + round + " rarity=" + rarity + " candidates=[" + string.Join(",", cards.Select(c => c.Id.Entry + ":" + c.Rarity)) + "]");
-        CardModel? chosen = await PickCardAsync(player, cards);
+        CardPickResult pickRarity = await PickCardAsync(player, cards);
+        CardModel? chosen = pickRarity.Outcome == UiWaitOutcome.Completed ? pickRarity.Card : null;
         if (chosen != null)
         {
             await CardPileCmd.Add(chosen, PileType.Deck);
@@ -1517,22 +2166,114 @@ public static partial class GrailTrialManager
         }
     }
 
-    /// <summary>三选一卡牌奖励：原版选牌界面（NChooseACardSelectionScreen，可跳过）。</summary>
-    private static async Task<CardModel?> PickCardAsync(Player player, List<CardModel> cards)
+    /// <summary>监听真实 UI 节点的生命周期：节点被销毁/移出树或流程代际变化时通知等待方（与原版节点自身的 TCS 取消互为兜底）。</summary>
+    private static async Task WatchNodeLifecycleAsync(Node node, int generation, Func<bool> isDone, Action interrupt)
     {
-        IDisposable? scope = PushTestSelector(player);
         try
         {
-            if (UseTestSelectors)
+            SceneTree? tree = node.IsInsideTree() ? node.GetTree() : null;
+            while (tree != null && !isDone())
             {
-                // 测试选择器路径：走原版 CardSelectCmd，但由 selector 替代 UI。
-                BlockingPlayerChoiceContext ctx = new();
-                return await CardSelectCmd.FromChooseACardScreen(ctx, cards, player, canSkip: true);
+                if (generation != _flowGeneration)
+                {
+                    interrupt();
+                    return;
+                }
+                if (!GodotObject.IsInstanceValid(node) || !node.IsInsideTree())
+                {
+                    interrupt();
+                    return;
+                }
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
-            // 正式游玩（单人）：直接显示原版三选一选牌界面 NChooseACardSelectionScreen 并等待玩家选择。
-            // 不走 PlayerChoiceSynchronizer（单人无需同步）；选择结果由屏幕的 CardsSelected() 返回。
+        }
+        catch
+        {
+            interrupt();
+        }
+    }
+
+    /// <summary>
+    /// 三选一卡牌奖励：原版选牌界面（NChooseACardSelectionScreen，可跳过）。
+    ///  · UseTestSelectors：走原版 CardSelectCmd，由 ICardSelector 测试选择器等待 `artoria trial pick`（保留测试模式）；
+    ///  · 正常游戏：真实原版选牌屏，支持原版点击与 `artoria trial pick` 驱动的原版 SelectHolder/Overlay 生命周期；
+    ///  · 创建失败 → Unavailable（调用方跳过该奖励，不挂起）；节点被销毁/取消 → 同代重试一次，仍失败 → Unavailable；
+    ///  · run 切换/读档/recover（代际变化）→ Interrupted，旧流程中止。
+    /// </summary>
+    private static async Task<CardPickResult> PickCardAsync(Player player, List<CardModel> cards)
+    {
+        if (UseTestSelectors)
+        {
+            int selectorGen = _flowGeneration;
+            IDisposable? scope = PushTestSelector(player);
+            try
+            {
+                BlockingPlayerChoiceContext ctx = new();
+                CardModel? chosen = await CardSelectCmd.FromChooseACardScreen(ctx, cards, player, canSkip: true);
+                if (selectorGen != _flowGeneration)
+                {
+                    // run 切换/读档/recover 重置：旧选择链必须中止，不能把“被中断”误当作玩家跳过而写回新代奖励记录。
+                    Trace("PICK-CARD selector interrupted by generation change");
+                    return new CardPickResult(UiWaitOutcome.Interrupted, null);
+                }
+                PendingCardPick? sp = _pendingCardPick;
+                UiWaitOutcome outcome = UiWaitOutcome.Completed;
+                if (chosen == null && sp != null && (sp.LastOutcome != UiWaitOutcome.Completed || sp.CancelledByLifecycle))
+                {
+                    outcome = sp.CancelledByLifecycle || sp.LastOutcome == UiWaitOutcome.Interrupted
+                        ? UiWaitOutcome.Interrupted
+                        : UiWaitOutcome.Unavailable;
+                }
+                if (sp != null && ReferenceEquals(_pendingCardPick, sp))
+                {
+                    _pendingCardPick = null;
+                }
+                if (outcome != UiWaitOutcome.Completed)
+                {
+                    Trace("PICK-CARD selector outcome=" + outcome);
+                    return new CardPickResult(outcome, null);
+                }
+                Trace("PICK-CARD selector selected=" + (chosen?.Id.Entry ?? "none"));
+                return new CardPickResult(UiWaitOutcome.Completed, chosen);
+            }
+            catch (Exception ex)
+            {
+                PendingCardPick? sp = _pendingCardPick;
+                bool interrupted = ex is OperationCanceledException || (sp != null && sp.CancelledByLifecycle) || (sp != null && sp.Generation != _flowGeneration);
+                if (sp != null && ReferenceEquals(_pendingCardPick, sp))
+                {
+                    _pendingCardPick = null;
+                }
+                Trace("PICK-CARD-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                return new CardPickResult(interrupted ? UiWaitOutcome.Interrupted : UiWaitOutcome.Unavailable, null);
+            }
+            finally
+            {
+                try
+                {
+                    scope?.Dispose();
+                }
+                catch
+                {
+                }
+            }
+        }
+        if (TestMode.IsOn)
+        {
+            // 保留既有 TestMode 语义：未打开 UseTestSelectors 时原版选牌屏为空，卡牌奖励直接跳过（不挂起）。
+            Trace("CARD-SCREEN skipped (TestMode without selector)");
+            return new CardPickResult(UiWaitOutcome.Completed, null);
+        }
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            PendingCardPick pending = new() { Options = cards, Generation = _flowGeneration };
+            _pendingCardPick = pending;
             NChooseACardSelectionScreen? screen = null;
-            if (!TestMode.IsOn)
+            if (_debugUiFault == "card-create")
+            {
+                Trace("CARD-SCREEN injected-failure");
+            }
+            else
             {
                 try
                 {
@@ -1545,38 +2286,97 @@ public static partial class GrailTrialManager
             }
             if (screen == null)
             {
-                Trace("CARD-SCREEN null (TestMode or show failed)");
-                return null;
+                if (ReferenceEquals(_pendingCardPick, pending))
+                {
+                    _pendingCardPick = null;
+                }
+                Trace("CARD-SCREEN null (show failed) attempt=" + attempt);
+                if (attempt == 0)
+                {
+                    await Task.Delay(120);
+                    continue;
+                }
+                return new CardPickResult(UiWaitOutcome.Unavailable, null);
             }
+            pending.Screen = screen;
             Trace("CARD-SCREEN shown count=" + cards.Count + " overlays=" + (NOverlayStack.Instance?.ScreenCount ?? -1));
-            IEnumerable<CardModel>? result = await screen.CardsSelected();
-            CardModel? chosen = result?.FirstOrDefault();
-            Trace("CARD-SCREEN selected=" + (chosen?.Id.Entry ?? "none"));
-            return chosen;
-        }
-        catch (Exception ex)
-        {
-            string extra = "";
             try
             {
-                extra = " overlays=" + (NOverlayStack.Instance?.ScreenCount ?? -1);
+                Task<IEnumerable<CardModel>> ui = screen.CardsSelected();
+                _ = ui.ContinueWith(t =>
+                {
+                    try
+                    {
+                        if (t.IsCompletedSuccessfully)
+                        {
+                            pending.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Completed, t.Result?.FirstOrDefault()));
+                        }
+                        else if (t.IsCanceled)
+                        {
+                            pending.CancelledByLifecycle = true;
+                            Trace("CARD-SCREEN canceled (node exited) → Interrupted");
+                            pending.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Interrupted, null));
+                        }
+                        else
+                        {
+                            string msg = t.Exception?.GetBaseException().Message ?? "unknown";
+                            Trace("CARD-SCREEN-TASK-ERROR " + msg);
+                            pending.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Unavailable, null));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace("CARD-SCREEN-CONTINUATION-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                        pending.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Unavailable, null));
+                    }
+                }, TaskContinuationOptions.ExecuteSynchronously);
+                _ = WatchNodeLifecycleAsync(screen, pending.Generation, () => pending.Tcs.Task.IsCompleted, () =>
+                {
+                    pending.CancelledByLifecycle = true;
+                    pending.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Interrupted, null));
+                });
             }
-            catch
+            catch (Exception ex)
             {
+                Trace("CARD-SCREEN-AWAIT-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                pending.Tcs.TrySetResult(new CardPickResult(UiWaitOutcome.Unavailable, null));
             }
-            Trace("PICK-CARD-ERROR " + ex.GetType().Name + ": " + ex.Message + extra + "\n" + ex.StackTrace);
-            return null;
+            CardPickResult r = await pending.Tcs.Task;
+            if (ReferenceEquals(_pendingCardPick, pending))
+            {
+                _pendingCardPick = null;
+            }
+            if (r.Outcome != UiWaitOutcome.Completed)
+            {
+                CloseOverlayScreen(screen);
+            }
+            if (r.Outcome == UiWaitOutcome.Interrupted)
+            {
+                if (pending.Generation != _flowGeneration)
+                {
+                    Trace("CARD-SCREEN interrupted by generation change");
+                    return r;
+                }
+                if (attempt == 0)
+                {
+                    await Task.Delay(120);
+                    continue;
+                }
+                return new CardPickResult(UiWaitOutcome.Unavailable, null);
+            }
+            if (r.Outcome == UiWaitOutcome.Unavailable)
+            {
+                if (attempt == 0)
+                {
+                    await Task.Delay(120);
+                    continue;
+                }
+                return r;
+            }
+            Trace("CARD-SCREEN selected=" + (r.Card?.Id.Entry ?? "none"));
+            return r;
         }
-        finally
-        {
-            try
-            {
-                scope?.Dispose();
-            }
-            catch
-            {
-            }
-        }
+        return new CardPickResult(UiWaitOutcome.Unavailable, null);
     }
 
     /// <summary>强化奖励：原版牌组升级选择界面（CardSelectCmd.FromDeckForUpgrade）。</summary>
@@ -1715,7 +2515,8 @@ public static partial class GrailTrialManager
             Trace("REWARD relic: no candidates round=" + round);
             return;
         }
-        RelicModel? chosen = await PickRelicAsync(player, candidates);
+        RelicPickResult relicPick = await PickRelicAsync(player, candidates);
+        RelicModel? chosen = relicPick.Outcome == UiWaitOutcome.Completed ? relicPick.Relic : null;
         if (chosen == null)
         {
             Trace("REWARD relic skipped round=" + round);
@@ -1732,25 +2533,71 @@ public static partial class GrailTrialManager
         }
     }
 
-    /// <summary>原版遗物三选一界面（NChooseARelicSelection）；测试由 `artoria trial pick` 驱动。</summary>
-    private static async Task<RelicModel?> PickRelicAsync(Player player, List<RelicModel> candidates)
+    /// <summary>
+    /// 原版遗物三选一界面（NChooseARelicSelection）；测试由 `artoria trial pick` 驱动（走原版 SelectHolder）。
+    ///  · TestMode：保留既有约定（UI 恒为 null），等待 `artoria trial pick` 命令完成挂起的 TCS；
+    ///  · 正常游戏：UI 创建失败/ShowScreen 返回 null 或抛异常 → 至多重试一次后返回 Unavailable（调用方把遗物奖励标 skipped，不发放、不挂起）；
+    ///  · 成功/异常/取消（节点退出 _ExitTree → SetCanceled）全部得到处理；节点被销毁/移除但 run 未切换 → 重试重建一次，仍失败 → Unavailable；
+    ///  · run 切换/读档/recover（代际变化）→ Interrupted，旧流程中止。
+    /// </summary>
+    private static async Task<RelicPickResult> PickRelicAsync(Player player, List<RelicModel> candidates)
     {
-        PendingRelicPick pending = new() { Candidates = candidates };
-        _pendingRelicPick = pending;
-        NChooseARelicSelection? screen = null;
-        try
+        if (TestMode.IsOn)
         {
-            if (!TestMode.IsOn)
+            PendingRelicPick pendingTm = new() { Candidates = candidates, Generation = _flowGeneration };
+            _pendingRelicPick = pendingTm;
+            _pendingRelicScreen = null;
+            Trace("RELIC-UI testmode-wait candidates=" + candidates.Count);
+            try
             {
-                screen = NChooseARelicSelection.ShowScreen(candidates);
+                return await pendingTm.Tcs.Task;
+            }
+            finally
+            {
+                if (ReferenceEquals(_pendingRelicPick, pendingTm))
+                {
+                    _pendingRelicPick = null;
+                    _pendingRelicScreen = null;
+                }
             }
         }
-        catch (Exception ex)
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            Trace("RELIC-UI-ERROR " + ex.GetType().Name + ": " + ex.Message);
-        }
-        if (screen != null)
-        {
+            PendingRelicPick pending = new() { Candidates = candidates, Generation = _flowGeneration };
+            _pendingRelicPick = pending;
+            _pendingRelicScreen = null;
+            NChooseARelicSelection? screen = null;
+            if (_debugUiFault == "relic-create")
+            {
+                Trace("RELIC-UI injected-failure");
+            }
+            else
+            {
+                try
+                {
+                    screen = NChooseARelicSelection.ShowScreen(candidates);
+                }
+                catch (Exception ex)
+                {
+                    Trace("RELIC-UI-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+            if (screen == null)
+            {
+                if (ReferenceEquals(_pendingRelicPick, pending))
+                {
+                    _pendingRelicPick = null;
+                    _pendingRelicScreen = null;
+                }
+                Trace("RELIC-UI-UNAVAILABLE create-failed attempt=" + attempt);
+                if (attempt == 0)
+                {
+                    await Task.Delay(120);
+                    continue;
+                }
+                return new RelicPickResult(UiWaitOutcome.Unavailable, null);
+            }
+            pending.Screen = screen;
             _pendingRelicScreen = screen;
             try
             {
@@ -1761,53 +2608,131 @@ public static partial class GrailTrialManager
                     {
                         if (t.IsCompletedSuccessfully)
                         {
-                            pending.Tcs.TrySetResult(t.Result?.FirstOrDefault());
+                            pending.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Completed, t.Result?.FirstOrDefault()));
+                        }
+                        else if (t.IsCanceled)
+                        {
+                            pending.CancelledByLifecycle = true;
+                            Trace("RELIC-UI canceled (node exited) → Interrupted");
+                            pending.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Interrupted, null));
                         }
                         else
                         {
-                            pending.Tcs.TrySetResult(null);
+                            string msg = t.Exception?.GetBaseException().Message ?? "unknown";
+                            Trace("RELIC-UI-TASK-ERROR " + msg);
+                            pending.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Unavailable, null));
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        Trace("RELIC-UI-CONTINUATION-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                        pending.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Unavailable, null));
                     }
+                }, TaskContinuationOptions.ExecuteSynchronously);
+                _ = WatchNodeLifecycleAsync(screen, pending.Generation, () => pending.Tcs.Task.IsCompleted, () =>
+                {
+                    pending.CancelledByLifecycle = true;
+                    pending.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Interrupted, null));
                 });
             }
             catch (Exception ex)
             {
-                Trace("RELIC-UI-AWAIT-ERROR " + ex.Message);
+                Trace("RELIC-UI-AWAIT-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                pending.Tcs.TrySetResult(new RelicPickResult(UiWaitOutcome.Unavailable, null));
             }
-        }
-        try
-        {
-            return await pending.Tcs.Task;
-        }
-        finally
-        {
+            RelicPickResult r = await pending.Tcs.Task;
             if (ReferenceEquals(_pendingRelicPick, pending))
             {
                 _pendingRelicPick = null;
                 _pendingRelicScreen = null;
             }
+            if (r.Outcome != UiWaitOutcome.Completed)
+            {
+                CloseOverlayScreen(screen);
+            }
+            if (r.Outcome == UiWaitOutcome.Interrupted)
+            {
+                if (pending.Generation != _flowGeneration)
+                {
+                    Trace("RELIC-UI interrupted by generation change");
+                    return r;
+                }
+                if (attempt == 0)
+                {
+                    await Task.Delay(120);
+                    continue;
+                }
+                Trace("RELIC-UI-LIFECYCLE-EXHAUSTED → Unavailable");
+                return new RelicPickResult(UiWaitOutcome.Unavailable, null);
+            }
+            if (r.Outcome == UiWaitOutcome.Unavailable)
+            {
+                if (attempt == 0)
+                {
+                    await Task.Delay(120);
+                    continue;
+                }
+                return r;
+            }
+            Trace("RELIC-UI selected=" + (r.Relic?.Id.Entry ?? "none"));
+            return r;
         }
+        return new RelicPickResult(UiWaitOutcome.Unavailable, null);
     }
 
+    /// <summary>
+    /// 返回地图：优先走原版 ProceedFromTerminalRewardsScreenAsync（正常战斗/试炼结束后的结算屏之后）。
+    /// 异常时按层级兜底：先按原版生命周期清掉本模组残留弹窗/失效模态，再 Proceed() 直接打开地图；
+    /// 仍失败则 EnterRoom(new MapRoom()) 强制切换房间——保证奖励流程异常后不会留下无法操作的战斗结束界面。
+    /// </summary>
     private static async Task ReturnToMapAsync()
     {
         try
         {
             await RunManager.Instance.ProceedFromTerminalRewardsScreenAsync();
+            Trace("RETURN-MAP ok");
+            return;
         }
         catch (Exception ex)
         {
             Trace("RETURN-MAP-ERROR " + ex.GetType().Name + ": " + ex.Message);
-            try
+        }
+        try
+        {
+            // 清理本模组仍挂起的弹窗（先 ClearIfOpen 再释放，遵循原版生命周期）；若没有挂起弹窗则只清理失效的 OpenModal。
+            NGenericPopup? popup = _activePopup;
+            if (popup != null)
             {
-                RunManager.Instance.Proceed();
+                _activePopup = null;
+                ReleasePopupNode(popup);
             }
-            catch
+            else
             {
+                ClearStaleModalIfNeeded("RETURN-MAP");
             }
+        }
+        catch (Exception ex)
+        {
+            Trace("RETURN-MAP-CLEAN-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        try
+        {
+            RunManager.Instance.Proceed();
+            Trace("RETURN-MAP proceed-fallback");
+            return;
+        }
+        catch (Exception ex)
+        {
+            Trace("RETURN-MAP-PROCEED-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        try
+        {
+            await RunManager.Instance.EnterRoom(new MapRoom());
+            Trace("RETURN-MAP enter-room-fallback");
+        }
+        catch (Exception ex)
+        {
+            Trace("RETURN-MAP-ENTER-ERROR " + ex.GetType().Name + ": " + ex.Message);
         }
     }
 

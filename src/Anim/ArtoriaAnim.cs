@@ -9,6 +9,8 @@ using MegaCrit.Sts2.Core.Bindings.MegaSpine;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Rooms;
+using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Settings;
 
@@ -103,6 +105,13 @@ public static class ArtoriaAnim
 
     private static void RegisterNoble(Creature creature)
     {
+        // 上一场战斗的演出若因场景切换/异常未正常收尾：允许其计数失效，绝不让旧战斗的宝具保护/计数拖住新战斗。
+        if (_nobleCombat != null && !ReferenceEquals(_nobleCombat, creature.CombatState))
+        {
+            Trace("NOBLE-STALE-RESET oldCombat=" + _nobleCombat.GetHashCode() + " active=" + _nobleActive);
+            _nobleActive = 0;
+            _nobleCombat = null;
+        }
         _nobleCombat = creature.CombatState;
         _nobleActive++;
     }
@@ -124,13 +133,19 @@ public static class ArtoriaAnim
     {
         try
         {
-            return _nobleActive > 0 && combatState != null && ReferenceEquals(_nobleCombat, combatState);
+            return _nobleActive > 0
+                   && combatState != null
+                   && ReferenceEquals(_nobleCombat, combatState)
+                   && CombatManager.Instance.IsInProgress;
         }
         catch
         {
             return false;
         }
     }
+
+    /// <summary>当前仍有宝具演出保护计数的数量（调试探针用；正常应回到 0）。</summary>
+    public static int ActiveNobleCount => _nobleActive;
 
     public static bool IsPlayingNoble(Creature? creature)
     {
@@ -464,8 +479,15 @@ public static class ArtoriaAnim
             if (!hitDone)
             {
                 hitDone = true;
-                Trace("NOBLE-DAMAGE-NODE onHit");
-                await onHit();
+                if (CanSettleNoble(creature))
+                {
+                    Trace("NOBLE-DAMAGE-NODE onHit");
+                    await onHit();
+                }
+                else
+                {
+                    Trace("NOBLE-SETTLE-SKIPPED battle/scene gone (old lib)");
+                }
             }
             if (hasVisual && state.NobleToken == token && state.PlayingNoble)
             {
@@ -482,7 +504,22 @@ public static class ArtoriaAnim
             if (!hitDone)
             {
                 hitDone = true;
-                await onHit();
+                try
+                {
+                    if (CanSettleNoble(creature))
+                    {
+                        Trace("NOBLE-DAMAGE-NODE onHit (finally, old lib)");
+                        await onHit();
+                    }
+                    else
+                    {
+                        Trace("NOBLE-SETTLE-SKIPPED battle/scene gone (old lib finally)");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Trace("NOBLE-ONHIT-FINALLY-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                }
             }
             UnregisterNoble(creature);
             if (state.NobleToken == token)
@@ -525,6 +562,8 @@ public static class ArtoriaAnim
         bool completed = false;
         NobleTheater? theater = null;
         Node2D? sabre = null;
+        bool hidSabre = false;
+        bool sabreWasVisible = true;
         try
         {
             bool hasVisual = !IsInstant() && GetSprite(creature) != null;
@@ -540,12 +579,22 @@ public static class ArtoriaAnim
                 }
                 if (theater != null && sabre != null && tree != null)
                 {
-                    // 战斗中原来的 Saber 立绘节点先藏起来；舞台内 Actor 与 np.geom 网格接管画面。
+                    // 战斗中原来的 Saber 立绘节点先藏起来；舞台内 Actor 与 np.geom 网格接管画面。记录原可见性，收尾时恢复。
+                    sabreWasVisible = sabre.Visible;
                     sabre.Visible = false;
+                    hidSabre = true;
                     float speed = PlaybackSpeed();
                     float show = 0f;
                     ulong lastTick = Time.GetTicksMsec();
+                    ulong lastProgressMs = lastTick;
+                    ulong activeWallMs = 0;
+                    ulong wallStartMs = lastTick;
+                    ulong hardActiveLimitMs = 90000UL;     // 非暂停活跃墙钟硬上限（Normal 约 19s / Fast 约 6s，留足余量）
+                    ulong stallLimitMs = 3000UL;           // 非暂停但演出时钟连续 3s 不推进 → 视为卡住
+                    ulong wallHardCapMs = 600000UL;        // 含暂停的总墙钟硬上限（防 timeScale=0 / 永久冻结导致舞台永不释放）
                     bool valid = true;
+                    bool stalled = false;
+                    bool wallCapped = false;
                     Trace($"NOBLE-THEATER start speed={speed:0.###}");
                     while (show < NobleAtlasHitSeconds)
                     {
@@ -556,24 +605,61 @@ public static class ArtoriaAnim
                         }
                         await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
                         ulong now = Time.GetTicksMsec();
-                        float dt = (now - lastTick) / 1000f;
+                        ulong elapsed = now - lastTick;
                         lastTick = now;
-                        if (!tree.Paused && !CombatManager.Instance.IsPaused)
+                        bool active = !tree.Paused && !CombatManager.Instance.IsPaused;
+                        if (active)
                         {
-                            show += dt * (float)Engine.TimeScale * speed;
+                            activeWallMs += elapsed;
+                            float before = show;
+                            show += (elapsed / 1000f) * (float)Engine.TimeScale * speed;
+                            if (show > before + 0.0001f)
+                            {
+                                lastProgressMs = now;
+                            }
+                            if (now - lastProgressMs > stallLimitMs)
+                            {
+                                stalled = true;
+                                valid = false;
+                                Trace($"NOBLE-ATLAS-STALL phase=hit show={show:0.###} activeMs={activeWallMs}");
+                                break;
+                            }
+                            if (activeWallMs > hardActiveLimitMs)
+                            {
+                                valid = false;
+                                Trace($"NOBLE-ATLAS-ACTIVE-LIMIT phase=hit show={show:0.###} activeMs={activeWallMs}");
+                                break;
+                            }
+                        }
+                        if (now - wallStartMs > wallHardCapMs)
+                        {
+                            wallCapped = true;
+                            valid = false;
+                            Trace($"NOBLE-ATLAS-WALL-CAP phase=hit show={show:0.###}");
+                            break;
                         }
                         theater.Render(show);
                     }
-                    Trace($"NOBLE-HITPOINT reached={valid && show >= NobleAtlasHitSeconds} live={valid} show={show:0.###} stalled=False interrupted={!valid}");
+                    Trace($"NOBLE-HITPOINT reached={valid && show >= NobleAtlasHitSeconds} live={valid} show={show:0.###} stalled={stalled} wallCapped={wallCapped} interrupted={!valid}");
                     if (!hitDone)
                     {
                         hitDone = true;
-                        Trace("NOBLE-DAMAGE-NODE onHit");
-                        await onHit();
+                        if (CanSettleNoble(creature))
+                        {
+                            Trace("NOBLE-DAMAGE-NODE onHit");
+                            await onHit();
+                        }
+                        else
+                        {
+                            Trace("NOBLE-SETTLE-SKIPPED battle/scene gone at hit");
+                        }
                     }
                     if (valid && state.NobleToken == token && state.PlayingNoble)
                     {
                         lastTick = Time.GetTicksMsec();
+                        lastProgressMs = lastTick;
+                        activeWallMs = 0;
+                        wallStartMs = lastTick;
                         while (show < NobleAtlasEndSeconds)
                         {
                             if (!NobleStillValid(creature, state, token, sabre, theater))
@@ -583,24 +669,58 @@ public static class ArtoriaAnim
                             }
                             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
                             ulong now = Time.GetTicksMsec();
-                            float dt = (now - lastTick) / 1000f;
+                            ulong elapsed = now - lastTick;
                             lastTick = now;
-                            if (!tree.Paused && !CombatManager.Instance.IsPaused)
+                            bool active = !tree.Paused && !CombatManager.Instance.IsPaused;
+                            if (active)
                             {
-                                show += dt * (float)Engine.TimeScale * speed;
+                                activeWallMs += elapsed;
+                                float before = show;
+                                show += (elapsed / 1000f) * (float)Engine.TimeScale * speed;
+                                if (show > before + 0.0001f)
+                                {
+                                    lastProgressMs = now;
+                                }
+                                if (now - lastProgressMs > stallLimitMs)
+                                {
+                                    stalled = true;
+                                    valid = false;
+                                    Trace($"NOBLE-ATLAS-STALL phase=end show={show:0.###} activeMs={activeWallMs}");
+                                    break;
+                                }
+                                if (activeWallMs > hardActiveLimitMs)
+                                {
+                                    valid = false;
+                                    Trace($"NOBLE-ATLAS-ACTIVE-LIMIT phase=end show={show:0.###} activeMs={activeWallMs}");
+                                    break;
+                                }
+                            }
+                            if (now - wallStartMs > wallHardCapMs)
+                            {
+                                wallCapped = true;
+                                valid = false;
+                                Trace($"NOBLE-ATLAS-WALL-CAP phase=end show={show:0.###}");
+                                break;
                             }
                             theater.Render(Mathf.Min(show, NobleAtlasEndSeconds));
                         }
                         completed = valid && show >= NobleAtlasEndSeconds;
-                        Trace($"NOBLE-COMPLETE reachedEnd={completed} show={show:0.###} interrupted={!valid}");
+                        Trace($"NOBLE-COMPLETE reachedEnd={completed} show={show:0.###} stalled={stalled} wallCapped={wallCapped} interrupted={!valid}");
                     }
                 }
             }
             if (!hitDone)
             {
                 hitDone = true;
-                Trace("NOBLE-DAMAGE-NODE onHit (no theater)");
-                await onHit();
+                if (CanSettleNoble(creature))
+                {
+                    Trace("NOBLE-DAMAGE-NODE onHit (no theater)");
+                    await onHit();
+                }
+                else
+                {
+                    Trace("NOBLE-SETTLE-SKIPPED battle/scene gone (no theater)");
+                }
             }
         }
         finally
@@ -610,11 +730,19 @@ public static class ArtoriaAnim
                 hitDone = true;
                 try
                 {
-                    await onHit();
+                    if (CanSettleNoble(creature))
+                    {
+                        Trace("NOBLE-DAMAGE-NODE onHit (finally, atlas)");
+                        await onHit();
+                    }
+                    else
+                    {
+                        Trace("NOBLE-SETTLE-SKIPPED battle/scene gone (finally atlas)");
+                    }
                 }
                 catch
                 {
-                    // 异常兜底：保证结算调用恰好一次，不掩盖原始异常。
+                    // 异常兜底：保证结算调用恰好一次，不掩盖原始异常；舞台释放与立绘恢复仍必须执行。
                 }
             }
             if (theater != null)
@@ -627,14 +755,16 @@ public static class ArtoriaAnim
                 {
                     // 节点可能已随场景释放。
                 }
+                Trace("NOBLE-THEATER-DISPOSED");
             }
-            if (sabre != null)
+            if (hidSabre && sabre != null)
             {
                 try
                 {
                     if (GodotObject.IsInstanceValid(sabre))
                     {
-                        sabre.Visible = true;
+                        sabre.Visible = sabreWasVisible;
+                        Trace("NOBLE-RESTORE sabreVisible=" + (sabre.Visible ? 1 : 0));
                     }
                 }
                 catch
@@ -672,11 +802,60 @@ public static class ArtoriaAnim
         {
             return false;
         }
-        if (theater.Disposed)
+        if (!theater.IsAlive)
+        {
+            return false;
+        }
+        try
+        {
+            NCreature? node = creature.GetCreatureNode();
+            if (node == null || !GodotObject.IsInstanceValid(node) || !node.IsInsideTree())
+            {
+                return false;
+            }
+            // 场景切换：当前房间已不是这场战斗（返回地图/事件/读档/进入新战斗）→ 立即让舞台收尾。
+            IRunState? run = RunManager.Instance?.DebugOnlyGetState();
+            if (run == null || run.CurrentRoom is not CombatRoom current || !ReferenceEquals(current.CombatState, creature.CombatState))
+            {
+                return false;
+            }
+        }
+        catch
         {
             return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// 中断时是否仍应补调用 onHit（保证宝具效果恰好一次且只在原战斗内）：
+    /// 仅当玩家存活、同一场战斗仍在进行且当前房间仍是这场战斗时才结算；
+    /// 场景已切换（返回地图/事件/读档/新战斗）或战斗已结束时不补结算，避免在新场景重复发放/伤害。
+    /// </summary>
+    private static bool CanSettleNoble(Creature creature)
+    {
+        try
+        {
+            if (!creature.IsAlive)
+            {
+                return false;
+            }
+            ICombatState? cs = creature.CombatState;
+            if (cs == null || !CombatManager.Instance.IsInProgress)
+            {
+                return false;
+            }
+            IRunState? run = RunManager.Instance?.DebugOnlyGetState();
+            if (run == null || run.CurrentRoom is not CombatRoom current || !ReferenceEquals(current.CombatState, cs))
+            {
+                return false;
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // ---- 外部触发 / 宝具保护（由 ArtoriaDeathPatch 的 Harmony Prefix/Postfix 调用）----

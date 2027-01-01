@@ -54,7 +54,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc]";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uifault <none|popup-create|popup-add-reject|relic-create|card-create>|uikill-popup [direct]|uikill-overlay]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -1058,6 +1058,28 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 sb.Append("gotRewards=[" + (through > 0 ? GrailTrialManager.RewardsSummary(through).Replace("\n", " / ").Replace("  ", "") : "-") + "] ");
                 sb.Append("rewards=[" + string.Join(" | ", GrailTrialManager.GetRewardRecords().Select(DescribeRewardRecord)) + "]");
                 return new CmdResult(true, sb.ToString());
+            }
+            case "uistate":
+            {
+                // 调试/测试探针：模态/Overlay/地图/挂起任务/宝具舞台计数（用于真实窗口与异常恢复断言）。
+                return new CmdResult(true, GrailTrialManager.DescribeUiProbe(run));
+            }
+            case "uifault":
+            {
+                string mode = args.Length > 2 ? args[2] : "none";
+                GrailTrialManager.DebugSetUiFault(mode);
+                return new CmdResult(true, "ARTORIA_TRIAL_UIFAULT mode=" + (GrailTrialManager.DebugUiFault.Length == 0 ? "none" : GrailTrialManager.DebugUiFault));
+            }
+            case "uikill-popup":
+            {
+                bool viaModalClear = args.Length <= 2 || !args[2].Equals("direct", StringComparison.OrdinalIgnoreCase);
+                bool ok = GrailTrialManager.DebugKillActivePopup(viaModalClear);
+                return new CmdResult(true, "ARTORIA_TRIAL_UIKILL-POPUP ok=" + (ok ? 1 : 0) + " via=" + (viaModalClear ? "modal-clear" : "direct-queuefree") + " pending=" + GrailTrialManager.DescribePending());
+            }
+            case "uikill-overlay":
+            {
+                bool ok = GrailTrialManager.DebugKillActiveOverlay();
+                return new CmdResult(true, "ARTORIA_TRIAL_UIKILL-OVERLAY ok=" + (ok ? 1 : 0) + " pending=" + GrailTrialManager.DescribePending());
             }
             case "options":
             case "restsite":

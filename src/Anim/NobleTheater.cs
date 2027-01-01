@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using Godot;
 using MegaCrit.Sts2.Core.Bindings.MegaSpine;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -117,9 +118,34 @@ internal sealed class NobleTheater : IDisposable
     private readonly Action<string> _trace;
     private FrameData? _frame;
     private int _lastFrame = -1;
-    private bool _disposed;
+    private volatile bool _disposed;
+
+    private static int _activeCount;
+
+    /// <summary>当前仍挂在 SceneTree.Root 下的宝具舞台 CanvasLayer 数量（用于调试探针确认全屏黑底舞台无残留）。</summary>
+    public static int ActiveCount => Volatile.Read(ref _activeCount);
 
     public bool Disposed => _disposed;
+
+    /// <summary>舞台是否仍有效且挂在树内（场景切换/节点被销毁后为 false，演出循环据此立即收尾）。</summary>
+    public bool IsAlive
+    {
+        get
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+            try
+            {
+                return GodotObject.IsInstanceValid(_layer) && _layer.IsInsideTree();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
 
     private NobleTheater(Creature creature, Action<string> trace)
     {
@@ -199,6 +225,7 @@ internal sealed class NobleTheater : IDisposable
             throw new InvalidOperationException("NobleTheater: no scene tree");
         }
         tree.Root.AddChild(_layer);
+        Interlocked.Increment(ref _activeCount);
     }
 
     /// <summary>尝试创建舞台；资源缺失或失败时返回 null（调用方回退为只播角色动作）。</summary>
@@ -273,8 +300,13 @@ internal sealed class NobleTheater : IDisposable
     /// <summary>按演出时间（动画时间，秒，已经乘以 Fast 倍率、已含 hitstop 放慢）渲染一帧画面。</summary>
     public void Render(float time)
     {
-        if (_disposed)
+        if (_disposed || !IsAlive)
         {
+            if (!_disposed)
+            {
+                _trace("NOBLE-THEATER-NOT-IN-TREE → dispose");
+                Dispose();
+            }
             return;
         }
         try
@@ -433,10 +465,15 @@ internal sealed class NobleTheater : IDisposable
             return;
         }
         _disposed = true;
+        Interlocked.Decrement(ref _activeCount);
         try
         {
             if (GodotObject.IsInstanceValid(_layer))
             {
+                // 立即停止渲染并脱离 Root（不等帧末 QueueFree）：全屏黑底不会在场景切换后继续盖屏；QueueFree 仍按原版释放节点。
+                _layer.Visible = false;
+                Node? parent = _layer.GetParent();
+                parent?.RemoveChild(_layer);
                 _layer.QueueFree();
             }
         }
