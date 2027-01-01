@@ -8,6 +8,7 @@ using Artoria.Audio;
 using Artoria.Character;
 using Artoria.Powers;
 using Artoria.Relics;
+using Artoria.Trial;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Commands.Builders;
@@ -18,7 +19,9 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Powers;
+using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Factories;
+using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Localization;
@@ -50,7 +53,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -550,6 +553,11 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     return new CmdResult(true, rb.ToString());
                 }
 
+                case "trial":
+                {
+                    return TrialCommand(me, args);
+                }
+
                 case "restenter":
                 {
                     // 测试用：模拟进入一次真实篝火访问（把当前房间栈顶换成新的 RestSiteRoom 实例，并通知遗物 AfterRoomEntered）。
@@ -1013,6 +1021,343 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
         catch (Exception ex)
         {
             ModEntry.Logger.Info("[ArtoriaPreview] failed: " + ex);
+        }
+    }
+
+    // ---------------- 圣杯试炼（DebugOnly 测试驱动） ----------------
+
+    private static CmdResult TrialCommand(Player me, string[] args)
+    {
+        string sub = args.Length > 1 ? args[1].ToLowerInvariant() : "state";
+        IRunState run = me.RunState;
+        switch (sub)
+        {
+            case "state":
+            {
+                GrailTrialManager.GrailTrialState s = GrailTrialManager.Snapshot(run);
+                int through = s.Claiming ? s.ClaimTarget : (s.Active ? Math.Max(s.CompletedRounds, s.Round - 1) : 0);
+                StringBuilder sb = new();
+                sb.Append($"ARTORIA_TRIAL active={(s.Active ? 1 : 0)} round={s.Round} completed={s.CompletedRounds} claiming={(s.Claiming ? 1 : 0)} target={s.ClaimTarget} granted={s.ClaimGrantedThrough} ");
+                sb.Append($"act={GrailTrialManager.ActKey(run)} floor={run.ActFloor} coord={GrailTrialManager.CoordKey(run)} claimedActs=[{s.ClaimedActs}] failedAt=[{s.FailedAt}] failedHere={(GrailTrialManager.IsFailedAtThisRestSite(run) ? 1 : 0)} claimedHere={(GrailTrialManager.IsClaimedThisAct(run) ? 1 : 0)} ");
+                sb.Append($"canOffer={(GrailTrialManager.ShouldAddRestSiteOption(me) ? 1 : 0)} enabled={(GrailTrialManager.IsRestSiteOptionEnabled(me) ? 1 : 0)} pending={GrailTrialManager.DescribePending()} ");
+                sb.Append($"gold={me.Gold} hp={me.Creature.CurrentHp}/{me.Creature.MaxHp} inProgress={(RunManager.Instance.IsInProgress ? 1 : 0)} hasRunEnded={(RunManager.Instance.HasRunEnded ? 1 : 0)} room={run.CurrentRoom?.GetType().Name ?? "null"} ");
+                if (run.CurrentRoom is CombatRoom cr)
+                {
+                    sb.Append($"encounter={cr.Encounter.Id.Entry} roomType={cr.RoomType} trialCombat={(GrailTrialManager.IsTrialCombat(cr) ? 1 : 0)} ");
+                }
+                List<CardModel> deck = PileType.Deck.GetPile(me).Cards.ToList();
+                sb.Append($"deckCount={deck.Count} upgradedCount={deck.Count(c => c.CurrentUpgradeLevel > 0)} deck=[{string.Join(",", deck.Select(c => c.Id.Entry + ":" + c.CurrentUpgradeLevel))}] ");
+                sb.Append("relics=[" + string.Join(",", me.Relics.Select(r => r.Id.Entry)) + "] ");
+                sb.Append("pendingRewards=[" + (through > 0 ? GrailTrialManager.RewardsSummary(through).Replace("\n", " / ").Replace("  ", "") : "-") + "]");
+                return new CmdResult(true, sb.ToString());
+            }
+            case "options":
+            case "restsite":
+            {
+                try
+                {
+                    List<RestSiteOption> opts = RestSiteOption.Generate(me);
+                    StringBuilder sb = new();
+                    sb.Append("ARTORIA_TRIAL_OPTIONS count=" + opts.Count);
+                    foreach (RestSiteOption o in opts)
+                    {
+                        string title;
+                        try
+                        {
+                            title = o.Title.GetFormattedText();
+                        }
+                        catch (Exception ex)
+                        {
+                            title = "<title-error:" + ex.GetType().Name + ">";
+                        }
+                        sb.Append($" | {o.GetType().Name}:{o.OptionId}:enabled={(o.IsEnabled ? 1 : 0)}:title=[{title}]");
+                    }
+                    try
+                    {
+                        GrailTrialRestSiteOption probe = new(me);
+                        sb.Append(" | probeIcon=[" + (probe.CustomIconPath ?? "-") + "] probeIconOk=" + (probe.CustomIconPath != null && Godot.ResourceLoader.Exists(probe.CustomIconPath) ? 1 : 0));
+                        sb.Append(" probeDesc=[");
+                        var descProp = typeof(RestSiteOption).GetProperty("Description");
+                        LocString? dl = descProp?.GetValue(probe) as LocString;
+                        sb.Append(dl != null ? dl.GetFormattedText() : "null");
+                        sb.Append("]");
+                    }
+                    catch (Exception ex)
+                    {
+                        sb.Append(" | probeError=" + ex.GetType().Name + ":" + ex.Message);
+                    }
+                    return new CmdResult(true, sb.ToString());
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_OPTIONS error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "start":
+            {
+                try
+                {
+                    GrailTrialRestSiteOption opt = new(me);
+                    if (!opt.IsEnabled)
+                    {
+                        return new CmdResult(true, "ARTORIA_TRIAL_START rejected=enabled-false pending=" + GrailTrialManager.DescribePending());
+                    }
+                    TaskHelper.RunSafely(opt.OnSelect());
+                    return new CmdResult(true, "ARTORIA_TRIAL_START requested pending=" + GrailTrialManager.DescribePending());
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_START error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "continue":
+            {
+                bool ok = GrailTrialManager.TryCompleteDecision(false);
+                return new CmdResult(true, "ARTORIA_TRIAL_CONTINUE completed=" + (ok ? 1 : 0) + " pending=" + GrailTrialManager.DescribePending());
+            }
+            case "claim":
+            {
+                bool ok = GrailTrialManager.TryCompleteDecision(true);
+                return new CmdResult(true, "ARTORIA_TRIAL_CLAIM completed=" + (ok ? 1 : 0) + " pending=" + GrailTrialManager.DescribePending());
+            }
+            case "ok":
+            {
+                bool ok = GrailTrialManager.TryCompleteNotice();
+                return new CmdResult(true, "ARTORIA_TRIAL_OK completed=" + (ok ? 1 : 0) + " pending=" + GrailTrialManager.DescribePending());
+            }
+            case "pick":
+            {
+                if (args.Length < 3 || !int.TryParse(args[2], out int pickIdx))
+                {
+                    return new CmdResult(false, "usage: artoria trial pick <idx>");
+                }
+                bool ok = GrailTrialManager.TryPick(pickIdx);
+                return new CmdResult(true, "ARTORIA_TRIAL_PICK completed=" + (ok ? 1 : 0) + " idx=" + pickIdx + " pending=" + GrailTrialManager.DescribePending());
+            }
+            case "testselector":
+            {
+                bool on = args.Length > 2 && (args[2].Equals("on", StringComparison.OrdinalIgnoreCase) || args[2] == "1");
+                GrailTrialManager.UseTestSelectors = on;
+                return new CmdResult(true, "ARTORIA_TRIAL_TESTSELECTOR on=" + (on ? 1 : 0));
+            }
+            case "resumeclaim":
+            {
+                TaskHelper.RunSafely(GrailTrialManager.ResumePendingClaimAsync(me));
+                return new CmdResult(true, "ARTORIA_TRIAL_RESUMECLAIM requested pending=" + GrailTrialManager.DescribePending());
+            }
+            case "candidates":
+            case "relics":
+            {
+                try
+                {
+                    List<RelicModel> cands = GrailTrialManager.BuildRelicCandidates(me, 3);
+                    string personal = me.Character.RelicPool.GetType().Name;
+                    string owned = string.Join(",", me.Relics.Select(r => r.Id.Entry));
+                    return new CmdResult(true, $"ARTORIA_TRIAL_RELICS personalPool={personal} count={cands.Count} candidates=[{string.Join(",", cands.Select(r => r.Id.Entry + ":" + r.Rarity))}] owned=[{owned}]");
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_RELICS error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "coord":
+            {
+                // 测试用：把当前地图坐标设为指定值，模拟“另一处篝火”（同一幕内的不同节点）。
+                if (args.Length < 4 || !int.TryParse(args[2], out int coordCol) || !int.TryParse(args[3], out int coordRow))
+                {
+                    return new CmdResult(false, "usage: artoria trial coord <col> <row>");
+                }
+                if (run is RunState rsCoord)
+                {
+                    rsCoord.AddVisitedMapCoord(new MegaCrit.Sts2.Core.Map.MapCoord(coordCol, coordRow));
+                    return new CmdResult(true, "ARTORIA_TRIAL_COORD coord=" + GrailTrialManager.CoordKey(run));
+                }
+                return new CmdResult(false, "ARTORIA_TRIAL_COORD no RunState");
+            }
+            case "sethp":
+            {
+                // 测试用：把玩家最大/当前生命设为指定值（验证失败惩罚的最低最大生命值边界）。
+                if (args.Length < 3 || !int.TryParse(args[2], out int hpVal) || hpVal < 1)
+                {
+                    return new CmdResult(false, "usage: artoria trial sethp <maxHp>");
+                }
+                async Task SetHpAsync()
+                {
+                    await CreatureCmd.SetMaxHp(me.Creature, hpVal);
+                    await CreatureCmd.SetCurrentHp(me.Creature, hpVal);
+                }
+                Task tHp = SetHpAsync();
+                return new CmdResult(tHp, true, "ARTORIA_TRIAL_SETHP max=" + hpVal);
+            }
+            case "acts":
+            {
+                // 只读检查：四个原版 Act 的六轮遭遇配置（Id / RoomType / IsWeak），确认没有 Boss 遭遇、没有重复。
+                try
+                {
+                    ActModel[] allActs =
+                    {
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Overgrowth>(),
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Hive>(),
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Underdocks>(),
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Glory>(),
+                    };
+                    StringBuilder sb = new();
+                    sb.Append("ARTORIA_TRIAL_ACTS ");
+                    foreach (ActModel act in allActs)
+                    {
+                        sb.Append(act.Id.Entry + "=[");
+                        for (int r = 1; r <= GrailTrialConfig.RoundCount; r++)
+                        {
+                            EncounterModel e = GrailTrialConfig.GetEncounter(act, r);
+                            sb.Append(r + ":" + e.Id.Entry + ":" + e.RoomType + (e.IsWeak ? ":weak" : "") + (r < GrailTrialConfig.RoundCount ? "," : ""));
+                        }
+                        sb.Append("] ");
+                    }
+                    return new CmdResult(true, sb.ToString());
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_ACTS error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "enterrest":
+            {
+                // 测试用（窗口实测）：真实进入一个 RestSiteRoom，让原版篝火界面按 BeginRestSite 生成的选项显示（含圣杯试炼按钮）。
+                async Task EnterRestAsync()
+                {
+                    try
+                    {
+                        // 原生 EnterMapPointInternal 会在进入房间前 ClearScreens()（关闭地图 overlay 等）；
+                        // 直接从地图界面跳进篝火时同样需要关闭地图，否则篝火界面会被地图覆盖。
+                        try
+                        {
+                            MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapScreen.Instance?.Close(animateOut: false);
+                        }
+                        catch
+                        {
+                        }
+                        await RunManager.Instance.EnterRoom(new RestSiteRoom());
+                        GrailTrialManager.Trace("ENTERREST done room=" + me.RunState.CurrentRoom?.GetType().Name);
+                    }
+                    catch (Exception ex)
+                    {
+                        GrailTrialManager.Trace("ENTERREST-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                }
+                TaskHelper.RunSafely(EnterRestAsync());
+                return new CmdResult(true, "ARTORIA_TRIAL_ENTERREST requested");
+            }
+            case "win":
+            {
+                ICombatState? csWin = me.Creature.CombatState;
+                if (csWin == null)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_WIN not in combat");
+                }
+                int killedWin = 0;
+                async Task WinAllAsync()
+                {
+                    // 真实击杀当前所有存活敌人；若敌人死亡/回合效果又生成了新的敌人（例如 PHROG_PARASITE_ELITE 的 Wriggler），
+                    // 继续下一轮直到战斗真正结束（CombatManager.IsInProgress 变 false）或没有存活敌人。
+                    for (int pass = 0; pass < 12 && CombatManager.Instance.IsInProgress; pass++)
+                    {
+                        ICombatState? csNow = me.Creature.CombatState;
+                        if (csNow == null)
+                        {
+                            break;
+                        }
+                        List<Creature> alive = csNow.Enemies.Where(e => e.IsAlive).ToList();
+                        if (alive.Count == 0)
+                        {
+                            await CombatManager.Instance.CheckWinCondition();
+                            break;
+                        }
+                        foreach (Creature e in alive)
+                        {
+                            if (e.IsAlive)
+                            {
+                                await CreatureCmd.Kill(e);
+                                killedWin++;
+                            }
+                        }
+                        await CombatManager.Instance.CheckWinCondition();
+                    }
+                }
+                Task tWin = WinAllAsync();
+                return new CmdResult(tWin, true, $"ARTORIA_TRIAL_WIN enemies={csWin.Enemies.Count(e => e.IsAlive)}");
+            }
+            case "roundtrip":
+            {
+                // 测试用：走真实的 RunManager.ToSave(null) → RunState.FromSerializable(SerializableRun) 往返，
+                // 验证 run 级扩展存档（BaseLib ExtendedSaveHandlers<IRunState, SerializableRun>）恢复了圣杯试炼状态。
+                try
+                {
+                    IRunState current = me.RunState;
+                    string before = GrailTrialManager.Snapshot(current).Serialize();
+                    MegaCrit.Sts2.Core.Saves.SerializableRun save = RunManager.Instance.ToSave(null);
+                    RunState reloaded = RunState.FromSerializable(save);
+                    string after = GrailTrialManager.Snapshot(reloaded).Serialize();
+                    GrailTrialManager.DebugRebind(current, before);
+                    return new CmdResult(true, $"ARTORIA_TRIAL_ROUNDTRIP equal={(before == after ? 1 : 0)} before=[{before}] after=[{after}]");
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_ROUNDTRIP error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
+            case "saveprobe":
+            {
+                // 测试用：ScenarioRunner 以 shouldSave=false 启动 run，正常不会写 current_run.save。
+                // 这里临时把 RunManager.ShouldSave 设回 true 并调用真实的 SaveManager.SaveRun(null,false)，
+                // 让隔离实例的 userdata 里产生 current_run.save，用于验证 run 级扩展存档字段真的写进磁盘 JSON。
+                async Task SaveProbeAsync()
+                {
+                    try
+                    {
+                        var prop = typeof(RunManager).GetProperty("ShouldSave", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                        var setter = prop?.GetSetMethod(nonPublic: true);
+                        if (prop == null || setter == null)
+                        {
+                            GrailTrialManager.Trace("SAVEPROBE-ERROR no ShouldSave setter");
+                            return;
+                        }
+                        bool old = (bool)(prop.GetValue(RunManager.Instance) ?? false);
+                        setter.Invoke(RunManager.Instance, new object[] { true });
+                        try
+                        {
+                            await MegaCrit.Sts2.Core.Saves.SaveManager.Instance.SaveRun(null, saveProgress: false);
+                        }
+                        finally
+                        {
+                            setter.Invoke(RunManager.Instance, new object[] { old });
+                        }
+                        GrailTrialManager.Trace("SAVEPROBE done state=" + GrailTrialManager.Snapshot(me.RunState).Serialize());
+                    }
+                    catch (Exception ex)
+                    {
+                        GrailTrialManager.Trace("SAVEPROBE-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                }
+                TaskHelper.RunSafely(SaveProbeAsync());
+                return new CmdResult(true, "ARTORIA_TRIAL_SAVEPROBE requested");
+            }
+            case "desc":
+            {
+                GrailTrialManager.GrailTrialState s = GrailTrialManager.Snapshot(run);
+                int r = Math.Clamp(s.Active ? s.Round : 1, 1, GrailTrialConfig.RoundCount);
+                StringBuilder sb = new();
+                sb.Append("ARTORIA_TRIAL_DESC ");
+                sb.Append("penalties=[" + string.Join(",", GrailTrialConfig.MaxHpPenaltyByRound) + "] ");
+                sb.Append("rewards=[" + string.Join(" | ", GrailTrialConfig.Rewards.Select(x => x.Kind + ":" + x.Amount + ":" + x.Description)) + "] ");
+                sb.Append("encounters=[" + string.Join(",", Enumerable.Range(1, GrailTrialConfig.RoundCount).Select(i => i + ":" + GrailTrialConfig.GetEncounter(run.Act, i).Id.Entry)) + "] ");
+                sb.Append("strengthBonus=[" + string.Join(",", Enumerable.Range(1, GrailTrialConfig.RoundCount).Select(i => GrailTrialConfig.StrengthBonusForRound(i))) + "] ");
+                sb.Append("victoryRound" + r + "=[" + GrailTrialManager.VictoryText(r).Replace("\n", " / ") + "] ");
+                sb.Append("final=[" + GrailTrialManager.FinalVictoryText().Replace("\n", " / ") + "] ");
+                sb.Append("failureRound" + r + "=[" + GrailTrialManager.FailureText(r, GrailTrialConfig.MaxHpPenaltyForRound(r)) + "]");
+                return new CmdResult(true, sb.ToString());
+            }
+            default:
+                return new CmdResult(false, "usage: artoria trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc]");
         }
     }
 }

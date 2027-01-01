@@ -24,6 +24,8 @@ public static class ModEntry
             Assembly assembly = typeof(ModEntry).Assembly;
             var harmony = new Harmony("Artoria");
             harmony.PatchAll(assembly);
+            // 圣杯试炼：注册 run 级扩展存档 + 本地化文本（必须在任何存档读写前完成注册）。
+            Artoria.Trial.GrailTrialManager.Initialize();
             // 胜利语音钩子单独安装：失败不影响其它补丁。
             Artoria.Patches.ArtoriaCombatVoicePatch.Install(harmony);
             Logger.Info("[Artoria] V0.1 loaded: 防御反击流 prototype registered.", 1);

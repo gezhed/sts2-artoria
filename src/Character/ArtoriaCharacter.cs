@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Artoria.Anim;
 using Artoria.Cards;
 using Artoria.Relics;
+using Artoria.Trial;
 using BaseLib.Abstracts;
 using Godot;
 using MegaCrit.Sts2.Core.Animation;
@@ -37,6 +39,17 @@ public sealed class ArtoriaCharacter : PlaceholderCharacterModel
     public override RelicPoolModel RelicPool => ModelDb.RelicPool<ArtoriaRelicPool>();
 
     public override PotionPoolModel PotionPool => ModelDb.PotionPool<ArtoriaPotionPool>();
+
+    /// <summary>
+    /// 圣杯试炼的失败保护：只有当所有正常死亡预防机制（包括阿瓦隆的合法复活）都无法阻止死亡时，
+    /// 试炼保护才会把本角色设为 preventer 并调用到这里，执行试炼失败结算（清空未领取奖励、按失败轮次扣最大生命、
+    /// 至少保留 1 点生命、标记本篝火已失败、返回地图；不会触发普通游戏结束）。
+    /// 其它情况下（不是试炼保护触发的 preventer）不做任何事。
+    /// </summary>
+    public override async Task AfterPreventingDeath(Creature creature)
+    {
+        await GrailTrialManager.OnDeathPreventedAsync(creature);
+    }
 
     /// <summary>
     /// 角色战斗动画：用原版 CreatureAnimator / AnimState 状态机驱动 Saber（FGO）Spine 动画，
