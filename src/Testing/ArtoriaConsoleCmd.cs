@@ -55,7 +55,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | chains [apply <n>|clear|state] | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uifault <none|popup-create|popup-add-reject|relic-create|card-create>|uikill-popup [direct]|uikill-overlay]";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -581,6 +581,50 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     return new CmdResult(true, rb.ToString());
                 }
 
+                case "pools":
+                {
+                    // 测试/诊断用（只读）：核对 Artoria 卡池 AllCards / GetUnlockedCards 是否包含破绽追击等卡，
+                    // 以及它与商店按类型/稀有度生成（CardFactory.CreateForMerchant）是否满足。
+                    StringBuilder pb = new StringBuilder("ARTORIA_POOLS ");
+                    ArtoriaCardPool pool = ModelDb.CardPool<ArtoriaCardPool>();
+                    try
+                    {
+                        List<CardModel> all = pool.AllCards.ToList();
+                        pb.Append($"all={all.Count} ids=[{string.Join(",", all.Select(c => c == null ? "NULL" : c.Id.Entry))}] ");
+                    }
+                    catch (Exception ex)
+                    {
+                        pb.Append("allErr=" + ex.GetType().Name + ":" + ex.Message + " ");
+                    }
+                    try
+                    {
+                        List<CardModel> un = pool.GetUnlockedCards(me.UnlockState, me.RunState.CardMultiplayerConstraint).ToList();
+                        pb.Append($"unlocked={un.Count} ids=[{string.Join(",", un.Select(c => c == null ? "NULL" : c.Id.Entry + ":" + c.Rarity + ":" + c.Type))}] ");
+                    }
+                    catch (Exception ex)
+                    {
+                        pb.Append("unlockedErr=" + ex.GetType().Name + ":" + ex.Message + " ");
+                    }
+                    try
+                    {
+                        Artoria.Cards.OpportunityPursuitCard? opp = ModelDb.Card<Artoria.Cards.OpportunityPursuitCard>();
+                        pb.Append("opp=" + (opp == null ? "null" : opp.Id.Entry + ":" + opp.Rarity + ":" + opp.Type) + " ");
+                    }
+                    catch (Exception ex)
+                    {
+                        pb.Append("oppErr=" + ex.GetType().Name + ":" + ex.Message + " ");
+                    }
+                    try
+                    {
+                        pb.Append("oppInPool=" + pool.AllCardIds.Contains(ModelDb.GetId(typeof(Artoria.Cards.OpportunityPursuitCard))) + " ");
+                    }
+                    catch (Exception ex)
+                    {
+                        pb.Append("oppInPoolErr=" + ex.GetType().Name + ":" + ex.Message + " ");
+                    }
+                    return new CmdResult(true, pb.ToString());
+                }
+
                 case "trial":
                 {
                     return TrialCommand(me, args);
@@ -846,6 +890,41 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     return new CmdResult(true, "ARTORIA_RESTSITE " + string.Join(" | ", opts.Select(o => o.GetType().Name + ":" + o.OptionId)));
                 }
 
+                case "uiscene":
+                {
+                    // 只读 UI 树检查：SceneTree.Root 真实节点（CanvasLayer / 可见全屏 CanvasItem / MouseFilter=Stop / 焦点）、
+                    // Modal / Overlay、商店房间按钮与面板状态、NobleTheater 舞台是否残留（不清理任何节点）。
+                    return new CmdResult(true, ArtoriaUiProbe.DescribeFull());
+                }
+
+                case "shopenter":
+                {
+                    // 测试用（窗口实测）：真实进入一个 MerchantRoom，验证商店界面是否创建成功、按钮是否绑定/可用、是否被全屏节点遮挡。
+                    async Task EnterShopAsync()
+                    {
+                        try
+                        {
+                            try
+                            {
+                                MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapScreen.Instance?.Close(animateOut: false);
+                            }
+                            catch
+                            {
+                            }
+                            // 原版调试入口 EnterRoomDebug：先 ExitCurrentRooms，再按真实进入房间的流程创建 MerchantRoom（内部 ClearScreens → EnterRoom）；
+                            // 与真实从地图进入商店走同一条 RoomManager.EnterRoom → MerchantRoom.EnterInternal → NStandardMerchantRoom 路径。
+                            await RunManager.Instance.EnterRoomDebug(RoomType.Shop, showTransition: false);
+                            GrailTrialManager.Trace("ENTER-SHOP done room=" + me.RunState.CurrentRoom?.GetType().Name + " shopUi=" + (MegaCrit.Sts2.Core.Nodes.Rooms.NMerchantRoom.Instance != null ? "1" : "0"));
+                        }
+                        catch (Exception ex)
+                        {
+                            GrailTrialManager.Trace("ENTER-SHOP-ERROR " + ex.GetType().Name + ": " + ex.Message);
+                        }
+                    }
+                    TaskHelper.RunSafely(EnterShopAsync());
+                    return new CmdResult(true, "ARTORIA_SHOPENTER requested");
+                }
+
                 default:
                     return new CmdResult(false, "ARTORIA unknown subcommand " + sub);
             }
@@ -1095,6 +1174,11 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             {
                 // 调试/测试探针：模态/Overlay/地图/挂起任务/宝具舞台计数（用于真实窗口与异常恢复断言）。
                 return new CmdResult(true, GrailTrialManager.DescribeUiProbe(run));
+            }
+            case "uiscene":
+            {
+                // 调试/测试探针（只读）：真实场景树（SceneTree.Root）全屏 CanvasLayer/CanvasItem、MouseFilter、焦点、商店按钮状态。
+                return new CmdResult(true, ArtoriaUiProbe.DescribeFull());
             }
             case "uifault":
             {

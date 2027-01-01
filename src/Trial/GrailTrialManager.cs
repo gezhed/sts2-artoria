@@ -174,6 +174,15 @@ public static partial class GrailTrialManager
     public static void DebugSetUiFault(string fault)
     {
         string f = (fault ?? "").Trim().ToLowerInvariant();
+        if (f == "noble-render")
+        {
+            // 诊断注入：下一次 NobleTheater.Render 抛异常，验证「异常 → 立即释放 → 计数一致 → 后续进商店不黑屏」。
+            Artoria.Anim.NobleTheater.DebugFaultRender = true;
+            _debugUiFault = f;
+            Trace("DEBUG-UI-FAULT " + f);
+            return;
+        }
+        Artoria.Anim.NobleTheater.DebugFaultRender = false;
         if (f != "popup-create" && f != "popup-add-reject" && f != "relic-create" && f != "card-create")
         {
             f = "";
@@ -1405,7 +1414,18 @@ public static partial class GrailTrialManager
         catch
         {
         }
-        return $"ARTORIA_UI modal={modalName} modalValid={(modalValid ? 1 : 0)} activePopup={(_activePopup != null ? 1 : 0)} overlays={overlays} overlayTop={overlayTop} mapOpen={(mapOpen ? 1 : 0)} mapVisible={(mapVisible ? 1 : 0)} mapInTree={(mapInTree ? 1 : 0)} pending={DescribePending()} rewardFlow={(_rewardFlowRunning ? 1 : 0)} failureDrive={(_failureDriveRunning ? 1 : 0)} gen={_flowGeneration} room={room} uiFault=[{_debugUiFault}] nobleActive={Artoria.Anim.ArtoriaAnim.ActiveNobleCount} nobleTheaters={Artoria.Anim.NobleTheater.ActiveCount} saberVisible={saberVisible}";
+        // 行尾追加真实场景树摘要（Root 子节点、可见全屏 CanvasItem/CanvasLayer、MouseFilter Stop、焦点、商店按钮/面板状态）。
+        // 旧字段顺序保持不变（r7/r8 断言依赖 nobleActive=… nobleTheaters=… saberVisible=… 连续片段）。
+        string sceneProbe = "";
+        try
+        {
+            sceneProbe = Artoria.Testing.ArtoriaUiProbe.Summary();
+        }
+        catch (Exception ex)
+        {
+            sceneProbe = "sceneProbe=err:" + ex.GetType().Name;
+        }
+        return $"ARTORIA_UI modal={modalName} modalValid={(modalValid ? 1 : 0)} activePopup={(_activePopup != null ? 1 : 0)} overlays={overlays} overlayTop={overlayTop} mapOpen={(mapOpen ? 1 : 0)} mapVisible={(mapVisible ? 1 : 0)} mapInTree={(mapInTree ? 1 : 0)} pending={DescribePending()} rewardFlow={(_rewardFlowRunning ? 1 : 0)} failureDrive={(_failureDriveRunning ? 1 : 0)} gen={_flowGeneration} room={room} uiFault=[{_debugUiFault}] nobleActive={Artoria.Anim.ArtoriaAnim.ActiveNobleCount} nobleTheaters={Artoria.Anim.NobleTheater.ActiveCount} saberVisible={saberVisible} {sceneProbe}";
     }
 
     /// <summary>按原版 Overlay 生命周期关闭选遗物屏：NOverlayStack.Remove → AfterOverlayClosed（fade tween Kill + QueueFreeSafely）→ _ExitTree 取消内部 TCS。</summary>

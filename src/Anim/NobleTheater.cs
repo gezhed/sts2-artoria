@@ -119,8 +119,17 @@ internal sealed class NobleTheater : IDisposable
     private FrameData? _frame;
     private int _lastFrame = -1;
     private volatile bool _disposed;
+    // 释放/计数各一次性：无论走 Render 异常、正常 Dispose 还是构造失败后的清理，都只释放、只递减一次。
+    private int _released;
+    private int _counted;
 
     private static int _activeCount;
+
+    /// <summary>
+    /// 调试/测试专用故障注入：DebugOnly 命令 `artoria trial uifault noble-render` 打开后，下一次 Render 会在渲染前抛出异常，
+    /// 用于复现「渲染异常 → 舞台必须立即释放且计数一致」的路径；抛一次后自动复位。正常游玩恒为 false。
+    /// </summary>
+    public static bool DebugFaultRender;
 
     /// <summary>当前仍挂在 SceneTree.Root 下的宝具舞台 CanvasLayer 数量（用于调试探针确认全屏黑底舞台无残留）。</summary>
     public static int ActiveCount => Volatile.Read(ref _activeCount);
@@ -197,7 +206,10 @@ internal sealed class NobleTheater : IDisposable
         }
 
         // 舞台根：整屏黑底（代替参考模组 backdrop），再挂部件批次与 Actor。
+        _layer.Name = new StringName("ArtoriaNobleTheaterLayer");
+        _stage.Name = new StringName("ArtoriaNobleTheaterStage");
         var backdrop = new Node2D { ZIndex = -10 };
+        backdrop.Name = new StringName("ArtoriaNobleTheaterBackdrop");
         backdrop.Draw += () =>
         {
             backdrop.DrawRect(new Rect2(0f, 0f, 1280f, 720f), new Color(0.015f, 0.015f, 0.02f, 1f));
@@ -224,7 +236,18 @@ internal sealed class NobleTheater : IDisposable
         {
             throw new InvalidOperationException("NobleTheater: no scene tree");
         }
-        tree.Root.AddChild(_layer);
+        try
+        {
+            tree.Root.AddChild(_layer);
+        }
+        catch
+        {
+            // AddChild 可能已部分挂入：清理节点但不递减计数（此时尚未计数）。
+            Release();
+            throw;
+        }
+        // 先登记「已计数」再递增，Release 只对已计数对象递减一次。
+        Interlocked.Exchange(ref _counted, 1);
         Interlocked.Increment(ref _activeCount);
     }
 
@@ -311,6 +334,11 @@ internal sealed class NobleTheater : IDisposable
         }
         try
         {
+            if (DebugFaultRender)
+            {
+                DebugFaultRender = false;
+                throw new InvalidOperationException("debug noble render fault");
+            }
             Vector2 size = _stage.GetViewportRect().Size;
             float k = Mathf.Min(size.X / 1280f, size.Y / 720f);
             _stage.Scale = new Vector2(-k, k);
@@ -341,15 +369,9 @@ internal sealed class NobleTheater : IDisposable
         catch (Exception ex)
         {
             _trace("NOBLE-THEATER-RENDER-FAIL " + ex.GetType().Name + ": " + ex.Message);
-            _disposed = true;
-            try
-            {
-                _layer.QueueFree();
-            }
-            catch
-            {
-                // ignore
-            }
+            // 统一走 Release：立即隐藏并脱离 SceneTree.Root、释放节点、幂等递减 _activeCount。
+            // 不能只置 _disposed 再 QueueFree：那样 Dispose() 会被 _disposed 提前短路，计数永久少减且节点只依赖帧末释放。
+            Release();
         }
     }
 
@@ -460,26 +482,64 @@ internal sealed class NobleTheater : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        Release();
+    }
+
+    /// <summary>
+    /// 幂等释放：隐藏并立即脱离 SceneTree.Root（不等帧末），QueueFree；同时把计数正好递减一次。
+    /// Render 异常分支与 Dispose 共用它，消除「_disposed 已置真 → Dispose 直接 return → 计数/节点不一致」。
+    /// </summary>
+    private void Release()
+    {
+        if (Interlocked.Exchange(ref _released, 1) != 0)
         {
             return;
         }
         _disposed = true;
-        Interlocked.Decrement(ref _activeCount);
+        if (Interlocked.Exchange(ref _counted, 0) != 0)
+        {
+            Interlocked.Decrement(ref _activeCount);
+        }
         try
         {
             if (GodotObject.IsInstanceValid(_layer))
             {
                 // 立即停止渲染并脱离 Root（不等帧末 QueueFree）：全屏黑底不会在场景切换后继续盖屏；QueueFree 仍按原版释放节点。
-                _layer.Visible = false;
-                Node? parent = _layer.GetParent();
-                parent?.RemoveChild(_layer);
-                _layer.QueueFree();
+                try
+                {
+                    _layer.Visible = false;
+                }
+                catch
+                {
+                }
+                try
+                {
+                    Node? parent = _layer.GetParent();
+                    parent?.RemoveChild(_layer);
+                }
+                catch
+                {
+                }
+                try
+                {
+                    _layer.QueueFree();
+                }
+                catch
+                {
+                }
             }
         }
         catch
         {
             // 节点已销毁
+        }
+        try
+        {
+            _trace("NOBLE-THEATER-RELEASED active=" + Volatile.Read(ref _activeCount));
+        }
+        catch
+        {
+            // TRACE 失败不影响释放
         }
     }
 }
