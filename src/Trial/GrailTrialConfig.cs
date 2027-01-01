@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Acts;
@@ -9,10 +9,13 @@ namespace Artoria.Trial;
 
 /// <summary>
 /// 圣杯试炼的集中配置（全部固定表都在这里，方便以后调整）：
-///  · 六轮遭遇（按当前幕选择，全部复用当前幕的原版 Encounter，不使用 Boss 遭遇以免误触发 Boss 进度/解锁）；
-///  · 第一至第五轮的累积待领取奖励 + 第六轮最终遗物三选一；
-///  · 各失败轮次一次性扣除的最大生命值；
-///  · 第六轮的敌人力量加成（在最强精英之上再加一点强度，接近 Boss 级别）。
+///  · 六轮遭遇（按当前幕选择）：第 1、2 轮为当前幕原版普通遭遇（强于普通小怪、弱于精英）；
+///    第 3-5 轮为当前幕原版怪物的合法组合（强于普通精英、弱于 Boss；见 GrailTrialCompositeEncounters）；
+///    第 6 轮为当前幕原版合法 Boss 遭遇（层底 Boss 强度；仅作遭遇数据，试炼流程接管奖励与进度，不走 Boss 房间结算）；
+///  · 基础奖励档位：第 1、2 轮普通小怪档；第 3-6 轮 Boss 档（刻意按 Boss 档，不回退为精英档）；
+///  · 额外奖励：第 1、2 轮强化/回血二选一；第 3 轮罕见卡牌三选一；第 4 轮一个遗物 + 删除一张卡牌；
+///    第 5 轮稀有卡牌三选一；第 6 轮遗物三选一；
+///  · 失败轮次的最大生命扣除表（沿用旧版数值，本阶段不改）。
 /// </summary>
 public static class GrailTrialConfig
 {
@@ -21,124 +24,141 @@ public static class GrailTrialConfig
     /// <summary>最大生命值允许的最低值（失败惩罚不会把最大生命值降到这个值以下）。</summary>
     public const int MinMaxHp = 1;
 
-    /// <summary>第六轮额外给所有敌人的力量（其余轮次为 0）。</summary>
-    public const int FinalRoundStrengthBonus = 2;
-
     /// <summary>每轮失败一次性扣除的最大生命值（索引 = 失败轮次 - 1，不累加）。</summary>
     public static readonly int[] MaxHpPenaltyByRound = { 3, 5, 7, 10, 13, 16 };
 
-    /// <summary>奖励类型。</summary>
-    public enum RewardKind
+    /// <summary>奖励类型（额外奖励）。</summary>
+    public enum ExtraRewardKind
     {
         None = 0,
-        CardReward = 1,   // 原版选牌界面：三选一卡牌奖励
-        Gold = 2,         // 金币
-        Upgrade = 3,      // 原版牌组升级选择界面：一次卡牌强化机会
-        RelicReward = 4,  // 原版遗物三选一（个人遗物优先 + 普通池补足）
-        FinalRelic = 5    // 第六轮：最终遗物固定三选一（规则同 RelicReward）
+        HealOrUpgrade = 1,       // 强化卡牌、恢复生命，二选一
+        UncommonCardChoice = 2,  // 罕见卡牌三选一
+        RelicAndRemoveCard = 3,  // 获得一个遗物，并删除一张卡牌
+        RareCardChoice = 4,      // 稀有卡牌三选一
+        RelicChoice = 5          // 遗物三选一
     }
 
-    /// <summary>一轮奖励的定义。</summary>
-    public readonly record struct RewardDef(RewardKind Kind, int Amount, string Description);
+    /// <summary>基础奖励档位（按轮次）：第 1、2 轮普通小怪档；第 3-6 轮 Boss 档。</summary>
+    public static RoomType BaseRewardRoomType(int round)
+        => round >= 1 && round <= 2 ? RoomType.Monster : RoomType.Boss;
 
-    /// <summary>
-    /// 第一至第六轮胜利后「积累」的待领取奖励（索引 = 轮次 - 1）。
-    /// 这些奖励在玩家选择继续挑战时都不会真正发放，只有领取时才依次结算。
-    /// </summary>
-    public static readonly RewardDef[] Rewards =
+    public static ExtraRewardKind ExtraRewardForRound(int round) => round switch
     {
-        new(RewardKind.CardReward, 1, "一次普通卡牌奖励（三选一）"),
-        new(RewardKind.Gold, 25, "25 金币"),
-        new(RewardKind.Upgrade, 1, "一次卡牌强化机会"),
-        new(RewardKind.RelicReward, 1, "一次遗物奖励（三选一）"),
-        new(RewardKind.Gold, 50, "50 金币"),
-        new(RewardKind.FinalRelic, 1, "最终遗物奖励（固定三选一）"),
+        1 or 2 => ExtraRewardKind.HealOrUpgrade,
+        3 => ExtraRewardKind.UncommonCardChoice,
+        4 => ExtraRewardKind.RelicAndRemoveCard,
+        5 => ExtraRewardKind.RareCardChoice,
+        6 => ExtraRewardKind.RelicChoice,
+        _ => ExtraRewardKind.None,
+    };
+
+    public static string BaseRewardDescription(int round)
+        => BaseRewardRoomType(round) == RoomType.Monster
+            ? "普通战斗档：金币、药水（按原版普通战概率）、卡牌三选一"
+            : "Boss 档：金币、药水（按原版 Boss 档规则）、卡牌三选一";
+
+    public static string ExtraRewardDescription(int round) => ExtraRewardForRound(round) switch
+    {
+        ExtraRewardKind.HealOrUpgrade => "强化卡牌或恢复生命（二选一）",
+        ExtraRewardKind.UncommonCardChoice => "罕见卡牌三选一",
+        ExtraRewardKind.RelicAndRemoveCard => "获得一个遗物，并删除一张卡牌",
+        ExtraRewardKind.RareCardChoice => "稀有卡牌三选一",
+        ExtraRewardKind.RelicChoice => "遗物三选一",
+        _ => "",
     };
 
     public static int MaxHpPenaltyForRound(int round)
         => round >= 1 && round <= MaxHpPenaltyByRound.Length ? MaxHpPenaltyByRound[round - 1] : MaxHpPenaltyByRound[^1];
 
-    public static int StrengthBonusForRound(int round)
-        => round == RoundCount ? FinalRoundStrengthBonus : 0;
-
-    /// <summary>第 round 轮（1..6）在当前幕使用的原版遭遇（canonical，未 mutable）。</summary>
+    /// <summary>第 round 轮（1..6）在当前幕使用的遭遇（canonical，未 mutable）。</summary>
     public static EncounterModel GetEncounter(ActModel act, int round)
     {
-        EncounterModel[]? table = EncounterTable(act);
-        if (table != null && round >= 1 && round <= table.Length)
+        round = System.Math.Clamp(round, 1, RoundCount);
+        switch (act)
         {
-            return table[round - 1];
+            case Overgrowth:
+                return OvergrowthEncounter(round);
+            case Hive:
+                return HiveEncounter(round);
+            case Underdocks:
+                return UnderdocksEncounter(round);
+            case Glory:
+                return GloryEncounter(round);
         }
         return FallbackEncounter(act, round);
     }
 
-    /// <summary>
-    /// 六轮难度梯度（按当前幕）：
-    ///  1 当前幕适合的普通战斗（弱普通） → 2 更强的普通战斗 → 3 普通战斗中的高难度组合
-    ///  → 4 精英级战斗 → 5 更强的精英级战斗 → 6 当前幕最强的精英（+ 全体敌人 2 点力量，接近 Boss 级别）。
-    /// 全部为当前幕原版遭遇，不含 Boss RoomType（避免误触发 Boss 进度 / 解锁）。
-    /// </summary>
-    private static EncounterModel[]? EncounterTable(ActModel act) => act switch
+    // 第一幕 Overgrowth：R1 FLYCONID_NORMAL（原版普通双怪 ~81HP）、R2 OVERGROWTH_CRAWLERS（原版普通双怪 ~95HP）
+    private static EncounterModel OvergrowthEncounter(int round) => round switch
     {
-        // 第一幕 Overgrowth（22 个原版遭遇）
-        Overgrowth => new EncounterModel[]
-        {
-            ModelDb.Encounter<SlimesWeak>(),            // 1 弱普通：史莱姆群
-            ModelDb.Encounter<InkletsNormal>(),         // 2 普通：墨滴群
-            ModelDb.Encounter<SlitheringStranglerNormal>(), // 3 高难普通：混合史莱姆 + 蛇藤
-            ModelDb.Encounter<ByrdonisElite>(),         // 4 精英
-            ModelDb.Encounter<PhrogParasiteElite>(),    // 5 更强的精英
-            ModelDb.Encounter<BygoneEffigyElite>(),     // 6 最强精英（+ 力量）
-        },
-        // 第二幕 Hive（20 个原版遭遇）
-        Hive => new EncounterModel[]
-        {
-            ModelDb.Encounter<BowlbugsWeak>(),          // 1 弱普通
-            ModelDb.Encounter<ExoskeletonsNormal>(),    // 2 普通
-            ModelDb.Encounter<SlumberingBeetleNormal>(), // 3 高难普通
-            ModelDb.Encounter<EntomancerElite>(),       // 4 精英
-            ModelDb.Encounter<InfestedPrismsElite>(),   // 5 更强的精英
-            ModelDb.Encounter<DecimillipedeElite>(),    // 6 最强精英（+ 力量）
-        },
-        // 第三幕 Underdocks（20 个原版遭遇）
-        Underdocks => new EncounterModel[]
-        {
-            ModelDb.Encounter<ToadpolesWeak>(),         // 1 弱普通
-            ModelDb.Encounter<CultistsNormal>(),        // 2 普通
-            ModelDb.Encounter<GremlinMercNormal>(),     // 3 高难普通：三只格雷姆林
-            ModelDb.Encounter<TerrorEelElite>(),        // 4 精英
-            ModelDb.Encounter<SkulkingColonyElite>(),   // 5 更强的精英
-            ModelDb.Encounter<PhantasmalGardenersElite>(), // 6 最强精英（+ 力量）
-        },
-        // 第四幕 Glory（18 个原版遭遇）
-        Glory => new EncounterModel[]
-        {
-            ModelDb.Encounter<ScrollsOfBitingWeak>(),   // 1 弱普通
-            ModelDb.Encounter<AxebotsNormal>(),         // 2 普通
-            ModelDb.Encounter<TheLostAndForgottenNormal>(), // 3 高难普通
-            ModelDb.Encounter<MechaKnightElite>(),      // 4 精英
-            ModelDb.Encounter<KnightsElite>(),          // 5 更强的精英（三骑士）
-            ModelDb.Encounter<SoulNexusElite>(),        // 6 最强精英（+ 力量）
-        },
-        _ => null,
+        1 => ModelDb.Encounter<FlyconidNormal>(),
+        2 => ModelDb.Encounter<OvergrowthCrawlers>(),
+        3 => ModelDb.Encounter<GrailTrialOvergrowthR3>(),
+        4 => ModelDb.Encounter<GrailTrialOvergrowthR4>(),
+        5 => ModelDb.Encounter<GrailTrialOvergrowthR5>(),
+        _ => ModelDb.Encounter<TheKinBoss>(),
+    };
+
+    // 第二幕 Hive：R1 BOWLBUGS_NORMAL（原版普通三怪 ~108HP）、R2 CHOMPERS_NORMAL（原版普通双怪 ~124HP）
+    private static EncounterModel HiveEncounter(int round) => round switch
+    {
+        1 => ModelDb.Encounter<BowlbugsNormal>(),
+        2 => ModelDb.Encounter<ChompersNormal>(),
+        3 => ModelDb.Encounter<GrailTrialHiveR3>(),
+        4 => ModelDb.Encounter<GrailTrialHiveR4>(),
+        5 => ModelDb.Encounter<GrailTrialHiveR5>(),
+        _ => ModelDb.Encounter<KaiserCrabBoss>(),
+    };
+
+    // 第三幕 Underdocks：R1 CORPSE_SLUGS_NORMAL（原版普通三怪 ~78HP）、R2 CULTISTS_NORMAL（原版普通双怪 ~91HP）
+    private static EncounterModel UnderdocksEncounter(int round) => round switch
+    {
+        1 => ModelDb.Encounter<CorpseSlugsNormal>(),
+        2 => ModelDb.Encounter<CultistsNormal>(),
+        3 => ModelDb.Encounter<GrailTrialUnderdocksR3>(),
+        4 => ModelDb.Encounter<GrailTrialUnderdocksR4>(),
+        5 => ModelDb.Encounter<GrailTrialUnderdocksR5>(),
+        _ => ModelDb.Encounter<WaterfallGiantBoss>(),
+    };
+
+    // 第四幕 Glory：R1 SCROLLS_OF_BITING_NORMAL（原版普通四怪 ~132HP）、R2 CONSTRUCT_MENAGERIE_NORMAL（原版普通三怪 ~185HP）
+    private static EncounterModel GloryEncounter(int round) => round switch
+    {
+        1 => ModelDb.Encounter<ScrollsOfBitingNormal>(),
+        2 => ModelDb.Encounter<ConstructMenagerieNormal>(),
+        3 => ModelDb.Encounter<GrailTrialGloryR3>(),
+        4 => ModelDb.Encounter<GrailTrialGloryR4>(),
+        5 => ModelDb.Encounter<GrailTrialGloryR5>(),
+        _ => ModelDb.Encounter<QueenBoss>(),
     };
 
     /// <summary>
-    /// 未知 / 模组新增 Act 的兜底：从该 Act 自己的遭遇里按 弱普通 → 普通 → 精英 的次序尽量凑出 6 个不同遭遇。
+    /// 未知 / 模组新增 Act 的兜底：第 6 轮优先取该 Act 自己的 Boss 遭遇，其余轮次从该 Act 的
+    /// 弱普通 → 普通 → 精英 列表按顺序尽量凑 6 个不同遭遇（不跨幕）。
     /// </summary>
     private static EncounterModel FallbackEncounter(ActModel act, int round)
     {
         List<EncounterModel> all = act.AllEncounters.Where(e => e != null).ToList();
+        if (round == RoundCount)
+        {
+            EncounterModel? boss = all.FirstOrDefault(e => e.RoomType == RoomType.Boss);
+            if (boss != null)
+            {
+                return boss;
+            }
+        }
         List<EncounterModel> weak = all.Where(e => e.RoomType == RoomType.Monster && e.IsWeak).ToList();
         List<EncounterModel> regular = all.Where(e => e.RoomType == RoomType.Monster && !e.IsWeak).ToList();
         List<EncounterModel> elite = all.Where(e => e.RoomType == RoomType.Elite).ToList();
-        List<EncounterModel> boss = all.Where(e => e.RoomType == RoomType.Boss).ToList();
-
         List<EncounterModel> picks = new();
         AddRange(picks, weak);
         AddRange(picks, regular);
         AddRange(picks, elite);
-        AddRange(picks, boss);
+        if (picks.Count == 0)
+        {
+            List<EncounterModel> boss = all.Where(e => e.RoomType == RoomType.Boss).ToList();
+            AddRange(picks, boss);
+        }
         if (picks.Count == 0)
         {
             throw new System.InvalidOperationException($"GrailTrial: act {act.Id.Entry} has no usable encounter.");

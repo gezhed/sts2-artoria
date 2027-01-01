@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using Artoria.Character;
 using BaseLib.Patches.Saves;
@@ -14,10 +15,13 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.Entities.Relics;
+using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Powers;
@@ -64,6 +68,7 @@ public static class GrailTrialManager
     private const string TableGame = "gameplay_ui";
     private const string KeyDynamicDecision = "GRAIL_TRIAL_DYNAMIC_DECISION";
     private const string KeyDynamicNotice = "GRAIL_TRIAL_DYNAMIC_NOTICE";
+    private const string KeyDynamicExtra = "GRAIL_TRIAL_DYNAMIC_EXTRA";
 
     private static bool _initialized;
     private static bool _registerAttempted;
@@ -76,6 +81,7 @@ public static class GrailTrialManager
 
     private static TaskCompletionSource<bool>? _pendingDecision;
     private static TaskCompletionSource<bool>? _pendingNotice;
+    private static TaskCompletionSource<bool>? _pendingExtra;
     private static NGenericPopup? _activePopup;
     private static PendingCardPick? _pendingCardPick;
     private static PendingRelicPick? _pendingRelicPick;
@@ -95,6 +101,8 @@ public static class GrailTrialManager
         public bool Claiming;            // 领奖流程进行中（可中断恢复；已发放轮次记录在 ClaimGrantedThrough）
         public int ClaimTarget;          // 本次领奖目标轮次（放弃时=已完成轮次；第六轮=6）
         public int ClaimGrantedThrough;  // 已发放到第几轮（按轮次顺序，0 表示尚未发放）
+        /// <summary>每轮额外奖励的选择记录，如 "1:heal,2:upgrade"（为第二阶段回滚/续发预留；本阶段只记录第 1、2 轮的二选一）。</summary>
+        public string ExtraChoices = "";
 
         public string Serialize()
         {
@@ -108,7 +116,8 @@ public static class GrailTrialManager
                 "failed=" + Sanitize(FailedAt),
                 "claiming=" + (Claiming ? "1" : "0"),
                 "target=" + ClaimTarget,
-                "granted=" + ClaimGrantedThrough);
+                "granted=" + ClaimGrantedThrough,
+                "extras=" + Sanitize(ExtraChoices));
         }
 
         public static GrailTrialState Deserialize(string? text)
@@ -136,6 +145,7 @@ public static class GrailTrialManager
             s.Claiming = map.TryGetValue("claiming", out string? c) && c == "1";
             s.ClaimTarget = ParseInt(map, "target");
             s.ClaimGrantedThrough = ParseInt(map, "granted");
+            s.ExtraChoices = map.TryGetValue("extras", out string? extras) ? extras : "";
             return s;
         }
 
@@ -293,9 +303,9 @@ public static class GrailTrialManager
             {
                 ["OPTION_GRAIL_TRIAL.name"] = "圣杯试炼",
                 ["OPTION_GRAIL_TRIAL.description"] =
-                    "参加最多六轮的连续挑战。每次胜利后，你可以选择继续挑战，或领取此前积累的所有奖励。继续挑战将面对更强大的敌人，并获得更丰厚的奖励。若挑战失败，将失去部分最大生命值，并失去所有尚未领取的奖励。",
+                    "六轮连续挑战。每轮胜利后可选择继续或领取奖励；失败则失去未领取的奖励。",
                 ["OPTION_GRAIL_TRIAL.descriptionDisabled"] =
-                    "本次篝火无法再次进行圣杯试炼。（同一处篝火失败后不能立即重开；下一处篝火仍可重新挑战。）",
+                    "本次篝火无法再次进行圣杯试炼。",
             });
             LocTable? game = LocManager.Instance.GetTable(TableGame);
             game?.MergeWith(new Dictionary<string, string>
@@ -305,8 +315,17 @@ public static class GrailTrialManager
                 ["GRAIL_TRIAL_START"] = "开始挑战",
                 ["GRAIL_TRIAL_CONTINUE"] = "继续挑战",
                 ["GRAIL_TRIAL_CLAIM"] = "放弃挑战，领取奖励",
+                ["GRAIL_TRIAL_HEAL"] = "恢复生命",
+                ["GRAIL_TRIAL_UPGRADE"] = "强化卡牌",
+                [KeyDynamicExtra] = "圣杯试炼",
                 [KeyDynamicDecision] = "圣杯试炼",
                 [KeyDynamicNotice] = "圣杯试炼",
+            });
+            LocTable? tips = LocManager.Instance.GetTable("static_hover_tips");
+            tips?.MergeWith(new Dictionary<string, string>
+            {
+                ["GRAIL_TRIAL_REST.title"] = "圣杯试炼",
+                ["GRAIL_TRIAL_REST.description"] = "篝火。阿尔托莉雅可在此接受圣杯试炼；休息与锻造仍可使用。",
             });
         }
         catch (Exception ex)
@@ -389,6 +408,26 @@ public static class GrailTrialManager
         return !string.IsNullOrEmpty(_state.FailedAt) && _state.FailedAt == CoordKey(run);
     }
 
+    /// <summary>
+    /// 仅当本地玩家是阿尔托莉雅、且当前幕尚未成功完成过试炼时，篝火外观（名称/图标/背景/试炼选项图标）
+    /// 才改为圣杯试炼样式。只用于表现层，不改地图生成/节点类型；不会影响其他角色或其他模组。
+    /// </summary>
+    public static bool ShouldShowTrialRestSkin(IRunState run)
+    {
+        if (run == null)
+        {
+            return false;
+        }
+        Initialize();
+        EnsureBound(run);
+        if (HasClaimedAct(_state, ActKey(run)))
+        {
+            return false;
+        }
+        Player? me = LocalContext.GetMe(run.Players);
+        return IsArtoria(me);
+    }
+
     /// <summary>篝火选项是否出现（本幕已领取奖励 → 后续篝火不再出现该选项）。</summary>
     public static bool ShouldAddRestSiteOption(Player? player)
     {
@@ -462,27 +501,29 @@ public static class GrailTrialManager
     public static string RewardsSummary(int throughRound)
     {
         List<string> lines = new();
-        for (int r = 1; r <= throughRound && r <= GrailTrialConfig.Rewards.Length; r++)
+        for (int r = 1; r <= throughRound && r <= GrailTrialConfig.RoundCount; r++)
         {
-            lines.Add($"  {r}. {GrailTrialConfig.Rewards[r - 1].Description}");
+            lines.Add($"  {r}. 基础：{GrailTrialConfig.BaseRewardDescription(r)}；额外：{GrailTrialConfig.ExtraRewardDescription(r)}");
         }
         return string.Join("\n", lines);
     }
 
     public static string VictoryText(int round)
     {
-        int through = Math.Min(round, GrailTrialConfig.RoundCount);
-        int nextRound = Math.Min(round + 1, GrailTrialConfig.RoundCount);
-        int nextPenalty = GrailTrialConfig.MaxHpPenaltyForRound(nextRound);
-        return $"第 {round} / {GrailTrialConfig.RoundCount} 轮挑战胜利！\n\n" +
-               $"当前累计的待领取奖励（尚未领取）：\n{RewardsSummary(through)}\n\n" +
-               $"当前进度：第 {round} / {GrailTrialConfig.RoundCount} 轮。若现在放弃挑战，将领取以上所有奖励并结束试炼。\n" +
-               $"若继续挑战，将进入第 {nextRound} / {GrailTrialConfig.RoundCount} 轮（敌人更强、奖励更丰厚）；若在第 {nextRound} 轮失败，将扣除 {nextPenalty} 点最大生命值并失去所有未领取奖励。";
+        round = Math.Clamp(round, 1, GrailTrialConfig.RoundCount);
+        StringBuilder sb = new();
+        sb.Append($"第 {round} / {GrailTrialConfig.RoundCount} 轮胜利。\n\n本轮奖励：\n");
+        sb.Append($"  基础：{GrailTrialConfig.BaseRewardDescription(round)}\n");
+        sb.Append($"  额外：{GrailTrialConfig.ExtraRewardDescription(round)}");
+        if (round < GrailTrialConfig.RoundCount)
+        {
+            sb.Append("\n\n继续挑战下一轮，或结束试炼并领取已获得的奖励。");
+        }
+        return sb.ToString();
     }
 
     public static string FinalVictoryText()
-        => $"圣杯试炼完成。你已通过六轮考验，请从以下遗物中选择一件。\n\n" +
-           $"第一至第五轮的奖励将依次自动发放：\n{RewardsSummary(5)}\n之后进入最终遗物三选一。";
+        => "圣杯试炼完成。你已通过六轮考验，请领取全部奖励并选择一件最终遗物。";
 
     public static string FailureText(int round, int penalty)
         => $"圣杯试炼失败。失去 {penalty} 点最大生命值，所有未领取奖励已作废。";
@@ -608,6 +649,59 @@ public static class GrailTrialManager
         }
     }
 
+    /// <summary>第 1、2 轮额外奖励二选一：强化卡牌（no 按钮，false）或恢复生命（yes 按钮，true）。</summary>
+    public static async Task<bool> AskHealOrUpgradeAsync(int round)
+    {
+        TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingExtra = tcs;
+        try
+        {
+            NGenericPopup? popup = null;
+            try
+            {
+                popup = NGenericPopup.Create();
+            }
+            catch (Exception ex)
+            {
+                Trace("EXTRA-UI-ERROR " + ex.Message);
+            }
+            if (popup != null && NModalContainer.Instance != null)
+            {
+                _activePopup = popup;
+                NModalContainer.Instance.Add(popup);
+                string text = $"第 {round} 轮额外奖励（二选一）：\n\n恢复生命：恢复相当于最大生命值 30% 的生命（受原版篝火回血加成影响）。\n强化卡牌：选择一张牌组中的卡牌进行一次强化。";
+                Task<bool> ui = popup.WaitForConfirmation(
+                    DynamicText(KeyDynamicExtra, text),
+                    new LocString(TableGame, "GRAIL_TRIAL_HEADER"),
+                    new LocString(TableGame, "GRAIL_TRIAL_UPGRADE"),
+                    new LocString(TableGame, "GRAIL_TRIAL_HEAL"));
+                _ = ui.ContinueWith(t =>
+                {
+                    try
+                    {
+                        if (t.IsCompletedSuccessfully)
+                        {
+                            tcs.TrySetResult(t.Result);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                });
+                Trace("EXTRA-UI shown round=" + round);
+            }
+            return await tcs.Task;
+        }
+        finally
+        {
+            if (ReferenceEquals(_pendingExtra, tcs))
+            {
+                _pendingExtra = null;
+                _activePopup = null;
+            }
+        }
+    }
+
     /// <summary>通过原版弹窗按钮的私有回调（OnYesButtonPressed / OnNoButtonPressed）来完成确认，保证 NModalContainer 的模态栈被正常关闭。</summary>
     private static bool PressPopupButton(NGenericPopup popup, string methodName)
     {
@@ -673,6 +767,22 @@ public static class GrailTrialManager
         return t.TrySetResult(true);
     }
 
+    /// <summary>测试命令：完成第 1、2 轮额外奖励的二选一。true = 恢复生命（弹窗 yes 按钮）；false = 强化卡牌（弹窗 no 按钮）。</summary>
+    public static bool TryCompleteExtraChoice(bool heal)
+    {
+        NGenericPopup? popup = _activePopup;
+        if (popup != null && PressPopupButton(popup, heal ? "OnYesButtonPressed" : "OnNoButtonPressed"))
+        {
+            return true;
+        }
+        TaskCompletionSource<bool>? t = _pendingExtra;
+        if (t == null)
+        {
+            return false;
+        }
+        return t.TrySetResult(heal);
+    }
+
     public static bool HasPendingNotice => _pendingNotice != null;
     public static bool HasPendingDecision => _pendingDecision != null;
     public static bool HasPendingCardPick => _pendingCardPick != null;
@@ -683,6 +793,7 @@ public static class GrailTrialManager
         List<string> parts = new();
         if (_pendingNotice != null) parts.Add("notice");
         if (_pendingDecision != null) parts.Add("decision");
+        if (_pendingExtra != null) parts.Add("extra");
         if (_pendingCardPick != null)
         {
             parts.Add("cardpick[" + string.Join(",", _pendingCardPick.Options.Select(c => c.Id.Entry)) + "]");
@@ -789,7 +900,7 @@ public static class GrailTrialManager
             FailedAt = _state.FailedAt,
         };
         Trace("SELECT start act=" + ActKey(run) + " coord=" + CoordKey(run));
-        await ShowNoticeAsync("圣杯试炼开始。第一轮挑战即将开始。\n\n本次挑战最多六轮。每轮胜利后，你可以选择继续挑战（敌人更强、奖励更丰厚）或放弃挑战并领取此前积累的所有奖励。\n第 1 / 6 轮若失败将扣除 " + GrailTrialConfig.MaxHpPenaltyForRound(1) + " 点最大生命值并失去所有未领取奖励。");
+        await ShowNoticeAsync("圣杯试炼开始。第 1 / 6 轮挑战即将开始。\n\n每轮胜利后可选择继续挑战，或结束试炼并领取已获得的奖励。");
         await SaveAsync();
         await LaunchRoundAsync(player, 1);
         return true;
@@ -837,22 +948,6 @@ public static class GrailTrialManager
             Trace("REPLAY-INIT-ERROR " + ex.GetType().Name + ": " + ex.Message);
         }
         await RunManager.Instance.EnterRoom(room);
-        int bonus = GrailTrialConfig.StrengthBonusForRound(round);
-        if (bonus > 0 && room.CombatState != null)
-        {
-            foreach (Creature enemy in room.CombatState.Enemies.ToList())
-            {
-                try
-                {
-                    await PowerCmd.Apply<StrengthPower>(new ThrowingPlayerChoiceContext(), enemy, bonus, null, null);
-                }
-                catch (Exception ex)
-                {
-                    Trace("STRENGTH-BONUS-ERROR " + ex.Message);
-                }
-            }
-            Trace($"LAUNCH bonus strength+{bonus} enemies={room.CombatState.Enemies.Count}");
-        }
         await SaveAsync();
     }
 
@@ -937,7 +1032,7 @@ public static class GrailTrialManager
             await SaveAsync();
             for (int r = _state.ClaimGrantedThrough + 1; r <= throughRound; r++)
             {
-                Trace("CLAIM round=" + r + " kind=" + GrailTrialConfig.Rewards[r - 1].Kind);
+                Trace("CLAIM round=" + r + " extra=" + GrailTrialConfig.ExtraRewardForRound(r));
                 await GrantRoundRewardAsync(player, r);
                 _state.ClaimGrantedThrough = r;
                 await SaveAsync();
@@ -967,60 +1062,373 @@ public static class GrailTrialManager
 
     private static async Task GrantRoundRewardAsync(Player player, int round)
     {
-        GrailTrialConfig.RewardDef def = GrailTrialConfig.Rewards[Math.Clamp(round, 1, GrailTrialConfig.Rewards.Length) - 1];
-        switch (def.Kind)
+        GrailTrialConfig.ExtraRewardKind extra = GrailTrialConfig.ExtraRewardForRound(round);
+        Trace($"REWARD round={round} baseTier={GrailTrialConfig.BaseRewardRoomType(round)} extra={extra}");
+        await GrantBaseRewardsAsync(player, round);
+        await GrantExtraRewardAsync(player, round, extra);
+    }
+
+    /// <summary>
+    /// 按轮次生成基础奖励：复用原版奖励部件（GoldReward / PotionReward / CardReward / CardCreationOptions.ForRoom），
+    /// 由原版 RewardsSet.GenerateWithoutOffering 运行 Populate 与奖励修改 hooks；不调用原版 OfferRoomEndRewards，
+    /// 不会离开试炼战斗、不推进地图，也不会触发原版 Boss 房间的结算。
+    /// 档位按 GrailTrialConfig.BaseRewardRoomType(round)：第 1、2 轮普通小怪档；第 3-6 轮 Boss 档。
+    /// </summary>
+    private static async Task<RewardsSet?> RollBaseRewardsAsync(Player player, int round)
+    {
+        try
         {
-            case GrailTrialConfig.RewardKind.CardReward:
+            IRunState run = player.RunState;
+            CombatRoom? room = run.CurrentRoom as CombatRoom;
+            if (room == null && player.Creature.CombatState is CombatState combatState)
             {
-                List<CardModel> cards = RollCardRewardCards(player);
-                if (cards.Count == 0)
-                {
-                    Trace("REWARD card: no candidates");
+                room = new CombatRoom(combatState);
+            }
+            if (room == null)
+            {
+                Trace("BASE-ROLL no-room round=" + round);
+                return null;
+            }
+            RoomType tier = GrailTrialConfig.BaseRewardRoomType(round);
+            List<Reward> rewards = new();
+            if (!Hook.TryReplaceDefaultRoomRewards(run, player, rewards, room))
+            {
+                rewards.AddRange(BuildTierRewards(player, run, tier, round));
+            }
+            // room 是领取时仍在进行的最后一轮战斗房间；ExtraRewards 只属于该轮，不能对每个历史轮次重复附加。
+            if (round == _state.Round && room.ExtraRewards.TryGetValue(player, out List<Reward>? extraRewards) && extraRewards != null)
+            {
+                rewards.AddRange(extraRewards);
+            }
+            RewardsSet set = new RewardsSet(player).EmptyForRoom(room).WithCustomRewards(rewards);
+            await set.GenerateWithoutOffering();
+            Trace($"BASE-ROLL round={round} tier={tier} count={set.Rewards.Count} rewards=[{DescribeRewardSet(set)}]");
+            return set;
+        }
+        catch (Exception ex)
+        {
+            Trace("BASE-ROLL-ERROR " + ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace);
+            return null;
+        }
+    }
+
+    /// <summary>与 RewardsSet.GenerateRewardsFor 的普通/Boss 分支同一套原版奖励部件，只是档位由轮次决定。</summary>
+    private static List<Reward> BuildTierRewards(Player player, IRunState run, RoomType tier, int round)
+    {
+        List<Reward> list = new();
+        if (tier == RoomType.Monster)
+        {
+            // 普通档：用「该轮次配置的原版普通遭遇」的金币数值（默认 10-20），而不是领取时当前房间（可能是最后一轮）。
+            // 所选普通遭遇都无逃跑机制，原版 GoldProportion 为 1。
+            EncounterModel normalEncounter = GrailTrialConfig.GetEncounter(run.Act, round);
+            list.Add(new GoldReward(normalEncounter.MinGoldReward, normalEncounter.MaxGoldReward, player));
+            if (player.PlayerOdds.PotionReward.Roll(player, RoomType.Monster))
+            {
+                list.Add(new PotionReward(player));
+            }
+            list.Add(new CardReward(CardCreationOptions.ForRoom(player, RoomType.Monster).WithFlags(CardCreationFlags.IsFromCombat), 3, player));
+        }
+        else
+        {
+            // Boss 档：金币/药水概率/卡牌稀有度规则全部取自原版 Boss 档（CardCreationOptions.ForRoom(Boss) 为全稀有卡；
+            // 金币区间取当前幕第 6 轮原版 Boss 遭遇的 MinGoldReward/MaxGoldReward，原版为 100-100）。
+            EncounterModel bossEncounter = GrailTrialConfig.GetEncounter(run.Act, GrailTrialConfig.RoundCount);
+            list.Add(new GoldReward(bossEncounter.MinGoldReward, bossEncounter.MaxGoldReward, player));
+            if (player.PlayerOdds.PotionReward.Roll(player, RoomType.Boss))
+            {
+                list.Add(new PotionReward(player));
+            }
+            list.Add(new CardReward(CardCreationOptions.ForRoom(player, RoomType.Boss).WithFlags(CardCreationFlags.IsFromCombat), 3, player));
+        }
+        return list;
+    }
+
+    private static string DescribeRewardSet(RewardsSet set)
+    {
+        List<string> parts = new();
+        foreach (Reward r in set.Rewards)
+        {
+            switch (r)
+            {
+                case GoldReward g:
+                    parts.Add("Gold:" + g.Amount);
                     break;
-                }
-                CardModel? chosen = await PickCardAsync(player, cards);
-                if (chosen != null)
+                case PotionReward p:
+                    parts.Add("Potion:" + (p.Potion?.Id.Entry ?? "?"));
+                    break;
+                case CardReward c:
+                    List<CardModel> cards = c.Cards?.ToList() ?? new();
+                    parts.Add("Card[" + string.Join(",", cards.Select(x => x.Id.Entry + ":" + x.Rarity)) + "]");
+                    break;
+                case RelicReward rr:
+                    parts.Add("Relic:" + (rr.Relic?.Id.Entry ?? "?"));
+                    break;
+                default:
+                    parts.Add(r.GetType().Name);
+                    break;
+            }
+        }
+        return string.Join(" | ", parts);
+    }
+
+    private static async Task GrantBaseRewardsAsync(Player player, int round)
+    {
+        RewardsSet? set = await RollBaseRewardsAsync(player, round);
+        if (set == null)
+        {
+            return;
+        }
+        foreach (Reward reward in set.Rewards.ToList())
+        {
+            try
+            {
+                switch (reward)
                 {
-                    await CardPileCmd.Add(chosen, PileType.Deck);
-                    Trace("REWARD card chosen=" + chosen.Id.Entry + " deck=" + PileType.Deck.GetPile(player).Cards.Count);
+                    case GoldReward gold:
+                    {
+                        await PlayerCmd.GainGold(gold.Amount, player);
+                        Trace("REWARD base round=" + round + " gold=+" + gold.Amount + " total=" + player.Gold);
+                        break;
+                    }
+                    case PotionReward potionReward:
+                    {
+                        PotionModel? potion = potionReward.Potion;
+                        if (potion == null)
+                        {
+                            Trace("REWARD base round=" + round + " potion=none");
+                            break;
+                        }
+                        PotionProcureResult result = await PotionCmd.TryToProcure(potion, player);
+                        Trace("REWARD base round=" + round + " potion=" + potion.Id.Entry + " success=" + (result.success ? 1 : 0) + " reason=" + result.failureReason);
+                        break;
+                    }
+                    case CardReward cardReward:
+                    {
+                        List<CardModel> cards = cardReward.Cards.ToList();
+                        if (cards.Count == 0)
+                        {
+                            Trace("REWARD base round=" + round + " card: no candidates");
+                            break;
+                        }
+                        CardModel? chosen = await PickCardAsync(player, cards);
+                        if (chosen != null)
+                        {
+                            await CardPileCmd.Add(chosen, PileType.Deck);
+                            Trace("REWARD base round=" + round + " card chosen=" + chosen.Id.Entry + ":" + chosen.Rarity + " deck=" + PileType.Deck.GetPile(player).Cards.Count);
+                        }
+                        else
+                        {
+                            Trace("REWARD base round=" + round + " card skipped");
+                        }
+                        break;
+                    }
+                    case RelicReward relicReward:
+                    {
+                        RelicModel? relic = relicReward.Relic;
+                        if (relic != null)
+                        {
+                            RelicModel obtained = await RelicCmd.Obtain(relic.ToMutable(), player);
+                            Trace("REWARD base round=" + round + " relic=" + obtained.Id.Entry);
+                        }
+                        break;
+                    }
+                    default:
+                    {
+                        Trace("REWARD base round=" + round + " unhandled=" + reward.GetType().Name);
+                        try
+                        {
+                            await reward.SelectUnsynchronized();
+                        }
+                        catch (Exception ex)
+                        {
+                            Trace("REWARD base select-unsync error " + ex.GetType().Name + ": " + ex.Message);
+                        }
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace("REWARD base item error round=" + round + " " + reward.GetType().Name + ": " + ex.GetType().Name + ": " + ex.Message);
+            }
+        }
+    }
+
+    private static async Task GrantExtraRewardAsync(Player player, int round, GrailTrialConfig.ExtraRewardKind extra)
+    {
+        switch (extra)
+        {
+            case GrailTrialConfig.ExtraRewardKind.HealOrUpgrade:
+            {
+                bool heal = await AskHealOrUpgradeAsync(round);
+                RecordExtraChoice(round, heal ? "heal" : "upgrade");
+                Trace("EXTRA round=" + round + " choice=" + (heal ? "heal" : "upgrade"));
+                if (heal)
+                {
+                    await GrantHealAsync(player, round);
                 }
                 else
                 {
-                    Trace("REWARD card skipped");
+                    await GrantUpgradeAsync(player);
                 }
                 break;
             }
-            case GrailTrialConfig.RewardKind.Gold:
+            case GrailTrialConfig.ExtraRewardKind.UncommonCardChoice:
             {
-                await PlayerCmd.GainGold(def.Amount, player);
-                Trace("REWARD gold +" + def.Amount + " total=" + player.Gold);
+                await GrantRarityCardChoiceAsync(player, round, CardRarity.Uncommon);
                 break;
             }
-            case GrailTrialConfig.RewardKind.Upgrade:
+            case GrailTrialConfig.ExtraRewardKind.RareCardChoice:
             {
-                await GrantUpgradeAsync(player);
+                await GrantRarityCardChoiceAsync(player, round, CardRarity.Rare);
                 break;
             }
-            case GrailTrialConfig.RewardKind.RelicReward:
-            case GrailTrialConfig.RewardKind.FinalRelic:
+            case GrailTrialConfig.ExtraRewardKind.RelicAndRemoveCard:
+            {
+                await GrantSingleRelicAsync(player, round);
+                await GrantRemoveCardAsync(player, round);
+                break;
+            }
+            case GrailTrialConfig.ExtraRewardKind.RelicChoice:
             {
                 await GrantRelicAsync(player, round);
+                break;
+            }
+            default:
+            {
+                Trace("EXTRA round=" + round + " none");
                 break;
             }
         }
     }
 
-    private static List<CardModel> RollCardRewardCards(Player player)
+    private static void RecordExtraChoice(int round, string choice)
+    {
+        List<string> parts = string.IsNullOrEmpty(_state.ExtraChoices)
+            ? new List<string>()
+            : _state.ExtraChoices.Split(',').ToList();
+        string prefix = round + ":";
+        parts.RemoveAll(p => p.StartsWith(prefix, StringComparison.Ordinal));
+        parts.Add(prefix + choice);
+        _state.ExtraChoices = string.Join(",", parts);
+    }
+
+    /// <summary>第 1、2 轮额外奖励：恢复生命。复用原版篝火回血数值（最大生命 30% 并由原版 hooks 修正）与 AfterRestSiteHeal 钩子。</summary>
+    private static async Task GrantHealAsync(Player player, int round)
     {
         try
         {
-            CardCreationOptions options = CardCreationOptions.ForRoom(player, RoomType.Monster).WithFlags(CardCreationFlags.IsFromCombat);
+            decimal amount = HealRestSiteOption.GetHealAmount(player);
+            int before = player.Creature.CurrentHp;
+            await CreatureCmd.Heal(player.Creature, amount);
+            await Hook.AfterRestSiteHeal(player.RunState, player, false);
+            Trace("REWARD extra round=" + round + " heal hp=" + before + "->" + player.Creature.CurrentHp + "/" + player.Creature.MaxHp + " amount=" + amount);
+        }
+        catch (Exception ex)
+        {
+            Trace("HEAL-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    /// <summary>第 3、5 轮额外奖励：指定稀有度卡牌三选一（罕见 = Uncommon，稀有 = Rare；原版 CardFactory 生成，原版选牌界面）。</summary>
+    private static async Task GrantRarityCardChoiceAsync(Player player, int round, CardRarity rarity)
+    {
+        List<CardModel> cards = RollRarityCardRewardCards(player, rarity);
+        if (cards.Count == 0)
+        {
+            Trace("REWARD extra round=" + round + " rarityCard: no candidates rarity=" + rarity);
+            return;
+        }
+        Trace("REWARD extra round=" + round + " rarity=" + rarity + " candidates=[" + string.Join(",", cards.Select(c => c.Id.Entry + ":" + c.Rarity)) + "]");
+        CardModel? chosen = await PickCardAsync(player, cards);
+        if (chosen != null)
+        {
+            await CardPileCmd.Add(chosen, PileType.Deck);
+            Trace("REWARD extra round=" + round + " rarityCard chosen=" + chosen.Id.Entry + ":" + chosen.Rarity + " deck=" + PileType.Deck.GetPile(player).Cards.Count);
+        }
+        else
+        {
+            Trace("REWARD extra round=" + round + " rarityCard skipped");
+        }
+    }
+
+    /// <summary>原版 CardFactory 生成指定稀有度三选一：直接复用原版工厂（含遗物等修改 hooks）。</summary>
+    private static List<CardModel> RollRarityCardRewardCards(Player player, CardRarity rarity)
+    {
+        try
+        {
+            CardCreationOptions options = new CardCreationOptions(
+                    new CardPoolModel[] { player.Character.CardPool },
+                    CardCreationSource.Other,
+                    CardRarityOddsType.Uniform,
+                    c => c.Rarity == rarity)
+                .WithFlags(CardCreationFlags.NoUpgradeRoll | CardCreationFlags.NoRarityModification);
             return CardFactory.CreateForReward(player, 3, options).Select(c => c.Card).ToList();
         }
         catch (Exception ex)
         {
-            Trace("CARD-ROLL-ERROR " + ex.GetType().Name + ": " + ex.Message);
+            Trace("RARITY-CARD-ROLL-ERROR rarity=" + rarity + " " + ex.GetType().Name + ": " + ex.Message);
             return new List<CardModel>();
+        }
+    }
+
+    /// <summary>第 4 轮额外奖励：获得一个遗物（个人遗物优先，BuildRelicCandidates(player,1)；不足时用共享池合法遗物补足）。</summary>
+    private static async Task GrantSingleRelicAsync(Player player, int round)
+    {
+        List<RelicModel> candidates = BuildRelicCandidates(player, 1);
+        if (candidates.Count == 0)
+        {
+            Trace("REWARD extra round=" + round + " singleRelic: no candidates");
+            return;
+        }
+        RelicModel chosen = candidates[0];
+        try
+        {
+            RelicModel obtained = await RelicCmd.Obtain(chosen.ToMutable(), player);
+            Trace("REWARD extra round=" + round + " singleRelic obtained=" + obtained.Id.Entry + " owned=[" + string.Join(",", player.Relics.Select(r => r.Id.Entry)) + "]");
+        }
+        catch (Exception ex)
+        {
+            Trace("SINGLE-RELIC-OBTAIN-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    /// <summary>第 4 轮额外奖励：删除一张卡牌（原版牌组删牌选择界面）。</summary>
+    private static async Task GrantRemoveCardAsync(Player player, int round)
+    {
+        IDisposable? scope = PushTestSelector(player);
+        try
+        {
+            CardSelectorPrefs prefs = new(CardSelectorPrefs.RemoveSelectionPrompt, 1)
+            {
+                Cancelable = true,
+                RequireManualConfirmation = true,
+            };
+            List<CardModel> selection = (await CardSelectCmd.FromDeckForRemoval(player, prefs)).ToList();
+            if (selection.Count == 0)
+            {
+                Trace("REWARD extra round=" + round + " removeCard skipped");
+                return;
+            }
+            foreach (CardModel card in selection)
+            {
+                await CardPileCmd.RemoveFromDeck(card);
+                Trace("REWARD extra round=" + round + " removeCard removed=" + card.Id.Entry + " deck=" + PileType.Deck.GetPile(player).Cards.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("REMOVE-CARD-ERROR " + ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            try
+            {
+                scope?.Dispose();
+            }
+            catch
+            {
+            }
         }
     }
 
@@ -1438,6 +1846,7 @@ public static class GrailTrialManager
                 _state.ClaimTarget = 0;
                 _state.ClaimGrantedThrough = 0;
                 _state.CurrentAct = "";
+                _state.ExtraChoices = "";
                 _state.FailedAt = failedAt;
 
                 // 2) 扣除对应最大生命值（一次性，按失败轮次；最低不低于游戏允许的最小值 1）。

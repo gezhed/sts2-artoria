@@ -1040,6 +1040,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 sb.Append($"ARTORIA_TRIAL active={(s.Active ? 1 : 0)} round={s.Round} completed={s.CompletedRounds} claiming={(s.Claiming ? 1 : 0)} target={s.ClaimTarget} granted={s.ClaimGrantedThrough} ");
                 sb.Append($"act={GrailTrialManager.ActKey(run)} floor={run.ActFloor} coord={GrailTrialManager.CoordKey(run)} claimedActs=[{s.ClaimedActs}] failedAt=[{s.FailedAt}] failedHere={(GrailTrialManager.IsFailedAtThisRestSite(run) ? 1 : 0)} claimedHere={(GrailTrialManager.IsClaimedThisAct(run) ? 1 : 0)} ");
                 sb.Append($"canOffer={(GrailTrialManager.ShouldAddRestSiteOption(me) ? 1 : 0)} enabled={(GrailTrialManager.IsRestSiteOptionEnabled(me) ? 1 : 0)} pending={GrailTrialManager.DescribePending()} ");
+                sb.Append($"extras=[{s.ExtraChoices}] ");
                 sb.Append($"gold={me.Gold} hp={me.Creature.CurrentHp}/{me.Creature.MaxHp} inProgress={(RunManager.Instance.IsInProgress ? 1 : 0)} hasRunEnded={(RunManager.Instance.HasRunEnded ? 1 : 0)} room={run.CurrentRoom?.GetType().Name ?? "null"} ");
                 if (run.CurrentRoom is CombatRoom cr)
                 {
@@ -1220,6 +1221,53 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     return new CmdResult(false, "ARTORIA_TRIAL_ACTS error=" + ex.GetType().Name + ":" + ex.Message);
                 }
             }
+            case "encs":
+            {
+                // 测试用：盘点四幕全部原版遭遇的构成（每个遭遇生成怪物列表 + HP 范围 + 金币范围），写入 godot.log 的 ENCS 行。
+                try
+                {
+                    ActModel[] allActs =
+                    {
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Overgrowth>(),
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Hive>(),
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Underdocks>(),
+                        ModelDb.Act<MegaCrit.Sts2.Core.Models.Acts.Glory>(),
+                    };
+                    int lines = 0;
+                    foreach (ActModel act in allActs)
+                    {
+                        foreach (EncounterModel server in act.AllEncounters)
+                        {
+                            try
+                            {
+                                EncounterModel m = server.ToMutable();
+                                m.GenerateMonstersWithSlots(run);
+                                StringBuilder eb = new();
+                                int hpSum = 0;
+                                List<string> mons = new();
+                                foreach (var pair in m.MonstersWithSlots)
+                                {
+                                    MonsterModel mon = pair.Item1;
+                                    string? slot = pair.Item2;
+                                    mons.Add(mon.Id.Entry + "@" + (slot ?? "-") + ":hp=" + mon.MinInitialHp + "-" + mon.MaxInitialHp);
+                                    hpSum += (mon.MinInitialHp + mon.MaxInitialHp) / 2;
+                                }
+                                GrailTrialManager.Trace($"ENCS act={act.Id.Entry} id={server.Id.Entry} roomType={server.RoomType} weak={(server.IsWeak ? 1 : 0)} slots={m.Slots.Count} n={mons.Count} hpSum~{hpSum} gold={server.MinGoldReward}-{server.MaxGoldReward} mons=[{string.Join(" | ", mons)}]");
+                                lines++;
+                            }
+                            catch (Exception ex)
+                            {
+                                GrailTrialManager.Trace($"ENCS act={act.Id.Entry} id={server.Id.Entry} roomType={server.RoomType} ERROR={ex.GetType().Name}:{ex.Message}");
+                            }
+                        }
+                    }
+                    return new CmdResult(true, "ARTORIA_TRIAL_ENCS lines=" + lines);
+                }
+                catch (Exception ex)
+                {
+                    return new CmdResult(false, "ARTORIA_TRIAL_ENCS error=" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }
             case "enterrest":
             {
                 // 测试用（窗口实测）：真实进入一个 RestSiteRoom，让原版篝火界面按 BeginRestSite 生成的选项显示（含圣杯试炼按钮）。
@@ -1341,6 +1389,20 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 TaskHelper.RunSafely(SaveProbeAsync());
                 return new CmdResult(true, "ARTORIA_TRIAL_SAVEPROBE requested");
             }
+            case "extra":
+            {
+                string mode = args.Length > 2 ? args[2].ToLowerInvariant() : "";
+                if (mode != "heal" && mode != "upgrade")
+                {
+                    return new CmdResult(false, "usage: artoria trial extra <heal|upgrade>");
+                }
+                bool ok = GrailTrialManager.TryCompleteExtraChoice(mode == "heal");
+                return new CmdResult(true, "ARTORIA_TRIAL_EXTRA completed=" + (ok ? 1 : 0) + " choice=" + mode + " pending=" + GrailTrialManager.DescribePending());
+            }
+            case "skinprobe":
+            {
+                return new CmdResult(true, $"ARTORIA_TRIAL_SKIN shouldShow={(GrailTrialManager.ShouldShowTrialRestSkin(run) ? 1 : 0)} assets={(GrailTrialAppearance.AssetsPresent() ? 1 : 0)} title=[{GrailTrialAppearance.RestSiteTitle}] bg=[{GrailTrialAppearance.RestBackgroundPath}] icon=[{GrailTrialAppearance.MapIconPath}] optionIcon=[{GrailTrialAppearance.OptionIconPath}] room={run.CurrentRoom?.GetType().Name ?? "null"}");
+            }
             case "desc":
             {
                 GrailTrialManager.GrailTrialState s = GrailTrialManager.Snapshot(run);
@@ -1348,16 +1410,16 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 StringBuilder sb = new();
                 sb.Append("ARTORIA_TRIAL_DESC ");
                 sb.Append("penalties=[" + string.Join(",", GrailTrialConfig.MaxHpPenaltyByRound) + "] ");
-                sb.Append("rewards=[" + string.Join(" | ", GrailTrialConfig.Rewards.Select(x => x.Kind + ":" + x.Amount + ":" + x.Description)) + "] ");
+                sb.Append("baseTiers=[" + string.Join(",", Enumerable.Range(1, GrailTrialConfig.RoundCount).Select(i => i + ":" + GrailTrialConfig.BaseRewardRoomType(i))) + "] ");
+                sb.Append("extras=[" + string.Join(",", Enumerable.Range(1, GrailTrialConfig.RoundCount).Select(i => i + ":" + GrailTrialConfig.ExtraRewardForRound(i))) + "] ");
                 sb.Append("encounters=[" + string.Join(",", Enumerable.Range(1, GrailTrialConfig.RoundCount).Select(i => i + ":" + GrailTrialConfig.GetEncounter(run.Act, i).Id.Entry)) + "] ");
-                sb.Append("strengthBonus=[" + string.Join(",", Enumerable.Range(1, GrailTrialConfig.RoundCount).Select(i => GrailTrialConfig.StrengthBonusForRound(i))) + "] ");
                 sb.Append("victoryRound" + r + "=[" + GrailTrialManager.VictoryText(r).Replace("\n", " / ") + "] ");
                 sb.Append("final=[" + GrailTrialManager.FinalVictoryText().Replace("\n", " / ") + "] ");
                 sb.Append("failureRound" + r + "=[" + GrailTrialManager.FailureText(r, GrailTrialConfig.MaxHpPenaltyForRound(r)) + "]");
                 return new CmdResult(true, sb.ToString());
             }
             default:
-                return new CmdResult(false, "usage: artoria trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc]");
+                return new CmdResult(false, "usage: artoria trial [state|options|start|continue|claim|ok|pick <idx>|extra <heal|upgrade>|testselector <on|off>|resumeclaim|candidates|desc|acts|skinprobe|encs]");
         }
     }
 }

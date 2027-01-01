@@ -1512,3 +1512,113 @@
 - 截图归档：`D:\AI\work\ArtoriaTests\round5_shots\`（`r5_rest_options.png`、`r5_start_notice.png`、`r5_combat_round1.png`、`r5_victory_choice.png`、`r5_card_choice.png`、`r5_relic_choice.png`）。
 - 复现：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name <场景名> [-Windowed -Resolution 1600x900] -TimeoutSec 220 -FastMode Fast`；场景文件 `D:\AI\work\ArtoriaTests\r5_*.txt`，日志同名 `.log`。
 - 本轮调试发现的关键坑汇总：`Hook.AfterPreventingDeath` 只调用在 `IterateHookListeners` 里的 preventer（角色模型不在列表 → 需要 `Hook.AfterPreventingDeath` Prefix）；在伤害/死亡调用链内 `await` 弹窗确认会阻塞调用者 → 后台任务；`NGenericPopup` 反射点击后要补 `NModalContainer.Instance.ClearIfOpen(popup)`；直接 `EnterRoom(CombatRoom)` 不经过 `EnterMapPointInternal` 时必须自己 `CombatReplayWriter.RecordInitialState(ToSave(null))`；`ThrowingPlayerChoiceContext` 在 `SignalPlayerChoiceBegun` 抛异常；`NChooseACardSelectionScreen` 经 `CardSelectCmd.FromChooseACardScreen` 在战斗外显示后被取消 → 正式路径自行 `ShowScreen + await CardsSelected()`；`CreatureCmd.LoseMaxHp` 在 HP=0 且新上限为负时会先 Damage 再进死亡 → 用 `SetMaxHp`；ScenarioRunner `shouldSave=false` 不写 `current_run.save` → 需 `saveprobe`；直接从地图界面 `EnterRoom(RestSiteRoom)` 需先 `NMapScreen.Instance?.Close(false)`（等价原生 `ClearScreens`）；`PHROG_PARASITE_ELITE` 先出现 1 个 PhrogParasite，死后才出现 4 个 Wriggler，`trial win` 要循环清场。
+
+---
+
+## 3.15 圣杯试炼改版第一阶段（2027-01-01，入口表现 / 六轮配置 / 基础+额外奖励）
+
+> 本阶段只做入口表现、六轮敌人配置、基础奖励与额外奖励；即时奖励回滚、失败惩罚扩展、台词系统留到第二阶段。核心机制（六轮真实战斗、继续/放弃、失败清空、每幕一次、run 存档、阿瓦隆优先、返回原地图、不推进地图楼层）全部保留。
+
+### 3.15.1 入口表现（仍为原版篝火节点）
+- 不改地图生成权重/路线/房间类型，不新增独立地图节点；仅当「本地玩家是阿尔托莉雅（`player.Character is ArtoriaCharacter`）且当前幕尚未成功完成过试炼」时改显示层：
+  - 篝火界面 Header：`NRestSiteRoom._Ready` postfix 改标题为「圣杯试炼」；
+  - 篝火背景：`NRestSiteRoom._Ready` postfix 在 `BgContainer` 的 index 1 插入 1920×1080 的自定义 `TextureRect`（覆盖原背景层，不遮挡角色容器）；
+  - 地图篝火节点图标：`NNormalMapPoint.UpdateIcon` postfix 替换 `_icon`/`_outline` 为 `assets/grail_trial/map_rest_trial(.png/_outline.png)`（`PointType` 仍为 `RestSite`）；
+  - 顶栏房间图标悬停 / 地图节点历史悬停：`NTopBarRoomIcon.GetHoverTipPrefixForRoomType` / `NMapPointHistoryHoverTip._Ready` postfix 把 `ROOM_REST` 显示名替换为「圣杯试炼」（`static_hover_tips.GRAIL_TRIAL_REST.*`，不修改原版全局文本）；
+  - 选项按钮图标：`NRestSiteButton._Ready` postfix 仅替换 `GrailTrialRestSiteOption` 的图标为 `assets/grail_trial/option_grail_trial.png`（休息/锻造按钮保持原版）。
+- 条件不成立（其他角色、或本幕已成功完成）时所有补丁直接返回，原版篝火外观不变；领取完成后 `ShouldShowTrialRestSkin=0`，本幕后续篝火只显示原版休息/锻造。
+- 美术资源（`assets/grail_trial/`，运行时 `Image.LoadFromFile` → `ImageTexture`）：`rest_bg.png`（1920×1080 金色圣杯背景）、`map_rest_trial.png`（128×128 地图图标）、`map_rest_trial_outline.png`（轮廓）、`option_grail_trial.png`（128×128 选项图标）。
+- 原版休息/锻造仍由 `RestSiteOption.Generate` 原样生成并可用（不替换、不禁用）；试炼失败/成功与入口可用性逻辑沿用既有 `ShouldAddRestSiteOption` / `IsRestSiteOptionEnabled`（每幕成功一次后入口关闭；同一处失败禁用；失败不算完成）。
+- 文案精简：入口描述改为「六轮连续挑战。每轮胜利后可选择继续或领取奖励；失败则失去未领取的奖励。」；开始提示只保留一句进度说明；每轮胜利弹窗只列「本轮奖励（基础/额外）」+继续/领取选择；完成提示只一句。
+
+### 3.15.2 六轮遭遇配置（四幕；保留每幕独立配置）
+| 轮次 | 强度目标 | Overgrowth | Hive | Underdocks | Glory |
+|---|---|---|---|---|---|
+| 1 | 强于普通小怪、弱于精英 | `FLYCONID_NORMAL`（原版普通：LeafSlimeM+Flyconid，≈81HP） | `BOWLBUGS_NORMAL`（原版普通三怪，≈108HP） | `CORPSE_SLUGS_NORMAL`（原版普通三怪，≈78HP） | `SCROLLS_OF_BITING_NORMAL`（原版普通四怪，≈132HP） |
+| 2 | 强于普通小怪、弱于精英 | `OVERGROWTH_CRAWLERS`（原版普通：ShrinkerBeetle+FuzzyWurmCrawler，≈95HP） | `CHOMPERS_NORMAL`（原版普通双怪，≈124HP） | `CULTISTS_NORMAL`（原版普通双怪，≈91HP） | `CONSTRUCT_MENAGERIE_NORMAL`（原版普通三怪，≈185HP） |
+| 3 | 强于精英、弱于 Boss | `GRAIL_TRIAL_OVERGROWTH_R3` = Byrdonis + LeafSlimeM + Flyconid（≈163HP） | `GRAIL_TRIAL_HIVE_R3` = Entomancer + SpinyToad（≈262HP） | `GRAIL_TRIAL_UNDERDOCKS_R3` = TerrorEel + SludgeSpinner（≈178HP） | `GRAIL_TRIAL_GLORY_R3` = SoulNexus + 4×ScrollOfBiting（≈366HP） |
+| 4 | 强于精英、弱于 Boss | `GRAIL_TRIAL_OVERGROWTH_R4` = Byrdonis + BygoneEffigy（≈209HP） | `GRAIL_TRIAL_HIVE_R4` = InfestedPrism + 2×Chomper（≈285HP） | `GRAIL_TRIAL_UNDERDOCKS_R4` = TerrorEel + SkulkingColony（≈215HP） | `GRAIL_TRIAL_GLORY_R4` = MechaKnight + 4×ScrollOfBiting（≈432HP） |
+| 5 | 强于精英、弱于 Boss | `GRAIL_TRIAL_OVERGROWTH_R5` = Byrdonis + BygoneEffigy + LeafSlimeM + Flyconid（≈290HP） | `GRAIL_TRIAL_HIVE_R5` = Entomancer + InfestedPrism（≈306HP） | `GRAIL_TRIAL_UNDERDOCKS_R5` = TerrorEel + 3×CorpseSlug（≈218HP） | `GRAIL_TRIAL_GLORY_R5` = MechaKnight + FrogKnight（≈491HP） |
+| 6 | 层底 Boss 强度 | `THE_KIN_BOSS`（原版 Boss：KinPriest 190 + 2×KinFollower 58，≈306HP） | `KAISER_CRAB_BOSS`（原版 Boss：Crusher 209 + Rocket 199，≈408HP） | `WATERFALL_GIANT_BOSS`（原版 Boss，≈240HP） | `QUEEN_BOSS`（原版 Boss：Queen 400 + TorchHeadAmalgam 199，≈599HP） |
+
+- 第 1、2 轮直接取当前幕原版普通遭遇；第 3–5 轮为 `src/Trial/GrailTrialCompositeEncounters.cs` 的 12 个「合法遭遇组合」自定义 `EncounterModel`（RoomType=Elite、无场景槽位 slot=null、自动站位）：只把同一幕原版怪物组合进同一场战斗，**不修改任何单个敌人属性（不加力量、不加生命、不改意图）**；避开依赖槽位/场景的怪物（Wriggler/Myte/Exoskeleton/PhantasmalGardener/TwoTailedRat/Ovicopter/Fabricator 等）与固定槽位召唤。
+- 强度理由（按普通难度 HP 与意图/机制，来自 `artoria trial encs` 实机盘点与怪物源码）：
+  - Overgrowth：单精英 82/127HP；R3 163（+28% vs 最强精英，带 3×3/17 重击与虚弱减益）、R4 209（+65%，Bygone Effigy 的 Slow+力量成长）、R5 290（+128%，三组叠加），R6 TheKin 306 且含 Boss 机制（KinPriest 力量/仪式/3×3）。
+  - Hive：单精英 129/145/161HP；R3 262、R4 285、R5 306（约 1.6–1.9×最强精英；Entomancer 的 3×多段+18 重击与增益、InfestedPrism 15×2+易伤、SpinyToad 23+17+荆棘、Chomper Dazed 状态），R6 KaiserCrab 408（双 Boss：Crusher/Rocket 的 Plating、CrabRage、Surrounded）。
+  - Underdocks：单精英 75/112/140HP；R3 178、R4 215、R5 218（+27%/+54%/+56% vs 最强精英；TerrorEel 16 点攻击+3×多段+增益/易伤、SkulkingColony 14/14/9/7 多段+硬壳、CorpseSlug 虚弱减益），R6 WaterfallGiant 240（Boss）。
+  - Glory：单精英 234/276/300HP；R3 366、R4 432、R5 491（约 1.2–1.6×最强精英；SoulNexus 29 重击+6×多段、MechaKnight 25/8/35 重击+Burn、FrogKnight 21/13/35 重击、4×ScrollOfBiting），R6 Queen 599（双 Boss）。
+- 第 6 轮直接使用当前幕原版 Boss 遭遇（无跨幕敌人）；为不触发原版 Boss 房间的地图进度/解锁/结算：新增 `GrailTrialCombatProgressPatch`（`SaveManager.UpdateProgressAfterCombatWon` Prefix：`IsTrialCombat(room)` 时跳过；否则走原版）。原版 `ProgressSaveManager.UpdateAfterCombatWon` 的 Boss 分支会对 `ArtoriaCharacter` 在 `CheckFifteenBossesDefeatedEpoch` 抛 `ArgumentOutOfRangeException`，并会解锁 Epoch；跳过可避免。试炼不经过 `EnterMapPointInternal`/`EnterMapCoord`，不修改地图层数/坐标/历史；不调用原版 `OfferRoomEndRewards`；`RunManager.WinTime` 仅在终幕且 `CurrentMapCoord==BossMapPoint.coord` 的极端巧合下才受 Boss 判定影响（试炼坐标是篝火坐标，正常不相等；见已知限制）。
+- 未知/模组 Act 兜底：`FallbackEncounter` 第 6 轮优先取该 Act 自己的 Boss 遭遇，其余按弱普通→普通→精英取 6 个不同遭遇（不跨幕）。
+- 调试盘点：`artoria trial encs`（四幕全部原版遭遇的怪物构成/HP/金币范围，写 godot.log `ENCS` 行）；`artoria trial acts`（四幕六轮配置）。
+
+### 3.15.3 基础奖励与额外奖励
+**基础奖励（按轮次档位，复用原版奖励部件与随机规则）**
+
+| 轮次 | 档位 | 生成（复用原版） |
+|---|---|---|
+| 1、2 | 普通小怪档 | 金币（该轮原版遭遇 `MinGoldReward..MaxGoldReward`，默认 10–20）；药水（`player.PlayerOdds.PotionReward.Roll(player, Monster)`）；卡牌三选一（`CardReward(CardCreationOptions.ForRoom(player, Monster).WithFlags(IsFromCombat),3,player)`） |
+| 3–6 | **Boss 档** | 金币 100（`GrailTrialConfig.GetEncounter(act,6)` 原版 Boss 遭遇的 `MinGoldReward/MaxGoldReward`）；药水（`PotionRewardOdds.Roll(player, Boss)`）；卡牌三选一（`ForRoom(player, Boss)` → 三张稀有（Rare）卡） |
+
+- 生成实现：`RollBaseRewardsAsync` →（`Hook.TryReplaceDefaultRoomRewards` 不为真时）`BuildTierRewards`（普通/Boss 分支与原版 `RewardsSet.GenerateRewardsFor` 的对应分支同部件，仅档位按轮次）→ `new RewardsSet(player).EmptyForRoom(room).WithCustomRewards(list)` → `await set.GenerateWithoutOffering()`（原版 `Populate` 与奖励修改 hooks）；另把 `room.ExtraRewards` 仅对最后一轮（`_state.Round`）附加。**不调用** `Reward.Offer()`/`OfferRoomEndRewards`，不显示原版战斗奖励屏、不离开试炼、不推进地图/触发结算。
+- 发放：`GrantBaseRewardsAsync` 处理生成结果：`GoldReward.Amount` → `PlayerCmd.GainGold`；`PotionReward.Potion` → `PotionCmd.TryToProcure`（药水满时记录跳过）；`CardReward.Cards` → 原版 `NChooseACardSelectionScreen` 三选一（测试路径 `TrialCardSelector`）→ `CardPileCmd.Add(deck)`；`RelicReward` → `RelicCmd.Obtain`；未知类型尝试 `Reward.SelectUnsynchronized`。
+- 发放时机本阶段沿用「胜利后选择继续（暂不发放）/结束试炼或第 6 轮完成后按已完成轮次依次发放」；**每轮独立**（`GrantRoundRewardAsync = GrantBaseRewardsAsync + GrantExtraRewardAsync`），为第二阶段即时发放/失败回滚预留 `GrailTrialState.ExtraChoices` 记录（当前记录第 1、2 轮二选一：`extras=1:heal,2:upgrade`，随 run 扩展存档持久化；成功领取后暂保留在状态串中直到下次开始新挑战）。
+
+**额外奖励（每轮一项）**
+
+| 轮次 | 额外奖励 | 实现（尽量复用原版） |
+|---|---|---|
+| 1、2 | 强化卡牌 / 恢复生命 二选一 | 原版 `NGenericPopup`（yes=恢复生命、no=强化卡牌；`AskHealOrUpgradeAsync`，测试用 `artoria trial extra heal` / `extra upgrade`）；恢复生命用 `HealRestSiteOption.GetHealAmount(player)`（最大生命 30%，受原版 hooks 修正）→ `CreatureCmd.Heal` → `Hook.AfterRestSiteHeal`；强化用原版 `CardSelectCmd.FromDeckForUpgrade`（复用旧 `GrantUpgradeAsync`，不触发 `AfterRestSiteSmith`） |
+| 3 | 罕见卡牌三选一 | `RollRarityCardRewardCards(player, CardRarity.Uncommon)`：`CardCreationOptions(角色牌池, Source=Other, RarityOdds=Uniform, filter: Rarity==Uncommon)` + `NoUpgradeRoll|NoRarityModification` → 原版 `CardFactory.CreateForReward(player,3,options)` → 原版选牌界面三选一 → 牌组 |
+| 4 | 获得一个遗物 + 删除一张卡牌 | 遗物：`BuildRelicCandidates(player,1)`（`ArtoriaRelicPool` 个人池未持有+`IsAllowed`+合法稀有度优先，按 `PlayerRng.Rewards` 洗牌取 1；不足用 `SharedRelicPool` 补）→ `RelicCmd.Obtain`（不三选一）；删牌：原版 `CardSelectCmd.FromDeckForRemoval(CardSelectorPrefs(RemoveSelectionPrompt,1){Cancelable,RequireManualConfirmation})` → `CardPileCmd.RemoveFromDeck` |
+| 5 | 稀有卡牌三选一 | 同第 3 轮，`CardRarity.Rare`（三候选全为 Rare） |
+| 6 | 遗物三选一 | `BuildRelicCandidates(player,3)`（个人优先、共享补足、排除已持有/Starter/非法）→ 原版 `NChooseARelicSelection.ShowScreen` + `RelicsSelected` → `RelicCmd.Obtain`（复用旧 `PickRelicAsync`/`GrantRelicAsync`） |
+
+- 遗物候选规则沿用旧实现（`BuildRelicCandidates`）：个人池 `player.Character.RelicPool`（`ArtoriaRelicPool`）→ `GetUnlockedRelics(player.UnlockState)` 中未持有、`IsAllowed(runState)`、稀有度 Common/Uncommon/Rare/Shop 的遗物（排除 Starter 如 Excalibur）→ `player.PlayerRng.Rewards` 洗牌 → 不足用 `SharedRelicPool`（普通共享池）合法遗物补足；不出现其他角色专属池、不重复、不从任何原奖励池删除遗物、不改稀有度。实测候选：未持有 → `[AVALON, FAR_AVALON, ETERNAL_FEATHER]`；已持 Avalon → `[FAR_AVALON, CHEMICAL_X, SLING_OF_COURAGE]`；两者都有 → 共享池 3 件；含 Excalibur 仍不出现。
+- 选牌稀有度实测：第 3 轮额外 `Uncommon` 候选全为 Uncommon；第 5 轮额外 `Rare` 候选全为 Rare；第 3–6 轮基础 Boss 档卡牌三选一全为 Rare。
+- 完成提示（第六轮胜利）：自动 `ShowNoticeAsync("圣杯试炼完成。…请领取全部奖励并选择一件最终遗物。")` → 自动按 1..6 轮依次发基础+额外奖励 → 最终遗物三选一 → 完成并标记本幕已领取、返回地图（`ProceedFromTerminalRewardsScreenAsync`）。
+
+### 3.15.4 技术实现与文件
+- 新增 `src/Trial/GrailTrialCompositeEncounters.cs`：`GrailTrialCompositeEncounter` 抽象基类（`RoomType=Elite`、`IsWeak=false`、`ShouldGiveRewards=true`、`AllPossibleMonsters`、`GenerateMonsters()` 以 `slot=null` 生成 mutable 怪物）+ 12 个具体组合类（`GrailTrialOvergrowthR3..R5`、`GrailTrialHiveR3..R5`、`GrailTrialUnderdocksR3..R5`、`GrailTrialGloryR3..R5`）；由 `ModelDb.AllAbstractModelSubtypes`（含 `ReflectionHelper.GetSubtypesInMods<AbstractModel>`）自动注册，`ModelDb.Encounter<T>()` 可取到。
+- 新增 `src/Trial/GrailTrialAppearance.cs`：`GrailTrialAppearance`（资源路径、`LoadTexture`、反射字段助手、`CurrentRun`）+ 5 个 Harmony patch（`NRestSiteRoom._Ready`、`NNormalMapPoint.UpdateIcon`、`NTopBarRoomIcon.GetHoverTipPrefixForRoomType`、`NMapPointHistoryHoverTip._Ready`、`NRestSiteButton._Ready`）。
+- 改写 `src/Trial/GrailTrialConfig.cs`：新 `ExtraRewardKind` 枚举、`BaseRewardRoomType/ExtraRewardForRound/BaseRewardDescription/ExtraRewardDescription`、四幕六轮遭遇表（原版普通 / 复合组合 / 原版 Boss）、`FallbackEncounter`（未知 Act 第 6 轮取 Boss）；移除旧固定 `Rewards`/`RewardKind`/`StrengthBonusForRound`/第 6 轮 +2 力量。
+- 改写 `src/Trial/GrailTrialManager.cs`：`GrailTrialState` 增加 `ExtraChoices`（序列化 `extras=`，旧档无该字段默认空，向后兼容）；`ShouldShowTrialRestSkin`；`RewardsSummary/VictoryText/FinalVictoryText` 新文案；`AskHealOrUpgradeAsync`/`TryCompleteExtraChoice`/`_pendingExtra`（`DescribePending` 增 `extra`）；`LaunchRoundAsync` 去掉力量加成；`GrantRoundRewardAsync = GrantBaseRewardsAsync + GrantExtraRewardAsync`；新增 `RollBaseRewardsAsync`/`BuildTierRewards`/`DescribeRewardSet`/`GrantBaseRewardsAsync`/`GrantExtraRewardAsync`/`RecordExtraChoice`/`GrantHealAsync`/`GrantRarityCardChoiceAsync`/`RollRarityCardRewardCards`/`GrantSingleRelicAsync`/`GrantRemoveCardAsync`；保留 `PickCardAsync`/`GrantUpgradeAsync`/`BuildRelicCandidates`/`PickRelicAsync`/`GrantRelicAsync`/失败保护/存档逻辑。
+- 修改 `src/Patches/GrailTrialPatches.cs`：新增 `GrailTrialCombatProgressPatch`（`SaveManager.UpdateProgressAfterCombatWon` Prefix：试炼战斗跳过原版进度/解锁更新）。
+- 修改 `src/Testing/ArtoriaConsoleCmd.cs`：`state` 增 `extras=[...]`；`desc` 改新表输出（`baseTiers`/`extras`/`encounters`）；新增 `extra <heal|upgrade>`、`skinprobe`、`encs`（四幕遭遇盘点，godot.log `ENCS` 行）；`acts` 输出含新复合遭遇与 Boss。
+- 新增美术资源 `assets/grail_trial/{rest_bg.png(1920x1080), map_rest_trial.png(128x128), map_rest_trial_outline.png(128x128), option_grail_trial.png(128x128)}`；生成脚本 `D:\AI\work\ArtoriaTests\make_grail_assets.ps1`（仓库外）。
+- 最终构建：`Artoria.dll` **290,304 字节**，SHA-256 **0AACAC2C90AB2255099432DF38271C672A82D8874C61BB65BC2C88D4796CC2C3**；`dotnet build src\Artoria.csproj -c Release` 0 错误（仅既有 `MSB3539`）。
+
+### 3.15.5 本阶段已知限制
+- 发放时机仍是「结束试炼/第 6 轮后按轮次依次发放」，**不是**每轮胜利后立即发放；失败回滚、即时发放留第二阶段（本轮未实现；`ExtraChoices` 仅为预留记录）。
+- 原版 `Reward.Offer()` 的领取界面未复用：基础奖励被拆成原版部件逐个发放（金币/药水直接发；卡牌仍用原版三选一屏；药水满时该药水奖励记录跳过、不会替换已有药水）。「额外第 1、2 轮二选一」为自建 `NGenericPopup`，复用原版回血数值/升级界面。
+- 第 4 轮遗物按需求「获得一个遗物」实现为**直接获得 1 个**（`BuildRelicCandidates(player,1)` 洗牌取首个，个人优先），不是三选一；第 6 轮才是三选一。
+- 试炼战斗（尤其第 6 轮 Boss 遭遇）**完全跳过** `SaveManager.UpdateProgressAfterCombatWon`（遭遇统计、Boss 解锁 Epoch 都不记录/不触发）；非 Boss 轮次也不再记录遭遇胜利统计。`RunManager.WinTime` 的终幕 Boss 判定理论上有极小概率与地图 Boss 坐标重合（试炼不改坐标，正常不相等）；音乐/其它只读 `RoomType.Boss` 的模组 hook 可能感知第 6 轮为 Boss 房。
+- 复合遭遇的 `RoomType=Elite`、无场景槽位；因此 `PotionReward`/`CardReward` 的 hooks 若按真实 RoomType 判断，会看到 Elite 而非档位（档位只用于生成部件）；`Hook.TryReplaceDefaultRoomRewards`/`ModifyRewards` 仍按原版传入当前战斗房间。
+- 地图上篝火节点的「名称」只在悬停/历史悬停/顶栏悬停改文本（地图上的节点没有常驻名字文本）；篝火界面 Header 改为「圣杯试炼」。局部文本按条件替换，未改任何全局本地化表条目。
+- 美术为程序化生成的占位风（金色圣杯背景/图标），如需更高品质可替换同名 PNG（无需改代码）。
+- 窗口测试里 `artoria model` 后角色立绘仍显示铁甲（ScenarioRunner 既有测试环境现象，与本轮改动无关）；篝火外观补丁本身工作（见 `r6_ui_rest` 截图/日志）。
+- 需要人工确认：真实以阿尔托莉雅新档进篝火看名称/图标/背景与点击原版休息/锻造；地图节点图标与悬停文本的完整真机观感；真实跨进程读档后领取流程；多人联机不支持/未测。
+
+## 6.16 第六轮测试记录（圣杯试炼改版第一阶段，2027-01-01）
+> 最终构建 `Artoria.dll` **290,304 字节**，SHA-256 **0AACAC2C90AB2255099432DF38271C672A82D8874C61BB65BC2C88D4796CC2C3**；`dotnet build src\Artoria.csproj -c Release` 0 错误（仅既有 MSB3539）。场景文件 `D:\AI\work\ArtoriaTests\r6_*.txt`；日志同名 `.log` 与 `.godot.log`；截图 `D:\AI\work\ArtoriaTests\round6_shots\`。
+
+| 场景 | 耗时 | 关键结果（headless 除注明外；全部 `Scenario completed successfully` + `ERROR/Exception lines: 0`） |
+|---|---|---|
+| `r6_encs_probe` | 17s | `artoria trial encs` 输出 80 个原版遭遇 ENCS 行（`ArtoriaTests\encs_report.txt`；各遭遇怪物构成/HP/金币范围）；清点四幕原版遭遇与 Boss（`TheKinBoss` 306HP、`KaiserCrabBoss` 408、`WaterfallGiantBoss` 240、`QueenBoss` 599 等） |
+| `r6_acts` | 21s | `ACTS`：四幕六轮 `1:FLYCONID_NORMAL:Monster ... 3:GRAIL_TRIAL_OVERGROWTH_R3:Elite ... 6:THE_KIN_BOSS:Boss`（Hive：BOWLBUGS_NORMAL/CHOMPERS_NORMAL/R3–R5/KAISER_CRAB_BOSS；Underdocks：CORPSE_SLUGS_NORMAL/CULTISTS_NORMAL/R3–R5/WATERFALL_GIANT_BOSS；Glory：SCROLLS_OF_BITING_NORMAL/CONSTRUCT_MENAGERIE_NORMAL/R3–R5/QUEEN_BOSS），自定义遭遇已注册；`desc`：baseTiers=[1:Monster,2:Monster,3:Boss,4:Boss,5:Boss,6:Boss]，extras=[1:HealOrUpgrade,2:HealOrUpgrade,3:UncommonCardChoice,4:RelicAndRemoveCard,5:RareCardChoice,6:RelicChoice]；`options count=3`（休息/锻造/圣杯试炼 enabled=1）；`skinprobe shouldShow=1 assets=1` |
+| `r6_flow_round1` | 26s | 第1轮 `FLYCONID_NORMAL`（Monster）；win→decision；claim→`BASE-ROLL round=1 tier=Monster rewards=[Gold:17 | Card(Common/Uncommon×2)]`；gold 99→116；pending=cardpick（3 选 1） |
+| `r6_round1_heal` | 30s | 先受伤至 68/80；基础卡 `pick 0` → deck 10→11、pending=extra；`extra heal` → hp 74→80（原版 30% 回血）、额外记录 `extras`；granted=1 后 `claimedActs=[OVERGROWTH]`、`canOffer=0 enabled=0`；结算后 hp 80/80、gold 116 |
+| `r6_round1_upgrade` | 32s | `extra upgrade` → pending=cardpick(11 张牌组，含新卡) → `pick 1` → `REWARD upgrade card=STRIKE_IRONCLAD level=1`；`upgradedCount=1`、granted=1；证明二选一可走强化分支 |
+| `r6_round3_claim` | 47s | 连续 3 轮到 `GRAIL_TRIAL_OVERGROWTH_R3`（Elite、trialCombat=1）；claim 从第1轮补发：BASE-ROLL r1 tier=Monster Gold 17（修正后不再误用最后一轮金币）、r2 Gold 20、r3 tier=Boss `[Gold:100 | Potion:GIGANTIFICATION_POTION | Card(Rare×3)]`；额外 r1/r2 heal、r3 `Uncommon` 3 张（COUNTER_STANCE_CARD/MANA_BURST_CARD/KNIGHTS_COUNTER_CARD 全 Uncommon）→ 选 1；最终 gold 99→236、deck 10→14、claimedActs=[OVERGROWTH] |
+| `r6_round4_claim` | 56s | 连续 4 轮到 `GRAIL_TRIAL_OVERGROWTH_R4`（Byrdonis+BygoneEffigy）；claim：r1–r4 依次发放；r4 tier=Boss `[Gold:100 | Potion:BLESSING_OF_THE_FORGE | Card(Rare×3)]`；额外 `singleRelic obtained=ARTORIA-AVALON_RELIC`（个人池优先）+ `removeCard removed=STRIKE_IRONCLAD`（牌组 15→14）；gold 99→336（17+20+100+100）、claimedActs=[OVERGROWTH]；`extras=[1:heal,2:heal]` |
+| `r6_full6` | 77s | 六轮：`FLYCONID_NORMAL → OVERGROWTH_CRAWLERS → GRAIL_TRIAL_OVERGROWTH_R3 → R4 → R5 → THE_KIN_BOSS`；第 6 轮 `roomType=Boss trialCombat=1`（真实 Boss 遭遇，无异常/0 ERROR，证明进度补丁生效）；第 6 轮完成提示→ok→自动领 1..6 轮；基础 r3–r6 全为 `tier=Boss`（各 Gold 100 + 药水有时掉落 + 3 张 Rare 卡，r6 无药水掉落符合 Boss 概率）；额外 r3 Uncommon 3 张、r4 Avalon+删 1 牌、r5 Rare 3 张、r6 `relicpick[FAR_AVALON, CANDELABRA, BOWLER_HAT]`（不含已持有 AVALON）；最终 gold 536（99+17+20+100×4）、deck 17、relics `[BURNING_BLOOD, AVALON, FAR_AVALON]`、claimedActs=[OVERGROWTH]；最终构建复验通过 |
+| `r6_skin_after_claim` | 32s | 领取前 `skinprobe shouldShow=1`；领取成功后 `shouldShow=0`、`options count=2`（只剩休息/锻造 enabled=1），进入 RestSiteRoom 后 `shouldShow=0` → 完成后外观恢复原版、入口关闭 |
+| `r6_ui_rest`（窗口 1600×900 Fast） | 26s | 截图 `round6_shots/r6_rest_trial.png`：篝火界面 Header「圣杯试炼」、金色圣杯背景（1920×1080 TextureRect 在 BgContainer index1）、三个选项：休息（原版绿床图标）、锻造（原版锤砧图标）、圣杯试炼（自定义圣杯图标）；日志 `APPEARANCE rest applied title=圣杯试炼 bg=1`、`APPEARANCE option icon applied`、0 ERROR |
+| `r5_*` 回归（失败/阿瓦隆/存档/遗物） | 20–54s | `r5_fail_round1`：hp 1/77、failedAt=OVERGROWTH@3,3、canOffer=1 enabled=0；`r5_fail_round4`：hp 1/70；`r5_fail_round6`（第 6 轮现为真实 Boss 遭遇）：hp 1/64、failedAt、不触发游戏结束；`r5_avalon_revive_trial`：Avalon 优先复活 energy 0/5 revived=True shieldUsed=True hp 20/80、trial active=1 round=1 继续、round2 hp 26/80；`r5_avalon_noenergy_fail`：energy 1/5→不复活→trial active=0 hp 1/77；`r5_save_roundtrip` 3 次 `equal=1`（状态串含 `extras=`）；`r5_save_probe`：落盘 `current_run.save` 44,134 字节，`grail_trial_state_v1` 含 `v=1;active=1;round=2;completed=1;...;extras=`；`r5_relics_personal`：个人遗物优先/排除已持有/补足共享池一致 |
+- 已发现并修复的坑：
+  1. 领取历史轮次时 `run.CurrentRoom` 是最后一轮房间：不能拿 `room.Encounter.MinGoldReward/MaxGoldReward` 给前面普通轮，普通档金币必须用 `GrailTrialConfig.GetEncounter(run.Act, round)`（否则 r1 曾出现 +42/+45 的错误金币）；`BuildTierRewards` 因此改为按轮次取遭遇。
+  2. `room.ExtraRewards` 属于最后一轮房间：只对 `round == _state.Round` 附加，不能每轮重复。
+  3. `NRestSiteButton._icon` 在 `Create` 返回时尚未赋值（在 `_Ready→Reload` 才设置）→ 自定义选项图标必须在 `NRestSiteButton._Ready` Postfix 改。
+  4. `BgContainer` 子节点的 `Control.Size` 在 `_Ready` 为 0（依赖后续布局/锚点）→ `SetAnchorsAndOffsetsPreset(FullRect)` 得到的 TextureRect size 仅 0.45×0.45、不可见；显式设 `Size=1920×1080` 并插在 `BgContainer` 的 index 1（原背景之上、角色容器之下）后窗口截图可见。
+  5. 直接用原版 Boss 遭遇（RoomType=Boss）时，`SaveManager.UpdateProgressAfterCombatWon`→`ProgressSaveManager.UpdateAfterCombatWon` 的 Boss 分支会对自定义角色走到 `CheckFifteenBossesDefeatedEpoch` 并抛出 `ArgumentOutOfRangeException`（它只枚举原版角色）；需要在 `SaveManager.UpdateProgressAfterCombatWon` Prefix 对 `IsTrialCombat(room)` 返回 false（`GrailTrialCombatProgressPatch`）。
+  6. 自定义 `EncounterModel` 会被 `ModelDb` 自动注册（`ModelDb.AllAbstractModelSubtypes` 包含 `ReflectionHelper.GetSubtypesInMods<AbstractModel>`），`ModelDb.Encounter<GrailTrialX>()` 可直接获取；复合遭遇以 `slot=null` 生成并避开依赖槽位的怪物（Myte/Exoskeleton/PhantasmalGardener/TwoTailedRat/Ovicopter/Wriggler/Fabricator 等）。
+- 复现：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name <场景名> [-Windowed -Resolution 1600x900] -TimeoutSec 260 -FastMode Fast`；`r6_*` 场景与本轮所有新资产在 `D:\AI\work\ArtoriaTests\`（仓库外，未提交）。

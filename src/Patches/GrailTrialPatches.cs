@@ -206,3 +206,26 @@ internal static class GrailTrialRunLoadedPatch
         }
     }
 }
+
+/// <summary>
+/// 试炼战斗（包括第 6 轮使用当前幕原版 Boss 遭遇）不写入原版遭遇统计、Boss 解锁 Epoch 等进度。
+/// 原版 SaveManager.UpdateProgressAfterCombatWon → ProgressSaveManager.UpdateAfterCombatWon 的 Boss 分支
+/// 会对自定义角色 ArtoriaCharacter 抛出 ArgumentOutOfRangeException（CheckFifteenBossesDefeatedEpoch 只认识原版角色），
+/// 并可能解锁角色 Epoch。因此试炼战斗直接跳过这次进度更新；普通战斗不受影响（Prefix 返回 true）。
+/// </summary>
+[HarmonyPatch(typeof(SaveManager), nameof(SaveManager.UpdateProgressAfterCombatWon))]
+internal static class GrailTrialCombatProgressPatch
+{
+    [HarmonyPrefix]
+    private static bool Prefix(CombatRoom combatRoom)
+    {
+        try
+        {
+            return !GrailTrialManager.IsTrialCombat(combatRoom);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+}
