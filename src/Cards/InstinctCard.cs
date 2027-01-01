@@ -15,7 +15,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 直感（技能牌，1 费，罕见）。
+/// 直感（技能牌，1 费，普通）。
 /// 选择一名敌人，根据其当前意图产生对应效果：
 ///  · 攻击意图：获得 6 点格挡；
 ///  · 防御或强化意图：获得 1 点临时力量（持续至敌方回合结束）；
@@ -29,7 +29,7 @@ public sealed class InstinctCard : ArtoriaCard
 {
     protected override string ArtKey => "rage";
 
-    public InstinctCard() : base(1, CardType.Skill, CardRarity.Uncommon, TargetType.AnyEnemy)
+    public InstinctCard() : base(1, CardType.Skill, CardRarity.Common, TargetType.AnyEnemy)
     {
     }
 

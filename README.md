@@ -1285,3 +1285,119 @@
 
 - 后续改动流程：构建（仓库根 `Artoria.dll` 为编译输出）→ 同步独立实例 → `run-artoria-scenario.ps1` 自动同步隔离测试实例并实机验证 → 更新 README/交接文档 → `git add -A && git commit && git push origin main`。
 - 不再复制到真实游戏 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria`，也不再以成品目录为部署目标。上表 6.13 的“四处同哈希”是 2027-01-01 第三轮当时的历史部署记录；真实游戏 mods 目前停在第三轮 `A772CECA…`，后续不会自动跟进。
+
+---
+
+## 3.13 第四轮：卡牌稀有度调整、三张新卡、阿瓦隆 · 理想乡重做（2027-01-01）
+
+依据用户 2027-01-01「下一轮更新任务」实现：修复现有卡牌稀有度分布；新增「守势的余波」「破绽追击」「永恒的卡美洛」；重做特殊遗物「阿瓦隆 · 理想乡」（持久化能量 + 逐段紧急护盾 + 能量复活 + 篝火恢复）；只部署独立实例与隔离测试实例并推送 GitHub（成品目录、真实游戏 mods 不部署）。**旧章节里对稀有度的描述（例如「罕见」）是当时的历史记录，实际稀有度以 3.13.1 为准；旧卡除稀有度外未改名称、费用、类型、数值、强化、关键词与动画。**
+
+### 3.13.1 卡牌稀有度（运行时实际值，已核对显示材质）
+
+| 稀有度 | 卡牌 | CardModel.BannerMaterialPath（卡面横幅显示材质） |
+|---|---|---|
+| Basic | 打击、防御 | card_banner_common_mat.tres（原版基础卡默认，无稀有度横幅） |
+| Common | 直感、不动如山 | card_banner_common_mat.tres（普通） |
+| Uncommon | 骑士王的迎击、王之守护、魔力放出、骑士的挑战、反击架势、破绽追击 | card_banner_uncommon_mat.tres（罕见） |
+| Rare | 风王结界、守势的余波、永恒的卡美洛 | card_banner_rare_mat.tres（金色） |
+| Token | 风王铁槌、Excalibur | card_banner_common_mat.tres（Token 原版默认显示，不参与稀有度横幅） |
+
+- 本轮改动：`InstinctCard`/`UnmovingCard` Uncommon→Common；`InvisibleAirCard` Uncommon→Rare；`StrikeAirCard` Uncommon→Token（Excalibur 保持 Token）。新卡：守势的余波 Rare、破绽追击 Uncommon、永恒的卡美洛 Rare。
+- 核实过的来源：本版本 `CardRarity` 枚举为 None=0, Basic=1, Common=2, Uncommon=3, Rare=4, Ancient=5, Event=6, Token=7, Status=8, Curse=9, Quest=10；BaseLib `CustomCardModel` 构造直接 `: base(baseCost, type, rarity, target)` 传给原生 `CardModel`（`Rarity` 只读、由构造赋值，克隆/升级保留），无额外覆盖；卡池 `ArtoriaCardPool` 通过 `[Pool(typeof(ArtoriaCardPool))]` 自动汇总全部 `ArtoriaCard` 子类（`GenerateAllCards()` 为空 + `ModHelper` 注册模型）。
+- 显示层：`CardModel.BannerMaterialPath` 只由 `Rarity` 决定（Uncommon/Rare 有专用材质，其余回落 common），手牌/牌组/奖励/商店共用同一 `CardModel`/NCard 渲染。窗口 1600×900 实机截图 `ArtoriaTests/round4_shots/753-r4_av_3of5_hand.png`：手牌中守势的余波、永恒的卡美洛为金色 Rare 卡框，破绽追击为 Uncommon 框，直感（Common）、风王铁槌（Token）与基础打击/防御为原有普通框。
+- 奖励/卡池：`artoria rarity` 用 `CardFactory.CreateForReward`（`CardRarityOddsType.RegularEncounter`，自建 `Rng` 种子，100 轮×3 张 = 300 张）→ Common 155 / Uncommon 128 / Rare 17，Basic 0 / Token 0。原版稀有度环 Common→Uncommon→Rare→Common，Token/Basic 不在环上，故正常战斗奖励/商店随机不会给 Token；`CreateCard<StrikeAirCard>` 与 `CreateCard<ExcaliburCard>` 仍正常返回 Token 卡（风王立即可生成路径不变）。
+
+### 3.13.2 三张新卡（文案严格按需求，游戏内文案见 `r4_texts.log`）
+
+**守势的余波**（`CounterAftermathCard`，Skill，1 费，Rare，Self，不消耗；ArtKey=entrench）
+- 基础：「在本回合结束后的反击阶段中，每完成一组反击，获得 1 点敏捷，最多触发 3 次。」
+- +：正文同基础；额外获得原生「保留」关键词（`AddKeyword(CardKeyword.Retain)`，不写进描述正文，游戏自动在卡面/升级预览追加「保留」）。
+- ++：「在本回合结束后的反击阶段中，每完成一组反击，获得 1 点敏捷，最多触发 5 次。」（保留仍在）
+- 机制：`CounterAftermathState`（独立战斗内状态，不显示为 Power）：`OnPlay` → `AddQuota(MaxTriggers)`（基础/+ 3、++ 5），多次打出累加。`CounterPhase.ResolveRequestAsync` 在 `await ArtoriaAnim.PerformCounterAsync(...)` 整组回调全部结束后，才按本组各击 `CreatureCmd.Damage` 返回的 `DamageResult.UnblockedDamage` 之和判定：>0 才调用 `CounterAftermathState.NotifyGroupCompletedAsync(ctx, owner)` 一次 → 额度>0 则额度-1 并 `PowerCmd.Apply<DexterityPower>(ctx, owner, 1m, owner, null)`（原版敏捷，永久持续本场战斗）。一组 1/3/4 击只通知一次；多张余波只增加额度，不改变「每组只通知一次」；完全被格挡（未格挡伤害 0）、无目标、无核心、非正伤害不通知；`CounterPhase.RunIfNeededAsync` 的 finally 调用 `CounterAftermathState.ClearQuota(owner)` 清除本次阶段未用完的额度，不延续到下一轮。
+- 强化：+ `AddKeyword(Retain)`；++ `DynamicVars["MaxTriggers"].UpgradeValueBy(2)`（3→5）。卡面 `{MaxTriggers:diff()}` 随当前等级渲染（+ 预览 ++ 时高亮 5）。
+
+**破绽追击**（`OpportunityPursuitCard`，Attack，1 费，Uncommon，AnyEnemy，不消耗；ArtKey=pommel_strike）
+- 基础：「造成 7 点伤害。若目标在上一个反击阶段中受到过你的反击伤害，则额外造成 7 点伤害，并施加 1 层易伤。」
+- +：「造成 9 点伤害。若目标在上一个反击阶段中受到过你的反击伤害，则额外造成 7 点伤害，并施加 1 层易伤。」
+- ++：「造成 9 点伤害。若目标在上一个反击阶段中受到过你的反击伤害，则额外造成 9 点伤害，并施加 2 层易伤。」
+- DynamicVars：Damage（7/9/9）、BonusDamage（7/7/9）、Vulnerable（1/1/2）；+ 只升 Damage +2，++ 升 BonusDamage +2、Vulnerable +1。
+- 反击目标历史（`CounterPhase.PhaseState.LastCounterTargets`，引用相等 HashSet，战斗内数据）：`ResolveRequestAsync` 每组整组结算后，仅当本组实际造成未格挡生命伤害时，把 `ResolveTarget` 选出的最终实际目标 `target` 加入 `CurrentCounterTargets`（有效集火时是集火目标，而不是最初触发反击的攻击者；全部被格挡的组不计入）；`ResolveStanceFinishAsync` 的架势 ++ 终结全体伤害不经过这段逻辑、不记录。`RunIfNeededAsync` 的 finally 把 `LastCounterTargets = currentTargets` 整体替换（本次阶段无有效反击 → 空集，旧记录被清空；新战斗新 Creature/PhaseState → 空）。`WasTargetHitInLastCounterPhase(owner, target)` 读取。
+- 打出：`OnPlay` 先读一次 `exposed`，伤害 = 基础 +（exposed ? 条件额外 : 0）合并成**一次** `DamageCmd.Attack(damage).FromCard(this, cardPlay).WithNoAttackerAnim().Targeting(target).Execute(ctx)`，位于 `ArtoriaAnim.PerformAttackAsync(...)` 命中帧 onHit 内（正常力量/易伤修正）；onHit 内伤害结算后若 `exposed && 目标存活` → `PowerCmd.Apply<VulnerablePower>(ctx, target, vulnerable, me, this)`；未命中只造成基础伤害、不施加易伤；不拆第二次 AttackCommand。
+
+**永恒的卡美洛**（`EternalCamelotCard`，Power，基础 3 费 / + 2 费 / ++ 2 费，Rare，Self，不消耗；ArtKey=barricade）
+- 基础：「本场战斗中，你的格挡不会在回合结束时清除。\n\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。」
+- +：正文不变，费用 3→2（`EnergyCost.UpgradeBy(-1)`）。
+- ++：正文同基础，再追加「\n\n打出时，额外获得 9 点格挡。」（仅 `CurrentUpgradeLevel>=2` 时由 `LevelNote` 追加，基础/+ 不显示）。
+- `OnPlay`：`ArtoriaAnim.PlaySpell02`；若无 `BarricadePower` 则 `PowerCmd.Apply<BarricadePower>(ctx, me, 1m, me, this)`（复用原版壁垒 `ShouldClearBlock`，不建第二套保留逻辑）；若无 `EternalCamelotPower` 则 `PowerCmd.Apply<EternalCamelotPower>(ctx, me, 1m, me, this)`；仅 ++ 时 `CreatureCmd.GainBlock(me, DynamicVars["ExtraBlock"].BaseValue=9m, ValueProp.Move, cardPlay, false)`（正常卡牌格挡，吃原版格挡修正）。
+- `EternalCamelotPower`（`StackType.Single`）：只在 `AfterSideTurnEnd(side==Enemy)` 处理（玩家回合结束直接返回、不消耗机会）；`AfterSideTurnStart(side==Enemy)` 置 `_readyToCheck=true`；处理时 `_readyToCheck` 为 false 直接返回，否则先置 false，再 `await CounterPhase.RunIfNeededAsync(choiceContext, Owner)`，然后 `Owner.IsAlive && Owner.CombatState!=null && Owner.Block>=1` → `PowerCmd.Apply<DexterityPower>(ctx, Owner, 1m, Owner, null)`。每个敌方回合最多一次（Hook 重复进入也跳过），Power Single + 卡牌侧已存在不再 Apply → 多张卡/多个 Power 并发都不重复。敏捷原版战斗内 Power，持续本场战斗。
+
+### 3.13.3 新增 Power / 状态与统一反击阶段的调用关系
+
+- `CounterAftermathState`（每角色 WeakTable 实例）：`AddQuota` 由卡牌 OnPlay 调用；`NotifyGroupCompletedAsync` **只由 `CounterPhase.ResolveRequestAsync` 在整组 `ArtoriaAnim.PerformCounterAsync` 完成后**调用（每组一次，且该组未格挡伤害总和 > 0）；`ClearQuota` 只在 `CounterPhase.RunIfNeededAsync` 的 finally 调用（阶段结束，包括异常）。
+- `EternalCamelotPower.AfterSideTurnEnd(Enemy)`：调用 `CounterPhase.RunIfNeededAsync` 后必须拿到「阶段已完成」的结果。`CounterPhase.PhaseState` 新增 `PhaseCompletion`（`TaskCompletionSource<bool>`，`RunContinuationsAsynchronously`）；当别的 Power 已进入阶段（`Running=true`），后到的 `RunIfNeededAsync` 会 `await PhaseCompletion.Task` 等同一阶段彻底结束后再返回；阶段 finally 顺序为：`CleanupAsync` → `LastCounterTargets = currentTargets` → `CurrentCounterTargets` 置空 → `CounterAftermathState.ClearQuota` → `CompletedThisEnemyTurn = true` → `Running = false` → `PhaseCompletion.TrySetResult(true)`。阶段内部不调用 `RunIfNeededAsync`，不存在自等待。
+- 未改动：`CollectFromAttackAsync` 的请求收集/队列顺序/目标选择/每敌每回合 3 组上限；每组 1/3/4 击独立 `CreatureCmd.Damage`；魔力放出每击后 `NotifyAttackCompleted`；`ResolveStanceFinishAsync` 架势 ++ 终结；`CleanupAsync` 清理项；`SaberSpine`/`ArtoriaAnim` 动画与命中同步。
+
+### 3.13.4 阿瓦隆 · 理想乡 重做（`AvalonRelic.cs`）
+
+- 移除：战斗开始 `BarricadePower`；旧 `ReviveReady` 冷却布尔（不再使用/不再定义；旧存档里的 `AvalonRelic_ReviveReady` 字段被忽略无害）。稀有度仍为 `RelicRarity.Rare`。
+- 能量（`SavedSpireField<AvalonRelic,int>`，名 `AvalonEnergy`，存档键 `AvalonRelic_AvalonEnergy`，随 `SerializableRelic.Props` 跨战斗/房间/存档持久化）：默认 `() => 3`（新获得即 3/5；旧存档缺该字段时 Import 找不到 → 保持默认 3）；上限 5（`TryRestoreEnergy` 钳制，`CurrentEnergy` 读取时也钳制 0..5）；`TrySpendEnergy(n)` 不足返回 false、不扣、不产生负数；能量只在以下时机变化：护盾 -1、复活 -2、篝火 +1（上限 5）。
+- 每场战斗标记：`EnsureCombat` 以 `Creature.CombatState` 引用为 token 自动重置 `_revivedThisCombat/_pendingRevive/_shieldUsedThisCombat/_lethalHitFromEnemy`（`BeforeCombatStart` 也显式清一次）；**能量不在战斗开始重置**。
+- 逐段紧急护盾：`AfterDamageReceived`（每次 `CreatureCmd.Damage` 逐段结算之后；`AttackCommand` 的每一段都是一次独立 `CreatureCmd.Damage` 调用）：`target==Owner.Creature && CombatManager.Instance.IsInProgress && result.UnblockedDamage>0 && 敌方来源（dealer!=null && dealer!=me && dealer.Side!=me.Side）` → `TryTriggerEmergencyShieldAsync`：本场未触发过、自己存活、`CurrentEnergy>=1` → 先置 `_shieldUsedThisCombat=true`、`TrySpendEnergy(1)`、`Flash()`、`CreatureCmd.GainBlock(me, 12m, ValueProp.Unpowered, null, false)`（原版遗物给格挡的正常做法，不额外吃敏捷；走正常格挡判定）。完全格挡（UnblockedDamage=0）、自伤/自身消耗、无来源、战斗外都不触发；同一场后续攻击不再触发；下一场新 CombatState 重置标记 → 重新获得一次机会。
+- 致命伤害与护盾顺序：`AfterDamageReceived` 对已死目标不调用；`AfterDamageGiven` 一定在 `Kill`/`ShouldDie` 之前调用（即使 WasTargetKilled）→ 记录 `_lethalHitFromEnemy = WasTargetKilled && 敌方来源 && UnblockedDamage>0`。`ShouldDie`：仅战斗中、本场未复活、`CurrentEnergy>=2` → `TrySpendEnergy(2)`、`_revivedThisCombat=true`、`_pendingRevive=true`、返回 false；不足 2 直接返回 true（正常死亡，不触发护盾）。`AfterPreventingDeath`（每次成功阻止死亡只调用一次）：`CreatureCmd.Heal(creature, max(1, floor(MaxHp*0.25)), true)` + `PowerCmd.Apply<DexterityPower>(…,2m,creature,null)`；随后若 `_lethalHitFromEnemy`（清标记）→ 再 `TryTriggerEmergencyShieldAsync`（能量≥1 才再 -1 并 +12 护盾；能量恰为 2 时复活后为 0 → 不触发护盾）。
+- 篝火恢复与去重：`AfterRoomEntered(AbstractRoom room)`：`room is RestSiteRoom` → `_activeRestSite = room`（新访问）；离开进入非篝火房间时 → `RestoreForRestSite(finished)`（兜底：选了休息/锻造之外的选项或直接跳过，本次访问正常完成也恢复一次）。`AfterRestSiteHeal(player, isMimicked)`（仅 `!isMimicked && player==Owner`，事件模仿不恢复）与 `AfterRestSiteSmith(player)` → `RestoreForCurrentRestSite()`（`Owner.RunState.CurrentRoom as RestSiteRoom`，回退 `_activeRestSite`）→ `RestoreForRestSite(room)`。**去重唯一标识 = 当前 `RestSiteRoom` 实例**（`_restoredRestSites` HashSet，进程内，不是永久布尔）：首次恢复后加入集合，之后同一房间实例的第二次锻造（`FarAvalonSmithOption.OnSelect` 连续两次 `Hook.AfterRestSiteSmith`）、休息钩子、离开兜底全部跳过；新篝火是新实例 → 正常恢复。满 5 时 `TryRestoreEnergy` 不增加但仍标记该房间已处理，本次访问不再尝试。`FarAvalonSmithOption` 原有两次升级流程未改动。
+- 显示：
+  - `ShowCounter => true`、`DisplayAmount => CurrentEnergy`（原版 `NRelicInventoryHolder.RefreshAmount` 在 `ShowCounter && RunManager.IsInProgress` 时显示）。
+  - `ArtoriaRelicCounterPatch`（Harmony Postfix `NRelicInventoryHolder.RefreshAmount`）：仅当 `_relic.Model is AvalonRelic` 时把 `_amountLabel` 文本设为 `DisplayCounterText = "当前能量/5"`（例如 `3/5`），完全复用原版计数入口/刷新时机（原版 `DisplayAmount` 是 int，只能显示纯数字，无法显示 `/5`，故在显示层补这一个格式化点）。每次能量变化 `SyncEnergyDescription()` 更新 `DynamicVars["Energy"]` 并 `InvokeDisplayAmountChanged()` → 原版 `OnDisplayAmountChanged` → `RefreshAmount` → 补丁立即写新文本；窗口截图 `3/5 → 1/5 → 5/5 → 3/5` 已验证。
+  - 遗物动态描述末尾追加「当前能量：{Energy}/{MaxEnergy}」（正文三段严格按需求）。`ArtoriaRelicDescriptionPatch`（Harmony Postfix `RelicModel.get_DynamicDescription`）用 `CurrentEnergy` 覆盖 `__result` 的 `{Energy}`：读档后第一次读取描述就直接是真实持久化能量（修复前 `ARTORIA_AVALON_SAVE reloaded_desc` 显示旧 3/5；修复后显示 2/5）。
+- 文案（与需求一致，标题「阿瓦隆 · 理想乡」）：见本地化 `Localization` 与 `r4_smoke.log` 的 `RELIC[ARTORIA-AVALON_RELIC]`：三段正文按需求原文 + 末尾「当前能量：3/5」。Power「永恒的卡美洛」（`ARTORIA-ETERNAL_CAMELOT_POWER`）悬浮文本与卡面基础文本一致（本任务未单给 Power 文案，沿用卡面基础效果描述）。
+
+### 3.13.5 新增/修改文件（本轮）
+
+- 新增：`src/Cards/CounterAftermathCard.cs`、`src/Cards/OpportunityPursuitCard.cs`、`src/Cards/EternalCamelotCard.cs`、`src/Powers/CounterAftermathState.cs`、`src/Powers/EternalCamelotPower.cs`、`src/Patches/ArtoriaRelicCounterPatch.cs`、`src/Patches/ArtoriaRelicDescriptionPatch.cs`。
+- 修改：`src/Powers/CounterPhase.cs`、`src/Relics/AvalonRelic.cs`（重写）、`src/Cards/InstinctCard.cs`、`src/Cards/UnmovingCard.cs`、`src/Cards/InvisibleAirCard.cs`、`src/Cards/StrikeAirCard.cs`（后四张仅稀有度与注释）、`src/Testing/ArtoriaConsoleCmd.cs`（新命令/状态）。`src/ModEntry.cs` 未改（PatchAll 自动加载两个新补丁）。
+- 调试命令（DebugOnly，`artoria …`）：新增 `rarity`（卡池稀有度/材质/奖励抽样/CreateCard）、`avalon [set <n>|save|legacy]`、`restenter`/`restleave`（模拟篝火房间实例进入/离开，仅调用阿瓦隆的 `AfterRoomEntered`）、`sideend <enemy|player>`、`sidestart <enemy|player>`（直接调用原版 `Hook.AfterSideTurnEnd/AfterSideTurnStart`）、`selfhit <dmg>`（非敌方来源自伤）、`enemyblock <enemyIdx> <amount>`（给敌人格挡）；`revive` 改为输出能量/显示/标记；`state` 增加 `avalon_energy=…`、`avalon_display=…`、`avalon_shieldUsed=`、`avalon_revived=`，`phase={…,lastTargets=[…],aftermathQuota=…}`；`desc` 增加 `rarity=`/`kw=`；`texts` 增加 `EternalCamelotPower` canonical。测试脚本 `D:\AI\work\tools\run-artoria-scenario.ps1` 增加可选 `-Resolution` 参数（默认仍 800x450）。
+
+### 3.13.6 本轮限制 / 待人工确认
+
+- 篝火恢复/双锻造去重：通过 `artoria restenter`（Push 一个新 `RestSiteRoom` 到当前房间栈 + 调遗物 `AfterRoomEntered`）、真实 `Hook.AfterRestSiteSmith/AfterRestSiteHeal`、`artoria restleave`（Pop + 通知遗物）验证；未在真实篝火界面点完整两次选牌（UI 选牌需要人工）。`FarAvalonSmithOption.OnSelect` 本身保持原样（两次 `CardSelectCmd.FromDeckForUpgrade` → `CardCmd.Upgrade` → 两次 `Hook.AfterRestSiteSmith`）；从代码上每次都会命中同一房间实例去重。若在篝火界面读档后**不选择任何选项**直接跳过离开：进程内 `_activeRestSite` 丢失，离开兜底不会恢复；选休息/锻造/其后由 `CurrentRoom` 恢复，读档后经其它选项离开的兜底恢复是已知边界。
+- 存档：`avalon save` 是 `RelicModel.ToSerializable() → FromSerializable` 同路径往返（SavedSpireField 导出/导入）；`avalon legacy` 删除 `AvalonRelic_AvalonEnergy` 字段后读回默认 3/5。未实际加载旧版游戏写出的存档文件；跨战斗在同一场景用两次 `fight` 验证（能量保留、本场标记重置、下一场护盾再次触发）。
+- 界面：窗口实机只截了战斗手牌 + 顶栏遗物计数（证明计数即时刷新与稀有度卡框颜色）；奖励/商店/牌组三处未逐屏截图，它们共用 `CardModel.BannerMaterialPath` 渲染逻辑，日志已确认每张卡的材质路径。奖励只抽样 `RegularEncounter`；其它改写卡池/稀有度的原版遗物/事件未逐一测。
+- 多人联机：未测双人房间同步；篝火恢复逻辑对本地遗物实例按房间实例去重，未订阅 `RestSiteSynchronizer.AfterPlayerOptionChosen`（其它玩家/选项的成功路径由离开房间兜底覆盖）。
+- `CounterPhase.RunIfNeededAsync` 在 `Running` 时改为等待完成（修复并发调用提前返回）；若未来阶段内部再调用它需避免自等待（当前没有）。
+- ScenarioRunner 固定 Ironclad 新档 + 调试命令加卡/加遗物；以阿尔托莉雅正式开新档、真实奖励界面选牌、真实篝火点两次锻造仍建议人工体验确认。
+
+## 6.14 第四轮实测记录（最终构建 `5E59E764…`，200,192 字节）
+
+- 最终构建：`Artoria.dll` **200,192 字节**，SHA-256 **5E59E7649250CB5358060323FAC7C865FFE5E6B5356DF1B5298F19D6E171C7EB**；`dotnet build src\Artoria.csproj -c Release` 0 错误（仅原有 MSB3539）。
+- 环境说明：本轮开始时源码目录丢失，从 GitHub `gezhed/sts2-artoria` 的 `main` `bf7b856` 重新 clone 回 `D:\AI\work\Artoria mod\Artoria` 后开发。隔离实例的私有 settings 因 AppID 480 的 Steam 账户 ID 变为 `76561199482049486` 而读默认空设置（首次运行三个模组被 `Skipping loading mod …, user has not yet seen the mods warning` 跳过、场景超时）；把隔离 userdata 的测试 settings（`mods_enabled=true`，仅启用 BaseLib/STS2-RitsuLib/Artoria）复制到该账户目录后恢复正常；真实 settings/mods 未动。
+- 最终构建复验（均 Scenario completed successfully，ERROR/Exception 0）：`r4_smoke`、`r4_texts`、`r4_avalon_combat`（含 save/legacy）、`r4_camelot_real`、`r4_aftermath_basic`。其余逻辑场景在加两个显示层补丁前的同一逻辑构建上通过（补丁只影响 `NRelicInventoryHolder.RefreshAmount` 与 `RelicModel.get_DynamicDescription` 的显示文本）；`r4_ui_window` 在最终构建的显示补丁上通过。
+
+| 场景（headless Fast，除注明外） | 用时 | 关键断言（取自日志） |
+|---|---|---|
+| `r4_smoke` | 23s | `ARTORIA_RARITY` 15 张卡 Rarity 全对 + BannerMaterialPath 正确；`REWARD_SAMPLE total=300 basic=0 token=0 byRarity=[Common:155,Rare:17,Uncommon:128]`；`CREATECARD strike_air=…/Token excalibur=…/Token`；遗物描述三段 + 当前能量 3/5；`POWER_CANON[ARTORIA-ETERNAL_CAMELOT_POWER]` 文案正确 |
+| `r4_texts` | 29s | 守势的余波 基础无保留 / 3 次；+ `kw={Retain}`、预览 ++ 高亮 5；++ kw={Retain} 5 次；破绽追击 7/7/1 → 9/7/1 → 9/9/2；永恒的卡美洛 基础/+ 同一文本、++ 追加「打出时，额外获得 9 点格挡。」；`ARTORIA_AVALON present=True energy=3/5 display=3/5`；存档往返 3→3 equal=True |
+| `r4_aftermath_basic` | 39s | 余波后 quota=3；4 组（DAMP×3+CALCIFIED×1，共 12 击）→ DEX 1（风王结界+）→ 4（+3 上限）；`lastTargets=[DAMP_CULTIST:15,CALCIFIED_CULTIST:34] aftermathQuota=0`；同回合下一阶段再 1 组 → DEX 仍 4，`lastTargets=[CALCIFIED_CULTIST:28]` |
+| `r4_aftermath_plus` | 33s | + 卡面含保留、quota=3；4 组（4 击）→ DEX=3、quota=0（上限 3） |
+| `r4_aftermath_pp` | 44s | ++ quota=5；风王++ 后 DEX=2、block=15；6 组 24 击（四连击）→ DEX=7（只 +5）、quota=0、DAMP=3/CALCIFIED=16 |
+| `r4_aftermath_stack` | 42s | 两张基础余波 → quota=6（3+3）；6 组（三连击 18 击）→ DEX 1→7（+6，每组仍只 +1）、quota=0 |
+| `r4_aftermath_kill` | 61s | 风王++、余波++；DAMP 削到 3 HP 后一组反击只出手 2 击即击杀停止：`stoppedEarly=1 hits=2`；DEX 2→3（只 +1）；`lastTargets=[DAMP_CULTIST:0]` |
+| `r4_aftermath_nodamage` | 29s | DAMP 30 格挡，单次反击 4 点全被吸收 → `resolved=1 hits=1`、DEX 未增加、`aftermathQuota=0`、`lastTargets=[]` |
+| `r4_pursuit_base` | 36s | 无历史打 DAMP：7（51→44）、无易伤；集火 CALCIFIED 后 DAMP 攻击（2 伤被 6 格挡全挡）→ 反击实际打 CALCIFIED 4（40→36）→ `lastTargets=[CALCIFIED_CULTIST:36]`；破绽追击打 CALCIFIED：14（36→22）+ `VULNERABLE_POWER:1`；打 DAMP：仅 7（44→37）、无易伤 |
+| `r4_pursuit_levels` | 37s | + 无历史打 DAMP = 9（51→42）；++ 对已记录 CALCIFIED = 18（36→18）+ `VULNERABLE_POWER:2` |
+| `r4_pursuit_history` | 44s | 14 + 易伤 1；`phasereset + phaserun` 空阶段 → `lastTargets=[]`；打 DAMP 基础 7（51→44）无易伤；`nextturn` 后 DAMP 攻击、集火已过期 → 反击打 DAMP 4（44→40）→ `lastTargets=[DAMP_CULTIST:40]`；破绽追击打 DAMP 14（40→26）+ 易伤 1；再 `nextturn`，DAMP 给 40 格挡后反击 4 全被格挡（block 40→34，HP 26 不变）→ `lastTargets=[]` |
+| `r4_camelot` | 45s | 基础 hand cost=3；play 后 `BARRICADE_POWER:1` + `ARTORIA-ETERNAL_CAMELOT_POWER:1{checked=False}`；`sideend player` 后 DEX 空、checked=False；`sideend enemy` 后 DEX=1、checked=True（block 10）；再次 `sideend enemy` DEX 仍 1；新回合 block 0 → 不加；block 12 → DEX=2；与迎击/反击架势/魔力放出并发进入 `AfterSideTurnEnd(Enemy)` → DEX 只 +1（2→3），checked=True |
+| `r4_camelot_pp` | 26s | ++ hand cost=2；play 后 block=9、无额外 DEX；`sideend player` 不加；`sideend enemy` → DEX=1、block 9 |
+| `r4_camelot_real` | 35s | 无卡负控：block 20 → `endturn` → 新回合 block=0（正常清除）；出卡后 block 50 → `endturn` → 新回合 block=40（被敌人打掉 10 后保留）+ DEX=1（真实回合链路，仅 +1） |
+| `r4_avalon_shield` | 33s | 获得即 3/5、描述当前能量 3/5；save 3→3；block 10 全格挡 `hit 5` → block 5、energy 3、shieldUsed False；首次未格挡 → hp 75、block 12、energy 2、display 2、shieldUsed True；同场第二次未格挡 → hp 70、energy 2（不扣）；set 0 后未格挡 → hp 65、energy 0、block 0；全程无 BARRICADE_POWER |
+| `r4_avalon_multihit` | 21s | 真实 `enemyattack 5 0 3`、无格挡：hp 75/80、block 2、energy 2、shieldUsed True（第 1 段穿透触发 +12 格挡，后两段被新格挡吸收） |
+| `r4_avalon_revive` | 21s | 能量 3 时 `hit 999`：hp 20/80（25% 向下取整）、block 12、DEX=2、energy 0、shieldUsed True、revived True（先复活 -2、再护盾 -1） |
+| `r4_avalon_revive_noenergy` | 21s | set 2 → `hit 999` → hp 20、DEX=2、block 0、energy 0、shieldUsed False、revived True（复活用尽能量后不触发护盾） |
+| `r4_avalon_rest` | 29s | 3/5 → 进入房间 1 → smith → 4/5（显示/描述同步）；同房第二次 smith → 4/5；同房 restheal → 4/5；restleave → 4/5；进入房间 2 不选任何选项直接 leave → 5/5（兜底 +1）；满 5 后房间 3 smith → 5/5；房间 4 smith → 5/5（不溢出） |
+| `r4_avalon_revive_fail` | 21s | set 1 → `hit 999` → hp 0/80、energy 1/5、revived False、shieldUsed False（能量不足 2：不复活、不扣能量、不触发护盾） |
+| `r4_avalon_revive_once` | 24s | set 5 → 第一次 `hit 999` → hp 20、block 12、DEX 2、energy 2/5（5-2-1）、revived True；同场第二次 `hit 999` → hp 0、energy 仍 2/5（已复活过，不再消耗） |
+| `r4_avalon_selfhit` | 23s | 自伤 `selfhit 5` → hp 75、energy 3、shieldUsed False；自伤致死 `selfhit 999` → hp 20、DEX 2、energy 1（只复活 -2）、block 0、shieldUsed False、revived True（非敌方来源不触发护盾） |
+| `r4_avalon_combat` | 26s | 战斗 1：`hit 5` → hp 75、block 12、energy 2/5；`AVALON_SAVE before=2 after=2 equal=True` 且重载描述「当前能量：2/5」；`AVALON_LEGACY removedFields=1 energy=3/5 display=3/5`；新 `fight SLIMES_WEAK` 后 energy 2/5、shieldUsed False、revived False（只重置本场标记）；战斗 2 `hit 5` → hp 70、block 12、energy 1/5、shieldUsed True（新战斗重新获得护盾机会） |
+| `r4_avalon_camelot_pair` | 26s | 永恒卡（3 费）→ BARRICADE + ETERNAL；`hit 5` → hp 75、block 12、energy 2/5；`sideend enemy` → block 仍 12、DEX 1（阿瓦隆护盾与永恒卡美洛正常配合） |
+| `r4_ui_window`（窗口 1600×900 Fast） | 45s | 截图 `ArtoriaTests/round4_shots/753-r4_av_3of5_hand.png`（左上角遗物计数 `3/5`，手牌 10 张含 Rare 金色框守势的余波/永恒的卡美洛、Uncommon 破绽追击、Common 直感、Token 风王铁槌、Basic 打击/防御）、`294-r4_av_1of5_hand.png`（`1/5`）、`841-r4_av_5of5_hand.png`（`5/5`）、`436-r4_av_3of5_again.png`（设回 3 后 `3/5`）；0 ERROR |
+
+> 复现：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name <场景名> [-Windowed -Resolution 1600x900] -TimeoutSec 170`；场景文件 `D:\AI\work\ArtoriaTests\r4_*.txt`，日志同名 `.log`。窗口截图另在 `ArtoriaTests\isolated\userdata\Roaming\SlayTheSpire2\screenshots\`。

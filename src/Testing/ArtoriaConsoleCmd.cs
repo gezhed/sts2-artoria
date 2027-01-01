@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Artoria.Anim;
 using Artoria.Audio;
+using Artoria.Character;
 using Artoria.Powers;
 using Artoria.Relics;
 using MegaCrit.Sts2.Core.Combat;
@@ -17,12 +18,15 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Powers;
+using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Random;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.ValueProps;
 
@@ -46,7 +50,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | hit <dmg> <enemyIdx> <hits> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | revive | restsmith | restheal | voice [category] | dismiss";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -126,6 +130,30 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                     int had = me.Creature.Block;
                     Task tB = CreatureCmd.LoseBlock(new BlockingPlayerChoiceContext(), me.Creature, (decimal)had, me.Creature);
                     return new CmdResult(tB, true, $"ARTORIA_CLEARBLOCK from={had} to={me.Creature.Block}");
+                }
+
+                case "enemyblock":
+                {
+                    // 测试用：给一名存活敌人增加格挡（用于验证「被格挡完全抵消的反击不计入余波/破绽追击历史」）。
+                    if (args.Length < 3)
+                    {
+                        return new CmdResult(false, "usage: artoria enemyblock <enemyIdx> <amount>");
+                    }
+                    int idxEB = int.Parse(args[1]);
+                    int amountEB = int.Parse(args[2]);
+                    ICombatState? csEB = me.Creature.CombatState;
+                    if (csEB == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    List<Creature> enemiesEB = csEB.Enemies.Where(e => e.IsAlive).ToList();
+                    if (idxEB < 0 || idxEB >= enemiesEB.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA bad enemy index {idxEB}; alive={enemiesEB.Count}");
+                    }
+                    Creature enemyEB = enemiesEB[idxEB];
+                    Task tEB = GainEnemyBlockAsync(enemyEB, amountEB);
+                    return new CmdResult(tEB, true, $"ARTORIA_ENEMYBLOCK enemy={enemyEB.Monster?.Id.Entry} amount={amountEB}");
                 }
 
                 case "trigger":
@@ -367,7 +395,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         preview = "previewErr=" + ex.GetType().Name + ":" + ex.Message;
                     }
                     return new CmdResult(true,
-                        $"ARTORIA_DESC idx={idx} entry={card.Id.Entry} lvl={card.CurrentUpgradeLevel} title={card.Title} cur=[{cur}] {preview}");
+                        $"ARTORIA_DESC idx={idx} entry={card.Id.Entry} lvl={card.CurrentUpgradeLevel} rarity={card.Rarity} kw={{{string.Join(",", card.Keywords)}}} title={card.Title} cur=[{cur}] {preview}");
                 }
 
                 case "texts":
@@ -404,7 +432,8 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         ModelDb.Power<KingsGuardPower>(),
                         ModelDb.Power<ManaBurstAuraPower>(),
                         ModelDb.Power<ManaBurstStrengthPower>(),
-                        ModelDb.Power<UnmovingPower>()
+                        ModelDb.Power<UnmovingPower>(),
+                        ModelDb.Power<EternalCamelotPower>()
                     })
                     {
                         sb.Append(Safe(() =>
@@ -426,10 +455,227 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 }
 
                 case "revive":
+                case "avalon":
                 {
                     AvalonRelic? avalon = me.Relics.OfType<AvalonRelic>().FirstOrDefault();
-                    bool ready = avalon != null && AvalonRelic.ReviveReady.Get(avalon);
-                    return new CmdResult(true, $"ARTORIA_AVALON present={avalon != null} ready={ready}");
+                    if (avalon == null)
+                    {
+                        return new CmdResult(true, "ARTORIA_AVALON present=False energy=-");
+                    }
+                    if (sub == "avalon" && args.Length >= 3 && string.Equals(args[1], "set", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int value;
+                        if (!int.TryParse(args[2], out value))
+                        {
+                            return new CmdResult(false, "usage: artoria avalon set <n>");
+                        }
+                        avalon.DebugSetEnergy(value);
+                        return new CmdResult(true, "ARTORIA_AVALON_SET " + AvalonLine(avalon));
+                    }
+                    if (sub == "avalon" && args.Length >= 2 && string.Equals(args[1], "save", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 存档往返模拟：ToSerializable → FromSerializable（与真实存档写入/读回走同一套 SavedSpireField 导入导出）。
+                        var saved = avalon.ToSerializable();
+                        RelicModel reloadedModel = RelicModel.FromSerializable(saved);
+                        AvalonRelic? reloaded = reloadedModel as AvalonRelic;
+                        int before = AvalonRelic.Energy.Get(avalon);
+                        int after = reloaded != null ? AvalonRelic.Energy.Get(reloaded) : -1;
+                        string reloadedDesc = "-";
+                        try { reloadedDesc = reloaded != null ? OneLine(reloaded.DynamicDescription.GetFormattedText()) : "-"; } catch { }
+                        return new CmdResult(true, $"ARTORIA_AVALON_SAVE before={before} after={after} equal={reloaded != null && before == after} reloaded_desc=[{reloadedDesc}]");
+                    }
+                    if (sub == "avalon" && args.Length >= 2 && string.Equals(args[1], "legacy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 模拟「旧存档里已有阿瓦隆但没有新增的 Energy 字段」：删掉该字段后按正常读档路径重建遗物，
+                        // 新字段必须安全回落到默认初始能量 3，而不是 0 或负数。
+                        var legacySaved = avalon.ToSerializable();
+                        int removedFields = legacySaved.Props?.ints?.RemoveAll(p => p.name == "AvalonRelic_AvalonEnergy") ?? 0;
+                        RelicModel legacyModel = RelicModel.FromSerializable(legacySaved);
+                        AvalonRelic? legacyRelic = legacyModel as AvalonRelic;
+                        int legacyEnergy = legacyRelic != null ? AvalonRelic.Energy.Get(legacyRelic) : -1;
+                        return new CmdResult(true, $"ARTORIA_AVALON_LEGACY removedFields={removedFields} energy={legacyEnergy}/{AvalonRelic.MaxEnergy} display={legacyRelic?.DisplayCounterText ?? "-"}");
+                    }
+                    return new CmdResult(true, "ARTORIA_AVALON " + AvalonLine(avalon));
+                }
+
+                case "rarity":
+                {
+                    // 测试用：核对卡池实际 Rarity、卡面稀有度显示材质（BannerMaterialPath）、奖励抽样与 Token 生成。
+                    StringBuilder rb = new StringBuilder("ARTORIA_RARITY ");
+                    ArtoriaCardPool pool = ModelDb.CardPool<ArtoriaCardPool>();
+                    System.Reflection.PropertyInfo? bannerProp = typeof(CardModel).GetProperty("BannerMaterialPath", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    foreach (CardModel card in pool.AllCards.OrderBy(x => x.Id.Entry))
+                    {
+                        string banner = "-";
+                        try { banner = bannerProp?.GetValue(card) as string ?? "-"; } catch { }
+                        rb.Append($"{card.Id.Entry}=({card.Rarity}/{card.Type}/cost={card.EnergyCost.GetResolved()}/banner={banner}/kw=[{string.Join(",", card.Keywords)}]) ");
+                    }
+                    try
+                    {
+                        CardCreationOptions rewardOpts = new CardCreationOptions(new CardPoolModel[] { pool }, CardCreationSource.Encounter, CardRarityOddsType.RegularEncounter)
+                            .WithRngOverride(new Rng(20270101UL))
+                            .WithFlags(CardCreationFlags.NoUpgradeRoll | CardCreationFlags.NoModifyHooks);
+                        Dictionary<CardRarity, int> rarityCounts = new Dictionary<CardRarity, int>();
+                        int total = 0, token = 0, basic = 0;
+                        for (int round = 0; round < 100; round++)
+                        {
+                            foreach (CardCreationResult result in CardFactory.CreateForReward(me, 3, rewardOpts))
+                            {
+                                CardRarity r = result.Card.Rarity;
+                                rarityCounts[r] = (rarityCounts.TryGetValue(r, out int n) ? n : 0) + 1;
+                                total++;
+                                if (r == CardRarity.Token) token++;
+                                if (r == CardRarity.Basic) basic++;
+                            }
+                        }
+                        rb.Append(" || REWARD_SAMPLE total=" + total + " basic=" + basic + " token=" + token
+                            + " byRarity=[" + string.Join(",", rarityCounts.OrderBy(kv => kv.Key.ToString()).Select(kv => kv.Key + ":" + kv.Value)) + "]");
+                    }
+                    catch (Exception ex)
+                    {
+                        rb.Append(" || REWARD_SAMPLE_ERROR " + ex.GetType().Name + ":" + ex.Message);
+                    }
+                    try
+                    {
+                        ICombatState? csR = me.Creature.CombatState;
+                        CardModel? genAir = csR?.CreateCard<Artoria.Cards.StrikeAirCard>(me);
+                        CardModel? genEx = csR?.CreateCard<Artoria.Cards.ExcaliburCard>(me);
+                        rb.Append(" || CREATECARD strike_air=" + (genAir == null ? "null" : genAir.Id.Entry + "/" + genAir.Rarity)
+                            + " excalibur=" + (genEx == null ? "null" : genEx.Id.Entry + "/" + genEx.Rarity));
+                    }
+                    catch (Exception ex)
+                    {
+                        rb.Append(" || CREATECARD_ERROR " + ex.GetType().Name + ":" + ex.Message);
+                    }
+                    return new CmdResult(true, rb.ToString());
+                }
+
+                case "restenter":
+                {
+                    // 测试用：模拟进入一次真实篝火访问（把当前房间栈顶换成新的 RestSiteRoom 实例，并通知遗物 AfterRoomEntered）。
+                    // 只调用阿瓦隆的 AfterRoomEntered，不切换战斗场景、不影响其它模型。
+                    RunState? runStateEnter = me.RunState as RunState;
+                    if (runStateEnter == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_RESTENTER no RunState");
+                    }
+                    if (runStateEnter.CurrentRoom is RestSiteRoom)
+                    {
+                        return new CmdResult(false, "ARTORIA_RESTENTER already-in-restsite");
+                    }
+                    RestSiteRoom restRoom = new RestSiteRoom();
+                    runStateEnter.PushRoom(restRoom);
+                    foreach (AvalonRelic a in me.Relics.OfType<AvalonRelic>())
+                    {
+                        _ = a.AfterRoomEntered(restRoom);
+                    }
+                    return new CmdResult(true, $"ARTORIA_RESTENTER room={System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(restRoom)} " + AvalonSummary(me));
+                }
+
+                case "restleave":
+                {
+                    // 测试用：模拟离开当前篝火进入下一个房间（弹回原房间并把该房间作为 AfterRoomEntered 通知阿瓦隆）。
+                    RunState? runStateLeave = me.RunState as RunState;
+                    if (runStateLeave == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_RESTLEAVE no RunState");
+                    }
+                    RestSiteRoom? leftRoom = runStateLeave.CurrentRoom as RestSiteRoom;
+                    if (leftRoom == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_RESTLEAVE not-in-restsite");
+                    }
+                    runStateLeave.PopCurrentRoom();
+                    AbstractRoom? nextRoom = runStateLeave.CurrentRoom;
+                    if (nextRoom != null)
+                    {
+                        foreach (AvalonRelic a in me.Relics.OfType<AvalonRelic>())
+                        {
+                            _ = a.AfterRoomEntered(nextRoom);
+                        }
+                    }
+                    return new CmdResult(true, $"ARTORIA_RESTLEAVE left={System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(leftRoom)} " + AvalonSummary(me));
+                }
+
+                case "sideend":
+                {
+                    // 测试用：直接调用原版 Hook.AfterSideTurnEnd（不切换当前回合 / 不清理格挡 / 不改变牌堆），
+                    // 用于精确验证「敌方回合结束」与「玩家回合结束」时 Power 的 AfterSideTurnEnd 行为。
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria sideend <enemy|player>");
+                    }
+                    ICombatState? combatStateSide = me.Creature.CombatState;
+                    if (combatStateSide == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    string which = args[1].ToLowerInvariant();
+                    CombatSide side;
+                    if (which == "enemy")
+                    {
+                        side = CombatSide.Enemy;
+                    }
+                    else if (which == "player")
+                    {
+                        side = CombatSide.Player;
+                    }
+                    else
+                    {
+                        return new CmdResult(false, "usage: artoria sideend <enemy|player>");
+                    }
+                    IEnumerable<Creature> sideParticipants = side == CombatSide.Enemy
+                        ? combatStateSide.Enemies.ToList()
+                        : combatStateSide.Creatures.Where(x => x.Side == CombatSide.Player).ToList();
+                    Task taskSideEnd = Hook.AfterSideTurnEnd(combatStateSide, side, sideParticipants);
+                    return new CmdResult(taskSideEnd, true, $"ARTORIA_SIDEEND side={side} " + AvalonSummary(me));
+                }
+
+                case "sidestart":
+                {
+                    // 测试用：直接调用原版 Hook.AfterSideTurnStart（不切换回合 / 不改变牌堆），
+                    // 让所有 Power 进入「新敌方回合开始」状态（例如永恒的卡美洛重新准备本回合检查、反击计数清零）。
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria sidestart <enemy|player>");
+                    }
+                    ICombatState? combatStateStart = me.Creature.CombatState;
+                    if (combatStateStart == null)
+                    {
+                        return new CmdResult(false, "ARTORIA not in combat");
+                    }
+                    string whichStart = args[1].ToLowerInvariant();
+                    CombatSide sideStart;
+                    if (whichStart == "enemy")
+                    {
+                        sideStart = CombatSide.Enemy;
+                    }
+                    else if (whichStart == "player")
+                    {
+                        sideStart = CombatSide.Player;
+                    }
+                    else
+                    {
+                        return new CmdResult(false, "usage: artoria sidestart <enemy|player>");
+                    }
+                    IReadOnlyList<Creature> startParticipants = sideStart == CombatSide.Enemy
+                        ? combatStateStart.Enemies.ToList()
+                        : combatStateStart.Creatures.Where(x => x.Side == CombatSide.Player).ToList();
+                    Task taskSideStart = Hook.AfterSideTurnStart(combatStateStart, sideStart, startParticipants);
+                    return new CmdResult(taskSideStart, true, $"ARTORIA_SIDESTART side={sideStart} " + AvalonSummary(me));
+                }
+
+                case "selfhit":
+                {
+                    // 测试用：阿尔托莉雅自己对自己造成非敌方来源伤害（ValueProp.Unpowered，dealer=自己），
+                    // 用于验证阿瓦隆护盾/复活不会被自身伤害误触发。
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria selfhit <dmg>");
+                    }
+                    int selfDamage = int.Parse(args[1]);
+                    Task taskSelfHit = SelfHitAsync(me, selfDamage);
+                    return new CmdResult(taskSelfHit, true, $"ARTORIA_SELFHIT dmg={selfDamage}");
                 }
 
                 case "restsmith":
@@ -598,7 +844,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
         sb.Append("relics=[" + string.Join(",", me.Relics.Select(r => r.Id.Entry)) + "] ");
         foreach (AvalonRelic a in me.Relics.OfType<AvalonRelic>())
         {
-            sb.Append($"avalon_ready={AvalonRelic.ReviveReady.Get(a)} ");
+            sb.Append($"avalon_energy={a.CurrentEnergy}/{AvalonRelic.MaxEnergy} avalon_display={a.DisplayCounterText} avalon_shieldUsed={a.ShieldUsedThisCombat} avalon_revived={a.RevivedThisCombat} ");
         }
 
         ICombatState? cs = c.CombatState;
@@ -645,7 +891,40 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled},focus={(cp.FocusTarget == null ? "-" : cp.FocusTarget.Monster?.Id.Entry + ":" + cp.FocusTarget.CurrentHp)},focusStages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus},used={cp.UsedCountText()}}}" : "")
             + (p is CounterStancePower sp ? $"{{retaliates={sp.RetaliateCount},finish={sp.FinishPerTrigger}}}" : "")
             + (p is InvisibleAirPower ip ? $"{{level={ip.BestLevel},hits={ip.Hits}}}" : "")
-            + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")));
+            + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")
+            + (p is EternalCamelotPower ec ? $"{{checked={ec.CheckedThisEnemyTurn}}}" : "")));
+
+    /// <summary>测试用：非敌方来源的自伤（dealer=自己），验证阿瓦隆不会因此触发护盾。</summary>
+    private static async Task SelfHitAsync(Player me, int dmg)
+    {
+        await CreatureCmd.Damage(new BlockingPlayerChoiceContext(), me.Creature, (decimal)dmg, ValueProp.Unpowered, me.Creature, null, null);
+    }
+
+    /// <summary>测试用：给敌人加格挡（Unpowered，不吃敏捷修正）。</summary>
+    private static async Task GainEnemyBlockAsync(Creature enemy, int amount)
+    {
+        await CreatureCmd.GainBlock(enemy, (decimal)amount, ValueProp.Unpowered, null, false);
+    }
+
+    /// <summary>阿瓦隆的测试状态行：能量（持久化值）、显示文本、本场触发标记，以及实时动态描述。</summary>
+    private static string AvalonLine(AvalonRelic a)
+    {
+        string desc = "ERR";
+        try
+        {
+            desc = OneLine(a.DynamicDescription.GetFormattedText());
+        }
+        catch
+        {
+        }
+        return $"present=True energy={a.CurrentEnergy}/{AvalonRelic.MaxEnergy} display={a.DisplayCounterText} shieldUsed={a.ShieldUsedThisCombat} revived={a.RevivedThisCombat} desc=[{desc}]";
+    }
+
+    private static string AvalonSummary(Player me)
+    {
+        AvalonRelic? a = me.Relics.OfType<AvalonRelic>().FirstOrDefault();
+        return a == null ? "avalon=none" : $"avalon_energy={a.CurrentEnergy}/{AvalonRelic.MaxEnergy} shieldUsed={a.ShieldUsedThisCombat} revived={a.RevivedThisCombat}";
+    }
 
     private static string OneLine(string s) => (s ?? "").Replace("\r", "").Replace("\n", " / ");
 

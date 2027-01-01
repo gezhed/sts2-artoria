@@ -72,6 +72,18 @@ public static class CounterPhase
         public int HitsDealt;
         public int GroupsStoppedEarly;
         public string LastNote = "-";
+
+        /// <summary>正在进行的这次反击阶段里，实际受到未被格挡反击生命伤害的目标。</summary>
+        public HashSet<Creature> CurrentCounterTargets = new HashSet<Creature>(ReferenceEqualityComparer.Instance);
+
+        /// <summary>
+        /// 上一反击阶段的实际受击目标（只含 ResolveRequestAsync 的独立反击伤害；不含反击架势 ++ 的终结伤害；
+        /// 只含真正被扣了生命的目标；每次反击阶段结束时整体替换；新战斗为空）。
+        /// </summary>
+        public HashSet<Creature> LastCounterTargets = new HashSet<Creature>(ReferenceEqualityComparer.Instance);
+
+        /// <summary>正在运行的反击阶段的完成信号；并发调用 RunIfNeededAsync 的其它 Power 等待它，而不是提前返回。</summary>
+        public TaskCompletionSource<bool>? PhaseCompletion;
     }
 
     private static readonly ConditionalWeakTable<Creature, PhaseState> States = new();
@@ -289,11 +301,32 @@ public static class CounterPhase
             return;
         }
         PhaseState st = Of(owner);
-        if (st.Running || st.CompletedThisEnemyTurn)
+        if (st.Running)
+        {
+            // 统一反击阶段正在由另一个 Power 的 AfterSideTurnEnd 运行：等它彻底结束后再返回，
+            // 这样「永恒的卡美洛」等依赖阶段结束状态的 Power 看到的必然是最终格挡值。
+            TaskCompletionSource<bool>? running = st.PhaseCompletion;
+            if (running != null)
+            {
+                try
+                {
+                    await running.Task;
+                }
+                catch
+                {
+                    // 阶段内部的异常已在阶段自身捕获，这里只需继续。
+                }
+            }
+            return;
+        }
+        if (st.CompletedThisEnemyTurn)
         {
             return;
         }
         st.Running = true;
+        st.PhaseCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        HashSet<Creature> currentTargets = new HashSet<Creature>(ReferenceEqualityComparer.Instance);
+        st.CurrentCounterTargets = currentTargets;
         PlayerChoiceContext ctx = choiceContext ?? new ThrowingPlayerChoiceContext();
         try
         {
@@ -356,12 +389,27 @@ public static class CounterPhase
             {
                 Trace(owner, $"CLEANUP-ERROR {ex.GetType().Name}: {ex.Message}");
             }
+            // 阶段结束：本次阶段的实际受击目标整体替换旧记录（本次没有有效反击 → 替换为空集）；
+            // 守势的余波未用完的触发额度在本阶段结束时清除，不延续到下一轮。
+            try
+            {
+                st.LastCounterTargets = currentTargets;
+                st.CurrentCounterTargets = new HashSet<Creature>(ReferenceEqualityComparer.Instance);
+                CounterAftermathState.ClearQuota(owner);
+            }
+            catch (Exception ex)
+            {
+                Trace(owner, $"PHASE-FINISH-ERROR {ex.GetType().Name}: {ex.Message}");
+            }
             st.CompletedThisEnemyTurn = true;
             st.Running = false;
             int energyAfter = owner.Player?.PlayerCombatState?.Energy ?? -1;
             int handAfter = owner.Player != null ? PileType.Hand.GetPile(owner.Player).Cards.Count : -1;
             int turnAfter = owner.Player?.PlayerCombatState?.TurnNumber ?? -1;
             Trace(owner, $"PHASE-END turn={turnAfter} energy={energyAfter} hand={handAfter} collected={st.RequestsCollected} resolved={st.RequestsResolved} hits={st.HitsDealt} stoppedEarly={st.GroupsStoppedEarly} note={st.LastNote} powers=[{DescribePowers(owner)}]");
+            TaskCompletionSource<bool>? completion = st.PhaseCompletion;
+            st.PhaseCompletion = null;
+            completion?.TrySetResult(true);
         }
     }
 
@@ -421,6 +469,7 @@ public static class CounterPhase
         Trace(owner, $"GROUP-START seq={req.Sequence} attacker={Name(req.Attacker)} target={Name(target)} hits={hits} perHitBase={perHitBase} fullyBlocked={req.FullyBlocked} extra={req.ExtraDamage} unmoving={req.FromUnmoving} stanceBonus={stanceBonus} focusBonus={focusBonus} counterAmount={counter.Amount} fullBlockBonus={counter.FullBlockBonus} source=InvisibleAir:hits");
 
         int delivered = 0;
+        int groupUnblocked = 0;
         bool counted = false;
         await ArtoriaAnim.PerformCounterAsync(owner, target, hits, async hitIndex =>
         {
@@ -446,14 +495,43 @@ public static class CounterPhase
                 // 反击架势 ++ 的 RetaliateCount 按「实际发生一次反击（一组请求）」计一次，与这一组有几击无关。
                 CounterStancePower.NotifyRetaliate(owner);
             }
-            await CreatureCmd.Damage(ctx, target, (decimal)amount, ValueProp.Move, owner, null, null);
+            IEnumerable<DamageResult> damageResults = await CreatureCmd.Damage(ctx, target, (decimal)amount, ValueProp.Move, owner, null, null);
+            int hitUnblocked = 0;
+            if (damageResults != null)
+            {
+                foreach (DamageResult result in damageResults)
+                {
+                    if (result != null)
+                    {
+                        hitUnblocked += result.UnblockedDamage;
+                    }
+                }
+            }
+            groupUnblocked += hitUnblocked;
             delivered++;
             st.HitsDealt++;
-            Trace(owner, $"COUNTER-HIT seq={req.Sequence} hit={hitIndex + 1}/{hits} target={Name(target)} amount={amount} hpBefore={hpBefore} blockBefore={blockBefore} hpAfter={target.CurrentHp} blockAfter={target.Block} alive={target.IsAlive}");
+            Trace(owner, $"COUNTER-HIT seq={req.Sequence} hit={hitIndex + 1}/{hits} target={Name(target)} amount={amount} hpBefore={hpBefore} blockBefore={blockBefore} hpAfter={target.CurrentHp} blockAfter={target.Block} unblocked={hitUnblocked} alive={target.IsAlive}");
             // 魔力放出：反击阶段中每一次实际攻击（每一击）命中结算后都可以获得临时力量；本组后面的击会立即吃到这份力量。
             await ManaBurstAuraPower.NotifyAttackCompleted(ctx, owner);
             return target.IsAlive && owner.IsAlive;
         });
+
+        // 守势的余波 / 破绽追击历史：只有整组请求的全部独立攻击都结算完成之后，才统一判定这组是否「实际造成过伤害」。
+        // 直接伤害结算的返回结果里 UnblockedDamage 之和 > 0 才算有效组：被格挡完全吸收、无目标、无核心、非正伤害都不会计入；
+        // 多连击（3/4 击）只在这里通知一次；集火后的实际目标 target 才被记录（不是触发反击的攻击者）；架势 ++ 的终结伤害不经过这里。
+        if (groupUnblocked > 0)
+        {
+            try
+            {
+                st.CurrentCounterTargets.Add(target);
+                await CounterAftermathState.NotifyGroupCompletedAsync(ctx, owner);
+            }
+            catch (Exception ex)
+            {
+                Trace(owner, $"AFTERMATH-ERROR seq={req.Sequence} {ex.GetType().Name}: {ex.Message}");
+            }
+            Trace(owner, $"GROUP-EFFECTIVE seq={req.Sequence} target={Name(target)} unblocked={groupUnblocked}");
+        }
 
         if (delivered < hits)
         {
@@ -617,11 +695,57 @@ public static class CounterPhase
         try
         {
             PhaseState s = Of(owner);
-            return $"phase={{serial={s.EnemyTurnSerial},collected={s.RequestsCollected},resolved={s.RequestsResolved},hits={s.HitsDealt},queue={s.Queue.Count},running={s.Running},completed={s.CompletedThisEnemyTurn},stoppedEarly={s.GroupsStoppedEarly},note={s.LastNote}}}";
+            return $"phase={{serial={s.EnemyTurnSerial},collected={s.RequestsCollected},resolved={s.RequestsResolved},hits={s.HitsDealt},queue={s.Queue.Count},running={s.Running},completed={s.CompletedThisEnemyTurn},stoppedEarly={s.GroupsStoppedEarly},note={s.LastNote},lastTargets=[{DescribeTargets(s.LastCounterTargets)}],aftermathQuota={CounterAftermathState.GetQuota(owner)}}}";
         }
         catch
         {
             return "phase=ERR";
+        }
+    }
+
+    private static string DescribeTargets(IEnumerable<Creature> targets)
+    {
+        try
+        {
+            return string.Join(",", targets.Select(t => $"{Name(t)}:{t.CurrentHp}"));
+        }
+        catch
+        {
+            return "ERR";
+        }
+    }
+
+    /// <summary>破绽追击：目标是否在「上一个反击阶段」里实际受到过未被格挡的反击生命伤害。</summary>
+    public static bool WasTargetHitInLastCounterPhase(Creature? owner, Creature? target)
+    {
+        if (owner == null || target == null)
+        {
+            return false;
+        }
+        try
+        {
+            return Of(owner).LastCounterTargets.Contains(target);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>测试/调试：上一反击阶段实际受击目标摘要。</summary>
+    public static string DescribeLastCounterTargets(Creature? owner)
+    {
+        if (owner == null)
+        {
+            return "-";
+        }
+        try
+        {
+            return DescribeTargets(Of(owner).LastCounterTargets);
+        }
+        catch
+        {
+            return "ERR";
         }
     }
 }

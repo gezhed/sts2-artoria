@@ -14,7 +14,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 风王结界（能力牌，1 费，罕见；++ 移除消耗）。
+/// 风王结界（能力牌，1 费，稀有；++ 移除消耗）。
 /// 获得 1 点敏捷；获得 6 点格挡；将一张「风王铁槌」加入抽牌堆。
 /// 同时施加战斗内持续状态 InvisibleAirPower，记录风王结界的反击模式（真实战斗机制，不再用动画标记）：
 ///  · 未强化：每组反击 1 次独立攻击（普通单剑）；
@@ -27,7 +27,7 @@ public sealed class InvisibleAirCard : ArtoriaCard
 {
     protected override string ArtKey => "shrug_it_off";
 
-    public InvisibleAirCard() : base(1, CardType.Power, CardRarity.Uncommon, TargetType.Self)
+    public InvisibleAirCard() : base(1, CardType.Power, CardRarity.Rare, TargetType.Self)
     {
     }
 

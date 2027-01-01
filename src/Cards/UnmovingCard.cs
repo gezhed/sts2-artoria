@@ -12,7 +12,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 不动如山（技能牌，1 费，罕见）。
+/// 不动如山（技能牌，1 费，普通）。
 /// 获得 8 点格挡；本回合中（持续到下一个敌方回合结束），阿尔托莉雅下一次完全格挡敌人攻击时，额外触发一次反击。
 /// 「完全格挡」按整次攻击动作判断：该次攻击对阿尔托莉雅没有造成任何实际生命伤害（多段攻击需所有段都无伤）。
 /// 触发后消耗本效果（只触发一次）；额外反击进入共享 CounterPower.Retaliate（遵循 3 次上限、集火与反击架势等）。
@@ -23,7 +23,7 @@ public sealed class UnmovingCard : ArtoriaCard
 {
     protected override string ArtKey => "unmovable";
 
-    public UnmovingCard() : base(1, CardType.Skill, CardRarity.Uncommon, TargetType.Self)
+    public UnmovingCard() : base(1, CardType.Skill, CardRarity.Common, TargetType.Self)
     {
     }
 

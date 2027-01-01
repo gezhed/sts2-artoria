@@ -13,7 +13,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 风王铁槌（攻击牌，1 费，罕见，由风王结界生成）。
+/// 风王铁槌（攻击牌，1 费，Token，由风王结界生成；不进入正常随机卡牌奖励）。
 /// 对一名敌人造成相当于当前格挡 75% 的伤害（向下取整）；不消耗格挡；
 /// 将一张「风王结界」加入抽牌堆；消耗。
 /// 强化（+）：伤害倍率 75% -> 90%。
@@ -27,7 +27,7 @@ public sealed class StrikeAirCard : ArtoriaCard
 {
     protected override string ArtKey => "body_slam";
 
-    public StrikeAirCard() : base(1, CardType.Attack, CardRarity.Uncommon, TargetType.AnyEnemy)
+    public StrikeAirCard() : base(1, CardType.Attack, CardRarity.Token, TargetType.AnyEnemy)
     {
     }
 
