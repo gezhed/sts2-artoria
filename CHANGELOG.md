@@ -2002,3 +2002,130 @@
 - 试炼窗口场景用 `enterrest` 模拟真实篝火入口，但 `ok/continue/claim/extra/pick` 仍是调试命令反射原版按钮/`SelectHolder`；普通战斗窗口场景的 `press ui_confirm` 是真实输入动作（`InputEventAction`），其焦点前提已满足（`NGame.IsGameFocusedWindow`）。
 - 未做：真实人工鼠标/手柄整局验收、真实事件链完整回归、与全部已装模组共存回归、旧库（非新 Atlas）窗口实机宝具异常注入。
 
+---
+
+## 3.18 高速多动流三张核心卡牌：星之加护 / 疾风架势 / 王之恩赐（2027-01-02）
+
+**范围**：只实现任务指定的三张牌（星之加护、疾风架势、王之恩赐），不实现辉光转化/辉光引导或其它高速多动流卡牌，不改现有防御反击流玩法（`CounterPhase` / `CounterPower` / 反击伤害 / 卡牌数值零改动），不永久修改牌组的费用/消耗/强化数据。
+
+### 3.18.1 改动的文件
+
+- 新增：
+  - `src/Cards/StarBlessingCard.cs`（星之加护，能力牌 `ARTORIA-STAR_BLESSING_CARD`）
+  - `src/Powers/StarBlessingPower.cs`（星之加护 Power `ARTORIA-STAR_BLESSING_POWER`：全局费用修正 + 魂缚施加 + 结算位置改消耗堆 + 下回合抽牌前回收）
+  - `src/Cards/GaleStanceCard.cs`（疾风架势，技能牌 `ARTORIA-GALE_STANCE_CARD`）
+  - `src/Powers/GaleStancePower.cs`（疾风架势 Power `ARTORIA-GALE_STANCE_POWER`：本回合每打出一张牌获得格挡，回合结束移除）
+  - `src/Cards/KingsGraceCard.cs`（王之恩赐，技能牌 `ARTORIA-KINGS_GRACE_CARD`：全牌临时强化 + 消耗）
+- 修改（仅调试命令，DebugOnly）：
+  - `src/Testing/ArtoriaConsoleCmd.cs`：`DumpPile` 每张牌追加 `aff=…|costsX=…|base=…|canonical=…`；`StateLine` 追加 `deck=[…|lvl=…|cost=…]`（Run 永久牌组）；`DumpPowers` 追加 `StarBlessingPower{marked=n}` / `GaleStancePower{pending=n}`；`texts` 列表新增两个 Power；新增 `artoria chains [apply <n>|clear|state]`（模拟原版魂缚锁链施加到玩家）。
+- 重新构建 `Artoria.dll`。未改游戏本体、BaseLib、现有卡牌/遗物/反击逻辑/圣杯试炼逻辑。
+
+### 3.18.2 复用的原版机制（以 `tools\decompiled\sts2` 反编译源码核实）
+
+1. **魂缚 = 原版 `Bound` Affliction（`MegaCrit.Sts2.Core.Models.Afflictions.Bound`，BOUND，中文标题「魂缚」）**
+   - 原版 `Bound` 自身没有逻辑；规则在 `ChainsOfBindingPower`（魂缚锁链：`AfterCardDrawn` 给玩家抽到的前 Amount 张牌 `CardCmd.AfflictAndPreview<Bound>`、`ShouldPlay`/`BeforeCardPlayed` 限制每回合只能打出 1 张带 Bound 的牌、`BeforeSideTurnEnd(participants.Contains(Owner))` 用 `CardCmd.ClearAffliction` 清掉玩家所有牌的 Bound）。原版由 Queen 等怪物用 `PowerCmd.Apply<ChainsOfBindingPower>(ctx, targets, amount, Creature, null)` 施加到玩家身上。
+   - 玩家身上没有魂缚锁链时，`Bound` 只是留在牌上的标记、没有限制、也不会被回合结束清除 → 可以跨回合保留作为回收识别标记。这满足任务「魂缚跨回合识别」的要求；原版「每回合 1 张 + 回合结束清除」的玩法仅在玩家有魂缚锁链时照原版生效，没有改动它。
+   - 施加用 `CardCmd.Afflict<Bound>(card, 1m)`；清除用 `CardCmd.ClearAffliction(card)`。原版每张牌只能有一个 Affliction（`AfflictionModel.CanAfflict` 在已有别的 Affliction 时返回 false）。
+2. **神化 = 原版 `Apotheosis`**：`OnPlay` 直接 `foreach (CardModel allCard in Owner.PlayerCombatState.AllCards) if (allCard != this && allCard.IsUpgradable) CardCmd.Upgrade(allCard);`。`PlayerCombatState.AllPiles` = Hand / Draw / Discard / Exhaust / Play 五个战斗牌堆；`AllCards` 是五堆全部牌的并集。`CardCmd.Upgrade` 同步 `UpgradeInternal() + FinalizeUpgradeInternal()`，内部再次检查 `IsUpgradable`，并在 `CombatManager.IsEnding` 时直接返回。战斗中的牌是本场战斗的副本，战斗结束 `PlayerCombatState.AfterCombatEnd` 清空全部战斗牌堆 → 升级自然只在本场战斗有效，不写回 Run 牌组。
+3. **全局费用修正**：`CardEnergyCost.GetWithModifiers` 在 `_base < 0` 或 `CostsX` 时直接返回 `_base`（X 费牌/负费用牌不会经过全局修正）；其余情况先应用本地 modifiers，再 `Hook.ModifyEnergyCostInCombat`（遍历战斗监听者的 `TryModifyEnergyCostInCombat` 再 `TryModifyEnergyCostInCombatLate`），最后 `Math.Max(0, num)`。原版 `CorruptionPower`（Late 把技能牌设为 0）、`TangledPower`（+1）、`VoidFormPower` 等都用这个钩子。星之加护在早段 `TryModifyEnergyCostInCombat` 里只减本玩家的、`originalCost > 0` 且非 X 费的牌。
+4. **打出结果牌堆**：`CardModel.OnPlayWrapper` 在 `GetResultLocationForCardPlay()`（默认：Power 牌或 `IsDupe` → `None` 移出战斗；`ExhaustOnNextPlay` 或有 `CardKeyword.Exhaust` → `Exhaust`；否则 `Discard`）之后调用 `Hook.ModifyCardPlayResultLocation` → 各模型 `ModifyCardPlayResultLocation`。原版 `CorruptionPower` 用它把技能牌改到 `Exhaust`、`FeralPower` 用它把 0 费攻击牌改回 `Hand`。星之加护用同一个钩子把原本进 `Discard` 的牌改到 `Exhaust`。
+5. **回收时机**：`CombatManager.StartTurn` 中 `Hook.BeforeSideTurnStart`（748 行）→ `SetupPlayerTurn`（805 行：重置能量 → `Hook.BeforeHandDraw`(928) → `ModifyHandDraw` → `CardPileCmd.Draw`(949) → `Hook.AfterPlayerTurnStart`）→ 之后才是 `Hook.AfterSideTurnStart`(811)。也就是说 `AfterSideTurnStart` 在正常抽牌**之后**，不能用；星之加护的回收放在 `BeforeHandDraw`（早于 `CardPileCmd.Draw`，且 `Hook.BeforeHandDraw` 是按监听者顺序 `await`）。`CardPileCmd.Add(card, PileType.Draw, CardPilePosition.Top)` 把牌插到抽牌堆 `Cards[0]`（顶），下一次抽牌从顶取。
+6. **每打一张牌获得格挡**：参考原版 `AfterimagePower`（余像）的写法——`BeforeCardPlayed(CardPlay)` 记录「这张牌开始打出时本 Power 的层数」，`AfterCardPlayed` 再用记录值调用 `CreatureCmd.GainBlock`，因此不会对自己生效前已开始打出的牌触发（疾风架势自身 OnPlay 里才 Apply，故自身不触发）。原版余像用 `ValueProp.Unpowered`（不吃敏捷/虚弱）；本卡按任务「按正常格挡机制结算，遵循现有格挡规则」改用 `ValueProp.Move`：原版 `DexterityPower`/`FrailPower` 只在 `props.IsPoweredCardOrMonsterMoveBlock()`（也就是 Move）时修正格挡，因此疾风架势的格挡正常吃敏捷/虚弱，并按原版规则在回合开始时清空。
+7. **能力牌持续时间**：`StarBlessingPower` / `GaleStancePower` 继承模组 `ArtoriaPower : CustomPowerModel`，由 `PowerCmd.Apply` 施加；GaleStancePower 在 `AfterSideTurnEnd(side == CombatSide.Player)` 里 `PowerCmd.Remove(this)`。
+
+### 3.18.3 星之加护（`ARTORIA-STAR_BLESSING_CARD`）
+
+- 能力牌（`CardType.Power`），稀有 `CardRarity.Rare`，目标自己，不消耗。
+- 费用：基础 **3**；`+` **2**；`++` **1**（每级 `EnergyCost.UpgradeBy(-1)`）。任务只写了基础 3 费、没有指定强化效果；模组规则所有卡可强化两次，这里只做原版能力牌常见的降费，不改任何机制、卡面文案不随等级变化。
+- 效果实现：
+  1. **费用降低 1（最低 0）**：`StarBlessingPower.TryModifyEnergyCostInCombat` — 只对本玩家拥有的牌、`!CostsX && originalCost > 0` 时 `modifiedCost = max(0, originalCost - 1)`；不写 `_base` / `Canonical` / 升级数据 / Run 牌组。X 费牌不经过（原版提前返回）；0 费牌保持 0；升级降费牌先由 `CardCmd.Upgrade` 改基础费用再经本钩子减 1；原版 Late 设 0 类修正（如 Corruption）在之后覆盖；最终由原版再钳一次 0。只在本场战斗内存在该 Power 时生效。
+  2. **每打出一张牌该牌获得魂缚**：`StarBlessingPower.AfterCardPlayed` — 仅 `cardPlay.Card.Owner == Owner.Player`（只统计本玩家实际打出的牌；未打出的手牌/抽牌堆/弃牌堆/未出场牌不接触）。`CardCmd.Afflict<Bound>(card, 1m)` 施加原版魂缚（Amount=1，不叠加）；已有 Bound 不重复施加；已有其它 Affliction（原版不能再加第二个）时 `Afflict` 返回 null，这张牌不会获得魂缚、也不改成消耗，按原版位置结算。`IsDupe` 复制牌不处理。能力牌打出后原版直接移出战斗，会给它施加 Bound（不记辅助标记），但不在任何牌堆、不会回收。
+  3. **实际打出的牌进入消耗堆（临时消耗）**：`ModifyCardPlayResultLocation` — 仅把本玩家打出的、原版结果位置是 `PileType.Discard` 的、非 `CardType.Power`、非 `IsDupe`、且没有其它 Affliction 的牌改成 `PileType.Exhaust`。原本自带 `Exhaust`（或 `ExhaustOnNextPlay`）的牌结果本来就是 `Exhaust` 保持；能力牌/复制牌原版结果 `None`（移出战斗）保持；被其它效果改到 `Hand`/`Draw` 等的保持（尊重其它效果）。所以正常牌与原本自带消耗的牌都在本回合进入消耗堆并带 Bound。
+  4. **下一回合开始（正常抽牌前）回收到抽牌堆顶并清除魂缚**：`StarBlessingPower.BeforeHandDraw(player, choiceContext, combatState)` — 仅 `player == Owner.Player`。取 `PlayerCombatState.ExhaustPile.Cards` 中 `c.Affliction is Bound || _boundCards.Contains(c)` 的牌快照；倒序遍历并逐张 `await CardPileCmd.Add(card, PileType.Draw, CardPilePosition.Top)`（消耗堆 `Cards[0]` 是最早进入的，倒序插顶后最早进入的牌位于抽牌堆最顶 → 下回合最先抽到，保持打出/进入消耗堆的顺序）；对仍在消耗堆的牌，`CardCmd.ClearAffliction(card)` 若还有 Bound 则移除；同时从 `_boundCards` 移除。正常抽牌随后进行：回收的牌全部在抽牌堆顶、优先被抽到。每张牌只处理一次（快照 + 移出消耗堆），不会重复加入或丢失。原版自带 `Exhaust` 关键词保持（只移除 Bound，不动卡牌自身的消耗关键词）。
+  5. **辅助标记 `_boundCards`**：记录本 Power 成功施加过魂缚（或原版锁链先给了 Bound）的非 Power 卡牌引用。若玩家身上有原版魂缚锁链 `ChainsOfBindingPower`：原版会在 **玩家回合结束（BeforeSideTurnEnd）** 用 `ClearAffliction` 清掉所有 Bound（任务提示的「回合结束提前清除」），此时下回合回收仍凭 `_boundCards` 识别并把牌收回、清标记；不改 `Bound` / `ChainsOfBindingPower` 的任何原版行为（原版的每回合 1 张限制、抽牌时施加、回合结束清除都照旧）。
+  6. **不叠加**：`PowerStackType.Single`；卡牌 `OnPlay` 若 `Owner.Creature.Powers.OfType<StarBlessingPower>().Any()` 则直接返回（第二张星之加护不重复施加，也不叠加减费）。表现：`ArtoriaAnim.PlaySpell02`（纯表现）。
+- 卡面（`StarBlessingCard.Localization`）：
+  - title：`星之加护`；description：`本场战斗中，你的卡牌费用降低 1 点（最低为 0）。\n每当你打出一张牌，使其获得[gold]魂缚[/gold]。在你的下个回合开始时，将消耗堆中所有带有魂缚的牌放回抽牌堆顶，然后移除这些牌的魂缚。`（`[gold]消耗[/gold]` 不由本卡添加；本卡不消耗）。
+  - Power 描述同义（`Amount` 占位，canonical 显示 1）。等级标题自动为 `星之加护+` / `星之加护++`。
+
+### 3.18.4 疾风架势（`ARTORIA-GALE_STANCE_CARD`）
+
+- 技能牌（`CardType.Skill`），**罕见 `CardRarity.Uncommon`**（任务未指定稀有度；与同模组「反击架势」及原版同类「余像」同为 Uncommon），目标自己，不消耗，费用 1（+ / ++ 仍 1，不降费）。
+- 每张后续牌获得格挡：基础 **2**；`+` **3**；`++` **3**（任务只指定「强化后 3 点」，++ 保持 3，未擅自新增其它效果）。
+- `GaleStancePower`（`PowerType.Buff`，`PowerStackType.Counter`，`ArtKey = afterimage_power`）：
+  - `Amount` = 每张后续打出的牌获得的格挡（`OnPlay` 用 `PowerCmd.Apply<GaleStancePower>(ctx, Owner.Creature, blockPerPlay, Owner.Creature, this)` 施加）。
+  - `BeforeCardPlayed(CardPlay)`：仅 `cardPlay.Card.Owner.Creature == Owner`（本玩家的牌）→ `_pendingAmounts[cardPlay.Card] = Amount`（用索引器，重放同一张牌不抛异常）。
+  - `AfterCardPlayed(choiceContext, cardPlay)`：仅本玩家的牌 → `_pendingAmounts.Remove(cardPlay.Card, out int value)` 成功且 `value > 0` → `await CreatureCmd.GainBlock(Owner, value, ValueProp.Move, null, fast: true)`（正常格挡机制：吃 `DexterityPower`/`FrailPower` 等 Move 修正、按原版加格挡、触发格挡相关钩子、回合开始按原版规则清空；不改变敌人或其它来源）。
+  - **自身不触发自身效果**：疾风架势是在自己的 `OnPlay` 里才施加本 Power；它自己的 `BeforeCardPlayed` 发生时 Power 还不存在，`_pendingAmounts` 里没有这张牌 → 自己的 `AfterCardPlayed` 不触发。只统计「打出这张牌之后的其他卡牌」（以及之前已存在的层数，见叠加）。
+  - **只统计本玩家实际打出的牌**：`Owner.Player` 检查 + `cardPlay.Card.Owner.Creature == Owner`；敌人行动、敌人攻击、遗物/能力直接产生的格挡、非出牌行为都不会进入 `BeforeCardPlayed`/`AfterCardPlayed`。
+  - **本回合结束失效**：`AfterSideTurnEnd(choiceContext, side, participants)` 且 `side == CombatSide.Player` 时 `_pendingAmounts.Clear(); await PowerCmd.Remove(this)`。敌方回合结束 / 下一玩家回合不再有本 Power。
+  - **无触发次数上限**（不设计数上限）。
+  - **多次打出叠加**：`Counter` + `PowerCmd.Apply` 把 Amount 相加（与原版余像一致）。第二张疾风架势在它自己的 `BeforeCardPlayed` 时记录当时 Amount（第一层的值）→ 它会获得第一层给的格挡（它是第一层生效之后打出的「其他牌」），再把自己的层数叠加上去；之后打出的牌按当时 Amount 结算。每张牌用「开始打出时」的 Amount，不会被之后叠层追溯。
+  - 表现：`ArtoriaAnim.PlaySpell`（纯表现）。
+- 卡面：title `疾风架势`；description `本回合中，每当你打出另一张牌，获得 {BlockPerPlay:diff()} 点格挡。`；基础显示 2，`+`/`++` 显示 3；能力 Power 描述 `本回合中，每当你打出另一张牌，获得 {Amount} 点格挡。`
+
+### 3.18.5 王之恩赐（`ARTORIA-KINGS_GRACE_CARD`）
+
+- 技能牌（`CardType.Skill`），稀有 `CardRarity.Rare`，目标自己；`CanonicalKeywords => { CardKeyword.Exhaust }`（卡面自动带 `[gold]消耗[/gold]`，正文不重复写）。
+- 费用：基础 **2**；`+` **1**（`EnergyCost.UpgradeBy(-1)`）；`++` **1**（任务只指定「强化后费用降为 1」，++ 保持 1 费与消耗，未新增其它效果）。
+- `OnPlay`（同步，参考原版 `Apotheosis`）：`foreach (CardModel allCard in Owner.PlayerCombatState.AllCards) { if (allCard != this && allCard.IsUpgradable) CardCmd.Upgrade(allCard); }`
+  - 覆盖当时战斗中的五个牌堆：手牌、抽牌堆、弃牌堆、消耗堆、出牌堆（`AllCards`）。包括已经在消耗堆里的牌（例如之前打出的牌）。
+  - 排除自身（正在打出的王之恩赐不升级自己；随后它凭自带 `Exhaust` 进入消耗堆）。
+  - **只强化打出时已经存在的牌**：一次性遍历，不注册任何持续监听/全局强化状态；之后新加入手牌的牌、由其它牌（如风王铁槌生成风王结界）生成的新牌保持 0 级。
+  - **已有强化按原版规则**：`CardCmd.Upgrade` 内部 `IsUpgradable` 检查：原版卡（`MaxUpgradeLevel = 1`）已 `+` 的跳过；模组 Artoria 卡（`MaxUpgradeLevel = 2`）`+` 可再升到 `++`；已满级跳过。不重复升级到超出上限。
+  - **只在本场战斗有效**：升级的是 `PlayerCombatState` 的战斗牌副本，不触碰 `Player.Deck`（Run 永久牌组）或 `RunState` 牌组；`PlayerCombatState.AfterCombatEnd` 清空五堆后，下一场战斗从永久牌组重新克隆出 0 级牌。本场战斗中 `artoria state` 的 `deck=[…]` 始终显示 Run 牌组 lvl 0。
+  - 与其它费用修正叠加：升级可能改 `_base`（如原版 `Apotheosis` 2→1、`Body Slam` 1→0；模组 `风王铁槌` ++ 才降 1），之后星之加护的全局 -1 按原版 `GetWithModifiers` 依次作用，最后原版钳 0（不会负）；X 费牌升级后仍 `CostsX`，不被星之加护减费。
+  - 表现：`ArtoriaAnim.PlaySpell02`（纯表现）。
+- 卡面：title `王之恩赐`；description `强化当前战斗中所有已存在的卡牌，持续至本场战斗结束。`；`+`/`++` 标题自动为 `王之恩赐+` / `王之恩赐++`。
+
+### 3.18.6 已知限制 / 未覆盖的特殊情况（如实说明）
+
+1. **强化档位的取舍**：模组所有卡可强化两次，但任务只给了星之加护基础 3 费（未指定强化）、疾风架势基础 2/强化 3、王之恩赐基础 2 费/强化 1 费。本轮在不改变设计的前提下补齐两档：星之加护 `+` 2 费 / `++` 1 费；疾风架势 `++` 保持 3；王之恩赐 `++` 保持 1 费与消耗。没有自造其它效果。若产品希望 `++` 有其它效果，需要另行指定。
+2. **原版「一张牌只能有一个 Affliction」**：若打出的牌已经有其它 Affliction（例如缠身 Entangled、污染 Tainted、束缚 Bound 以外的…… Bound 本身除外），`CardCmd.Afflict<Bound>` 返回 null；这张牌不获得魂缚，也**不会**被改成进消耗堆（保持原版弃牌/自带消耗位置），因此不会被回收。没有为此引入第二套标记来绕过原版 Affliction 互斥（避免破坏原版规则）。
+3. **能力牌 / 复制牌不回收**：原版 `GetResultLocationForCardPlay` 对 `CardType.Power` 或 `IsDupe` 返回 `PileType.None`（打出后移出战斗、不进入任何牌堆）。即使按效果给它们施加了 Bound，它们也不在消耗堆，回收只扫描消耗堆 → 不回收；星之加护/风王结界/风王铁槌等能力牌与双发复制牌保持原版不进牌堆循环的规则。第二张星之加护打出同样不被回收、也不叠加。
+4. **尊重其它结算位置修改**：`FeralPower` 等把牌送回 `Hand`/`Draw` 时，本 Power 只在 `location.pileType == PileType.Discard` 时改成 `Exhaust`，其它情况不动 → 这类牌不会进消耗堆，也就不会被回收（按任务「实际打出的牌获得魂缚」仍会施加 Bound 并保留在手中/其它牌堆，直到被原版规则处理；没有制造额外回收）。
+5. **原版魂缚锁链（ChainsOfBindingPower）在场**：玩家回合结束原版会清掉所有 Bound → 下一回合回收靠辅助标记 `_boundCards` 完成（已用 `artoria chains apply 1` 场景 `nc_chains` 实测）。回收后正常抽牌时，原版锁链会照它自己的规则给抽到的前 Amount 张牌重新施加 Bound 并限制每回合只能打出 1 张带 Bound 的牌——这是原版玩法，本轮未改动；如果产品希望星之加护抵消魂缚锁链，需要另行明确（当前没有）。
+6. **星之加护不叠加；疾风架势叠加**：星之加护为 `Single` + 已存在时不重复施加（第二张白打、不叠减费）；任务未说明叠加，采用模组其它本场能力牌（如永恒的卡美洛）的 Single 做法。疾风架势为 `Counter`，多次打出叠加每次格挡值（与原版余像一致）；任务未说明多次打出的叠加方式，如需要「不叠加」应改为 Single。王之恩赐重复打出会把仍可升级的牌再升一级（原版牌满级自动跳过，模组牌可到 ++）——符合「强化当前战斗中所有已存在的卡牌」，不是 bug。
+7. **不实现其它高速多动流组件**：辉光转化、辉光引导等其它卡牌按任务不实现；未触碰 `CounterPhase`/`CounterPower`/反击队列/反击伤害/卡牌数值/圣杯试炼。
+8. **自动测试范围**：本轮全部验证为 headless `ScenarioRunner` 真实引擎内的加卡/升级/出牌/真实回合流转 + `artoria state` 日志断言（不是真实窗口鼠标操作）。卡图/ Power 图标暂复用原版占位（卡：星之加护 `demon_form`、疾风架势 `impervious`、王之恩赐 `second_wind`；Power：`demon_form_power`、`afterimage_power`）；没有新增 PNG 资源。多人联机未支持/未测试。
+
+---
+
+## 6.19 新卡测试记录（星之加护 / 疾风架势 / 王之恩赐，2027-01-02）
+
+### 6.19.1 构建
+
+- 命令：`dotnet build src\Artoria.csproj -c Release -v q -nologo`（环境变量按交接文档指向 `D:\AI\work\tools\...`）。
+- 结果：**0 错误**，仅既有 `MSB3539`（1 个警告）。
+- 产物：`Artoria.dll` **428,544 字节**，SHA-256 `C63AE4652C884B9BA0EA0F5288CD8A94BEA65AA124D933E26D91F41145D369DA`。
+- 部署范围：仅隔离测试实例 `D:\AI\work\ArtoriaTests\isolated\game\mods\Artoria`（`run-artoria-scenario.ps1` 运行前自动同步成品目录）；**未动** `ArtoriaStandalone` 与真实游戏 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria`，未碰真实 settings/存档。
+
+### 6.19.2 新卡场景（9 个 headless 场景，全部 PASS，`ERROR/Exception lines: 0`）
+
+| 场景 | 耗时 | 关键实测数据 |
+| --- | --- | --- |
+| `nc_smoke` | 35s | 三张新卡注册成功；星之加护卡面 `星之加护` / Rare；打出星之加护（3 费，23→20，这是干净战斗）后手牌 STRIKE/BASH/DEFEND `cost 1/2/1 → 0/1/0`、`base` 仍 `1/2/1`；打 STRIKE 进消耗堆 `aff=BOUND:1`、`marked=1`；王之恩赐（2 费）打出后当时所有牌 `lvl 0 → 1`（含消耗堆里的 STRIKE），王之恩赐自身 `lvl=0`；疾风架势打出后 `ARTORIA-GALE_STANCE_POWER:2`、`block=0`（自身不触发）；回合结束→下一回合 `exhaust` 空、hand=`STRIKE(回收), KINGS_GRACE_CARD(回收), GALE_STANCE_CARD(回收), DEFEND, DEFEND`、全部 `aff=-`、`GALE_STANCE_POWER` 已清除、`STAR_BLESSING_POWER` 仍在、`marked=0`。 |
+| `nc_star_blessing` | 55s | 星之加护前打出的 STRIKE 留在弃牌堆 `aff=-`、`cost 0/base 1`（全局减费也作用于它）；星之加护（基础）后 `energy 23→22→19`；+ 版 `base=2 cost=1`，++ 版 `base=1 cost=0`；`WHIRLWIND costsX=True cost=0/base=0`（未被减费）；`ARTORIA-MANA_BURST_CARD base=0 cost=0`；`APOTHEOSIS base=2 cost=1`；`BODY_SLAM base=1 cost=0`；施加减费后打出的四张牌（STRIKE 普攻 / DEFEND 技能 / MANA_BURST 0 费 / STRIKE_AIR 自带 Exhaust）全部进消耗堆 `aff=BOUND:1`、`marked=4`；未打出的手牌/抽牌堆/弃牌堆/新生成 `INVISIBLE_AIR_CARD`（`lvl=0`）全部 `aff=-`；回合结束→新回合 `exhaust` 清空、`marked=0`、`energy=3`、block=0；回收后手牌顺序 = `STRIKE_IRONCLAD, DEFEND_IRONCLAD, ARTORIA-MANA_BURST_CARD, ARTORIA-STRIKE_AIR_CARD, DEFEND_IRONCLAD`（前 4 张为回收牌，按进入消耗堆的先后依次在最顶、正常抽 5 全部抽到；第 5 张来自旧抽牌堆顶）；STRIKE_AIR 的 `kw={Exhaust}` 仍保留、`aff=-`；弃牌堆旧 STRIKE 仍在（2 张 STRIKE，未回收），draw 剩 `INVISIBLE_AIR_CARD`；每张 `base` 仍 1（回收未改基础费用），`cost=0`（折扣持续）；第二回合再打 STRIKE → 再次 `aff=BOUND:1` 进消耗堆、`marked=1` → 再下一回合 `exhaust=0`、手牌 5 张且 STRIKE 回手、`aff=-`；所有状态 `deck` 全部 `lvl=0`。 |
+| `nc_kings_grace` | 58s | 王之恩赐打出前手牌 2 张、draw 6 张（含 `INVISIBLE_AIR_CARD` lvl0）、discard 3 张、exhaust 1 张（STRIKE_AIR lvl0），全部 lvl0；王之恩赐行是 `lvl=0 rarity=Rare kw={Exhaust} cost=2 base=2`；打出后 `energy 19→17`，hand/draw/discard/exhaust 中全部当时存在牌 `lvl=1`（含已有 INVISIBLE_AIR、消耗堆 STRIKE_AIR），王之恩赐自身 `lvl=0`、`aff=-`、`marked` 无（未打星之加护）；Run `deck` 每步全 `lvl=0`；王之恩赐之后新加的 `STRIKE_AIR_CARD` 是 `lvl=0`；它打出后生成的新 `INVISIBLE_AIR_CARD` 是 `lvl=0`，而旧 INVISIBLE_AIR 仍 `lvl=1`；第二张王之恩赐（再支付 2 费 16→14）打出后：原版 STRIKE/BASH `lvl=1` 不变（满级跳过）、STRIKE_AIR `lvl=1→2`（`++` 后 `cost=0/base=0`）、旧 INVISIBLE_AIR `lvl=1→2`（`cost=1`）、新 INVISIBLE_AIR `lvl=0→1`（`kw={Exhaust}`）、先前消耗堆里的 KINGS_GRACE `lvl=0→1`、第二张自身 `lvl=0`；`KINGS_GRACE+` = `lvl=1 base=1 cost=1 kw={Exhaust}`；`KINGS_GRACE++` = `lvl=2 base=1 cost=1 kw={Exhaust}`；杀光敌人后 piles 清空；`fight SLIMES_WEAK` 新战斗 hand 5 张全 `lvl=0`、draw 全 `lvl=0`、powers=[]。 |
+| `nc_gale_base` | 35s | 卡面 `lvl=0 rarity=Uncommon kw={} title=疾风架势`，当前描述 `本回合中，每当你打出另一张牌，获得 2 点格挡。`，+ 预览 `获得 [green]3[/green] 点格挡。`；打出（1 费 23→22）后 `ARTORIA-GALE_STANCE_POWER:2{pending=0}`、block=0（自身不触发）；打 STRIKE → block 2；打 DEFEND（牌本身 5 格挡）→ block 9（2+5+2）；打 BASH → block 11；`artoria enemyattack 1 0 1`（敌人攻击 1 点）→ block 10（只被扣 1、未触发 +2），Power 仍 2；`endturn`→`wait turn-started` 后 `powers=[]`（疾风架势已移除）、block 0、energy 3。 |
+| `nc_gale_upgraded` | 35s | `疾风架势+ lvl=1` 当前描述 `获得 3 点格挡。`，++ 预览仍 3；打出后 `ARTORIA-GALE_STANCE_POWER:3`、block 0；连续两张 STRIKE → block 3 → 6；DEFEND（5）→ block 14（6+5+3）；下一回合 `powers=[]`、block 0。 |
+| `nc_gale_pp` | 34s | `疾风架势++ lvl=2` 当前描述 `获得 3 点格挡。`；打出后 Power:3、block 0；STRIKE → block 3；BASH → block 6；下一回合 `powers=[]`、block 0。 |
+| `nc_gale_overlap` | 41s | 一回合内连打两张基础疾风架势：第一张后 Power:2、block 0；第二张后 Power:4、block 2（第二张吃到第一层的 2）；再打 STRIKE → block 6（+4）；回合结束清除；下一回合 `INVISIBLE_AIR_CARD` 后 `DEXTERITY_POWER:1`、block 6；再打疾风架势 → Power:2、block 仍 6（自身不触发）；再打 STRIKE → block 9（疾风架势 2 + 敏捷 1 = 3，证明 `ValueProp.Move` 吃正常格挡修正）。 |
+| `nc_combo` | 32s | 加齐特殊费用牌后：星之加护（3 费 23→20）→ `WHIRLWIND costsX=True cost=0/base=0`、`MANA_BURST base=0 cost=0`、`APOTHEOSIS cost=1/base=2`、`BODY_SLAM cost=0/base=1`、STRIKE cost 0/base 1、BASH cost 1/base 2；加王之恩赐 → `lvl=0 cost=1/base=2`；打出（1 费 20→19）→ STRIKE `lvl=1 cost=0/base=1`、BASH `lvl=1 cost=1/base=2`、WHIRLWIND `lvl=1 costsX=True base=0`、APOTHEOSIS `lvl=1 cost=0/base=1`（升级 2→1 再 -1）、BODY_SLAM `lvl=1 cost=0/base=0`（升级 1→0 再 -1 → 仍 0）、MANA_BURST `lvl=1 cost=0/base=0`；draw 全部 lvl1；消耗堆里的王之恩赐 `lvl=0 cost=1/base=2 aff=BOUND:1`（自身排除，并因星之加护获得魂缚）、`marked=1`；`KINGS_GRACE+` → `lvl=1 base=1 cost=0`；`KINGS_GRACE++` → `lvl=2 base=1 cost=0 kw={Exhaust}`；全程无 `cost=-数字` 负费用；`deck` 全 lvl0。 |
+| `nc_chains` | 29s | `artoria chains apply 1` → `powers=[CHAINS_OF_BINDING_POWER:1]`；星之加护后才打 STRIKE → 消耗堆 `aff=BOUND:1`、`marked=1`；回合结束原版 `ChainsOfBindingPower` 清掉 Bound → 下一回合 `exhaust=[]`（牌已被辅助标记回收）、hand 第一张是回收的 STRIKE 且 `aff=BOUND:1`（原版锁链在抽牌时重新施加）、`ARTORIA-STAR_BLESSING_POWER:1{marked=0}`、`CHAINS_OF_BINDING_POWER:1` 仍在、energy=3。 |
+
+- 新增自动断言脚本 `ArtoriaTests\nc_verify.ps1`（UTF-8 with BOM）：**`NC_VERIFY_RESULT pass=179 fail=0`**（报告 `nc_verify_report.txt`；每条断言含中文卡面/描述、费用、等级、词缀、顺序、负控）。断言脚本初版曾因 `Get-States` 返回 `,$states` 形成嵌套数组（1 个元素）与 PowerShell 5.1 对 `\|.*\|cost=` 组合理由的匹配异常误报；已改为正常数组返回、逐字段 `Card-Field-Match`，并修正「战斗结束时 piles 清空」的状态索引（`$k12`）后 179/0。
+- 运行汇总：`nc_run_summary.txt`（`NC_RUN_START 2027-01-02 04:52:32` → `NC_RUN_END 2027-01-02 04:58:25`，9/9 PASS）；每个场景保留 `nc_*.txt`（场景）、`nc_*.log`（ScenarioRunner 日志）、`nc_*.godot.log`（游戏日志归档）。
+- 测试辅助（DebugOnly 输出格式，便于后续复用）：
+  - `artoria state` 的 `piles{hand/draw/discard/exhaust=[...]}` 每张牌格式：`ID|Title|lvl=…|cost=…|kw={…}|canplay=…|aff=…|costsX=…|base=…|canonical=…`（`cost` = `EnergyCost.GetResolved()` 含全部修正，`base` = `GetWithModifiers(None)` 升级后的基础费用，`aff` = `-` 或 `BOUND:1` 等）；状态行新增 `deck=[ID|lvl=…|cost=…]`（Run 永久牌组）。
+  - `DumpPowers`：`ARTORIA-STAR_BLESSING_POWER:1{marked=n}`、`ARTORIA-GALE_STANCE_POWER:Amount{pending=n}`。
+  - `artoria chains [apply <n>|clear|state]`：在隔离测试中把原版 `ChainsOfBindingPower` 施加到玩家（模拟 Queen 的魂缚锁链），用于验证辅助标记回收路径。
+- 测试脚本注意事项（踩坑）：PowerShell 5.1 中 `-match` 对 `\|lvl=2\|.*\|cost=0\|` 这类「转义管道 + .* + 转义管道 + 字段」组合会返回 false（`lvl=2\|.*cost=0` 无中间 `\|` 时为 true），断言改用 `Card-Field-Match` 逐字段比较；`Get-States` 必须 `return $states`（不是 `return ,$states`），调用处 `@(...)` 包数组；测试脚本含中文必须带 UTF-8 BOM。
+
+### 6.19.3 现有自动化回归（本轮最终构建复跑，全部 PASS）
+
+- 构建与部署同 6.19.1（`Artoria.dll` 428,544 字节 / `C63AE465…`）。`run_r7_all.ps1`、`run_r8_all.ps1`、`r7_verify.ps1`、`r8_verify.ps1` 及全部 `r7_*/r8_*` 场景脚本**均未修改**，照原样复跑以验证三张新卡与调试输出追加未破坏既有功能。
+- **r7 headless 回归：24/24 场景 PASS**（`Scenario completed successfully` + `ERROR/Exception lines: 0`，`r7_rerun_summary.txt`：`R7_RERUN_START 2027-01-02 04:59:30`；各场景耗时：`r7_smoke` 35s、`r7_save_probe` 38s、`r7_save_load` 18s、`r7_heal_r1` 38s、`r7_end_r1` 37s、`r7_end_r3` 73s、`r7_lines` 18s、`r7_avalon_noenergy_fail` 29s、`r7_avalon_priority` 55s、`r7_fail_r1_streak` 37s、`r7_fail_r2` 46s、`r7_fail_r3` 65s、`r7_fail_r4` 83s、`r7_fail_r6` 121s、`r7_rollback_multi` 108s、`r7_samecard_fail` 47s、`r7_gold_spend_fail` 46s、`r7_relic_existing_fail` 102s、`r7_streak_roundtrip` 32s、`r7_recover_cardpick` 43s、`r7_recover_decision` 44s、`r7_recover_rollback` 47s、`r7_recover_partial` 50s、`r7_full6` 125s）；`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_verify_report_rerun.txt`，24 个场景）。
+- **r8 真实窗口回归：9/9 场景 PASS**（8 个 `-Windowed -Resolution 1600x900 -FastMode Fast` 场景 + headless `r8_trial_relic_fault`；`r8_run_summary.txt`：`R8_RUN_START 2027-01-02 05:21:48`；耗时：`r8_win_normal_battle` 34s、`r8_win_trial_r1` 47s、`r8_win_trial_fail` 34s、`r8_win_ui_fault_popup` 34s、`r8_win_ui_popup_killed` 52s、`r8_win_noble_survive` 46s、`r8_win_noble_kill` 55s、`r8_win_trial_full6` 132s、`r8_trial_relic_fault` 126s）；`r8_verify.ps1` → **`R8_VERIFY_RESULT pass=114 fail=0`**（`r8_verify_report.txt`；31 张截图重新归档到 `r8_shots\`）。
+- 说明：`run_r7_all.ps1`/`run_r8_all.ps1` 会覆盖旧的 `r7_rerun_summary.txt`/`r7_verify_report_rerun.txt`/`r8_run_summary.txt`/`r8_verify_report.txt`（旧数字仍保留在上轮文档与 CHANGELOG 6.18 节）；`ArtoriaConsoleCmd.cs` 的追加字段（`aff/costsX/base/canonical/deck`、`chains` 命令）不删除旧字段，既有断言全部仍通过。新卡本身仍是 headless 验证，窗口/真实人工 UI 验收见 README 第七节。
+

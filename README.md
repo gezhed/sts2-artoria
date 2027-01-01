@@ -8,135 +8,138 @@
 
 ---
 
-## 最近一次任务汇报：黑屏问题专项修复（2027-01-02）
+## 最近一次任务汇报：高速多动流三张核心卡牌（星之加护 / 疾风架势 / 王之恩赐）（2027-01-02）
 
-**任务**：对 `sts2-artoria` 做黑屏专项修复——UI 异步等待的永久挂起、战斗结束后的奖励流程异常兜底、宝具全屏舞台的生命周期、以及非圣杯试炼的通用场景切换排查。**不改游戏本体与 BaseLib，不重构无关机制，保留现有 headless 回归。**
+**任务**：按 `D:\AI\work\任务要求.md` 实现阿尔托莉雅高速多动流的三张核心卡牌。**只实现这三张牌，不提前实现辉光转化、辉光引导等其它高速多动流卡牌，不修改现有防御反击流的玩法（反击阶段/反击队列/反击伤害零改动），不永久修改牌组数据。** 完整实现说明与实测记录见 [CHANGELOG.md `## 3.18` / `## 6.19`](CHANGELOG.md)。
 
-### 一、根因（具体文件与代码位置）
+### 一、修改了哪些文件
 
-详细版见 [CHANGELOG.md `## 3.17`](CHANGELOG.md)（按修改前代码位置列出，并给出对应修复）。核心结论：
+- 新增（5 个源码文件）：
+  - `src/Cards/StarBlessingCard.cs` — 星之加护（能力牌）
+  - `src/Powers/StarBlessingPower.cs` — 星之加护 Power（战斗内全局减费 + 给打出的牌施加原版魂缚 + 结算位置改消耗堆 + 下回合抽牌前回收）
+  - `src/Cards/GaleStanceCard.cs` — 疾风架势（技能牌）
+  - `src/Powers/GaleStancePower.cs` — 疾风架势 Power（本回合每打出一张后续牌获得格挡，回合结束移除）
+  - `src/Cards/KingsGraceCard.cs` — 王之恩赐（技能牌，带消耗）
+- 修改（1 个，仅 DebugOnly 调试输出/测试命令，不影响游戏逻辑）：
+  - `src/Testing/ArtoriaConsoleCmd.cs` — `artoria state` 的牌堆输出每张牌追加 `aff=…|costsX=…|base=…|canonical=…`、状态行追加 Run 永久牌组 `deck=[…]`；`DumpPowers` 追加 `StarBlessingPower{marked=n}` / `GaleStancePower{pending=n}`；`artoria texts` 列出两个新 Power；新增 `artoria chains [apply <n>|clear|state]`（隔离测试用，模拟原版魂缚锁链施加到玩家）。
+- 重新构建 `Artoria.dll`。**未改**游戏本体、BaseLib、现有卡牌/遗物/Power、反击逻辑、圣杯试炼逻辑；没有新增图片/音频资源（卡图与 Power 图标暂复用原版铁甲战士占位：星之加护 `demon_form` / `demon_form_power`、疾风架势 `impervious` / `afterimage_power`、王之恩赐 `second_wind`）。
 
-1. **弹窗类 TCS 无失败出口**（`src/Trial/GrailTrialManager.cs` 修改前的 `ShowNoticeAsync` / `AskContinueOrClaimAsync` / `AskHealOrUpgradeAsync`，原 667–817 行）
-   - 正常游戏模式 `NGenericPopup.Create()` 返回 null/抛异常、`NModalContainer.Instance == null` 时，代码直接走出 `if`，`_pendingNotice/_pendingDecision/_pendingExtra` 的 TCS 永不完成，`await tcs.Task` 永久挂起。
-   - `ContinueWith` 只处理 `IsCompletedSuccessfully`；原版 `WaitForConfirmation` 的 TCS 只由 yes/no 按钮完成，弹窗被外部 `QueueFree`、`Clear()`、场景切换销毁时不会完成 → 我们侧 TCS 永远不完成。
-   - `NModalContainer.Add` 在已有别的模态时静默 return（不挂载、不抛异常），原代码不核对 `OpenModal == popup` / `IsInsideTree()` → “创建成功但未挂载”的永久等待。
-   - `EnsureBound`（run 切换/读档）与 `DebugResetRuntimeForRecover`（recover）只把 `_pending*` 置 null，不完成旧 TCS；`CleanupPopup` 只 QueueFree 当前弹窗 → UI 生命周期结束/场景切换没有统一解除机制，旧异步链永久泄漏，且恢复后会与新链在新代状态上交错。
-   - TestMode 依赖：`TestMode.IsOn` 时原版 `NGenericPopup.Create()` 恒为 null，headless 回归依赖 `artoria trial ok/continue/claim/extra` 命令直接完成 TCS——这不是 UI 失败，必须保留等待。
+### 二、三张牌的实际实现方式
 
-2. **遗物三选一永久等待**（`GrailTrialManager.PickRelicAsync`，原 1736–1793 行）
-   - 正常游戏模式（`!TestMode.IsOn`）`NChooseARelicSelection.ShowScreen` 返回 null 或抛异常时，`pending.Tcs` 没有完成出口，`await pending.Tcs.Task` 永久等待（“正常模式创建遗物界面失败仍永久等待”）。
-   - `screen.RelicsSelected()` 调用本身同步抛异常时 catch 只 Trace、不完成 TCS；`TryPick` fallback 先 `NOverlayStack.Remove(screen)` 再 `TrySetResult` 与屏幕 `_ExitTree` 的 `SetCanceled` 竞争，可能把选中结果覆盖成 null。
-   - `TestMode.IsOn` 时原版 `ShowScreen` 恒为 null，r7 依赖 `artoria trial pick <idx>` 完成 TCS，必须保留。
+三张牌都继承模组 `ArtoriaCard`（可强化两次：标题 `名称` / `名称+` / `名称++`；`CanonicalVars` + `{X:diff()}` 描述随等级变化；`OnUpgrade` 按 `CurrentUpgradeLevel` 分支）。
 
-3. **战斗结束流程没有异常/中断出口**（`src/Patches/GrailTrialPatches.cs` 的 `GrailTrialRoundRewardPatch` + `src/Trial/GrailTrialRewards.cs` 的 `OnRoundWonAsync`/`RunRewardFlowAsync`/`ReturnToMapAsync`，以及 `GrailTrialManager` 的 `OnRoundWonAsync`/`ReturnToMapAsync`）
-   - `GrailTrialRoundRewardPatch.Prefix` 只在 `IsTrialCombat` 时接管 `CombatRoom.OfferRoomEndRewards`（原版 `NCombatUi.OnCombatWon → ShowRewards → await OfferRoomEndRewards`）。接管后原版奖励屏不再生成，回地图完全依赖模组自己。
-   - `OnRoundWonAsync` 的 `player == null`、`!_state.Active || CurrentAct != ActKey`、异常路径只 Trace/return：原版奖励已被跳过，但没有任何返回地图出口 → 战斗结束界面可能停在半结算状态无法操作。
-   - `RunRewardFlowAsync` catch 只 Trace、finally 只清 `_rewardFlowRunning`；发放 API/序列化异常或 128 次 guard 超限时，已部分发放（gold `granted`、card `pending`）的记录无人继续处理、也没有安全退出；直接重放 `granting` 又可能重复发奖。
-   - `ReturnToMapAsync` catch 只 `Proceed()`，不清残留弹窗/失效模态、不做 `EnterRoom(new MapRoom())` 兜底；`Proceed()` 自身异常时无出口。
-   - 失败回滚：`DriveFailureAsync` 异常时保持 `failphase=processing` 且不回地图；`ShowFailureNoticeAsync` 在 UI 不可用时 `failphase=notice` 永久保留 → 所有篝火永久禁用；旧代 finally 可能误清/阻止新代 `_rewardFlowRunning/_failureDriveRunning`。
+#### 1. 星之加护 `ARTORIA-STAR_BLESSING_CARD`
 
-4. **宝具全屏黑底舞台可能残留（跨圣杯试炼的根因）**（`src/Anim/NobleTheater.cs` + `src/Anim/ArtoriaAnim.cs` 的 `PlayNobleAtlasAsync` / `PlayNobleAsync`，原 518–680 行）
-   - `NobleTheater` 把全屏黑底 `CanvasLayer(Layer=86)` 挂在 `SceneTree.Root`（不在战斗节点下）；`Dispose()` 只 `QueueFree()`（帧末才移除）。`PlayNobleAtlasAsync` 的 12.2s/17.5s 两段循环只靠 `show` 推进退出，**没有停滞/超时上限**；若 `show` 不推进（`Engine.TimeScale` 异常、`CombatManager.IsPaused` 残留等）循环永不退出 → 全屏黑色 CanvasLayer 永久盖住地图/事件/奖励屏/战斗（黑屏），`_nobleActive` 不归零。
-   - `PlayNobleAsync` 旧库回退路径 finally 的 `await onHit()` 没有 try/catch：onHit 抛异常会跳过 `UnregisterNoble`/状态复位 → `_nobleActive` 泄漏 → `ArtoriaNoblePatch` 的 `Hook.ShouldStopCombatFromEnding` 永久为 true → **任何战斗（不止试炼）无法结束**（事件/普通战斗结束后黑屏/卡死）。
-   - 两条路径在中断/场景切换时仍会补调 `onHit()`（可能在实际已离开的战斗上补发伤害/生成牌）；`sabre.Visible` 无条件恢复 true 未记录原状态；`RegisterNoble` 的静态计数跨战斗泄漏会污染后续战斗；`NobleStillValid` 不校验当前房间仍是该场战斗。
+- 能力牌 `CardType.Power`、稀有 `CardRarity.Rare`、目标自己、不消耗。
+- 费用：**3** 费；`+` **2** 费；`++` **1** 费（`EnergyCost.UpgradeBy(-1)` 每级 -1）。任务只写了基础 3 费、未指定强化；按模组两次强化规则只做能力牌常见的降费，不改机制。
+- **费用降低 1（最低 0）**：`StarBlessingPower` 覆写原版全局费用修正钩子 `TryModifyEnergyCostInCombat`：仅本玩家拥有的牌且 `!card.EnergyCost.CostsX && originalCost > 0` → `modifiedCost = max(0, originalCost - 1)`。不写卡牌 `_base`/`Canonical`/升级/Run 牌组。
+  - X 费牌：原版 `CardEnergyCost.GetWithModifiers` 对 `CostsX` 直接返回，不经过此钩子 → 不受影响（如 `WHIRLWIND` 保持 X）。
+  - 0 费牌：`originalCost <= 0` 不减 → 保持 0，不会负。
+  - 升级降费牌 / 其它费用修正：先由卡牌自身的升级/本地修正得到当前费用，再经本钩子 -1；原版 `TryModifyEnergyCostInCombatLate`（如 `CorruptionPower` 把技能设为 0）在之后生效；最后原版 `Math.Max(0, num)` 再钳 0。只在本场战斗存在该 Power 时生效，战斗结束恢复。
+- **每打出一张牌，该牌获得魂缚**：`StarBlessingPower.AfterCardPlayed`，仅 `cardPlay.Card.Owner == Owner.Player`（本玩家实际打出的牌）；调用原版 `CardCmd.Afflict<Bound>(card, 1m)`（**原版魂缚 = `Bound` Affliction**，Amount=1，不叠加）。未打出的手牌/抽牌堆/弃牌堆不接触。已有 Bound（例如原版魂缚锁链先给的）不重复施加；`IsDupe` 复制牌不处理。
+  - 原版「魂缚（BOUND）」的行为：只有玩家身上有原版 `ChainsOfBindingPower`（魂缚锁链，由 Queen 等怪物施加）时才有「每回合只能打出 1 张魂缚牌」和「玩家回合结束时清除所有 Bound」；没有该 Power 时 Bound 只是留在牌上的标记、会跨回合保留 → 可以承担下一回合的识别标记。原版规则未改。
+- **临时消耗（进入消耗堆）**：`StarBlessingPower.ModifyCardPlayResultLocation`（原版 `CorruptionPower`/`FeralPower` 同款钩子）：仅把本玩家打出的、原版结果位置为 `PileType.Discard` 的、非 `CardType.Power`、非 `IsDupe`、且没有其它 Affliction 的牌改为 `PileType.Exhaust`。原本自带 `Exhaust` 的牌保持 Exhaust；能力牌/复制牌原版结果 None 保持；被其它效果送回手牌等的保持。
+- **回收（下一回合抽牌前）**：`StarBlessingPower.BeforeHandDraw(player, choiceContext, combatState)`（在 `CombatManager.SetupPlayerTurn` 内、`CardPileCmd.Draw` 之前；`AfterSideTurnStart` 在抽牌之后，不能用）：对本玩家的 `ExhaustPile.Cards` 中 `Affliction is Bound || _boundCards.Contains(card)` 的牌快照，**倒序**逐张 `CardPileCmd.Add(card, PileType.Draw, CardPilePosition.Top)` → 消耗堆中先进入（Cards[0]）的牌最终位于抽牌堆最顶，下一次抽牌优先抽到；随后对仍有 Bound 的牌 `CardCmd.ClearAffliction(card)` 移除魂缚，并从辅助标记移除。原本自带消耗的牌同样回收（自带 `Exhaust` 关键词保留，只移除 Bound）；只处理仍在消耗堆的牌，不丢失/不重复。
+- **辅助标记 `_boundCards`**：记录由本 Power 成功施加过魂缚（或原版锁链先给了 Bound）的非 Power 牌引用。若玩家有原版魂缚锁链：原版在玩家回合结束清掉 Bound → 下一回合仍凭 `_boundCards` 识别并把牌收回（已用 `artoria chains apply 1` 实测 `nc_chains`）；不改锁链/魂缚原版玩法。
+- **不叠加**：`PowerStackType.Single`，卡牌 `OnPlay` 若已有 `StarBlessingPower` 不再施加（第二张星之加护不叠加减费）。
+- 卡面：title `星之加护`；description `本场战斗中，你的卡牌费用降低 1 点（最低为 0）。\n每当你打出一张牌，使其获得[gold]魂缚[/gold]。在你的下个回合开始时，将消耗堆中所有带有魂缚的牌放回抽牌堆顶，然后移除这些牌的魂缚。`（本卡不消耗；`+`/`++` 仅降费，文案不变）。
 
-5. **非圣杯试炼通用场景切换排查**
-   - 模组只对 `IsTrialCombat(room)` 为真的战斗接管 `OfferRoomEndRewards`；普通战斗与事件战斗的奖励/返回/恢复事件房间仍走原版流程（`NCombatUi.OnCombatWon → room.OfferRoomEndRewards → NOverlayStack/NRewardsScreen → RunManager.ProceedFromTerminalRewardsScreenAsync → ResumePreviousRoom/Proceed`），模组没有改写这些入口。
-   - **确有与圣杯试炼无关的跨场景黑屏风险**：宝具舞台挂在 Root 且无停滞/超时退出（全屏黑底残留）、`_nobleActive` 泄漏使 `ShouldStopCombatFromEnding` 永久为 true（任何战斗无法结束）。本轮已修复并实测普通战斗结束→地图、Excalibur 击杀最后敌人→奖励屏→地图。
-   - 原版自身在 `NCombatUi.ShowRewards`（`TaskHelper.RunSafely`）内部抛异常时也会停在战斗结束界面（原版行为、非本模组接管）；若真实游戏非试炼场景仍有黑屏，优先排查 `godot.log` 的 `NOBLE-*`/`TaskHelper` 异常与 `artoria trial uistate` 的 `nobleTheaters`。
+#### 2. 疾风架势 `ARTORIA-GALE_STANCE_CARD`
 
-### 二、修复方案及实际修改
+- 技能牌 `CardType.Skill`、罕见 `CardRarity.Uncommon`（任务未指定稀有度；与同模组「反击架势」及原版同类「余像」同为 Uncommon）、目标自己、不消耗、费用 1（+ / ++ 仍 1）。
+- 每张后续牌获得格挡：基础 **2**；`+` **3**；`++` **3**（任务只指定强化后 3 点；`++` 保持 3，未擅自加其它效果）。
+- `GaleStancePower`（`PowerType.Buff`、`PowerStackType.Counter`）参考原版 `AfterimagePower`（余像）写法：
+  - `BeforeCardPlayed(CardPlay)`：仅 `cardPlay.Card.Owner.Creature == Owner`（本玩家实际打出的牌）→ `_pendingAmounts[cardPlay.Card] = Amount`（记录这张牌开始打出时的层数；索引器写入，重放同一张牌也不抛异常）。
+  - `AfterCardPlayed`：仅本玩家的牌 → `_pendingAmounts.Remove(cardPlay.Card, out int value)` 成功且 `value > 0` → `CreatureCmd.GainBlock(Owner, value, ValueProp.Move, null, fast: true)`。
+  - **自身不触发自身效果**：疾风架势在自身 `OnPlay` 里才 `PowerCmd.Apply<GaleStancePower>`；它自己的 `BeforeCardPlayed` 执行时该 Power 还不存在，`_pendingAmounts` 里没有这张牌 → 不触发。只统计打出这张牌之后的其他牌。
+  - **只统计玩家出牌**：敌人行动/敌人攻击/遗物或能力的直接效果/其它非出牌行为都不会触发（不进 `BeforeCardPlayed`/`AfterCardPlayed`；且检查 `Owner.Player` 与牌的主人）。
+  - **本回合结束失效**：`AfterSideTurnEnd(choiceContext, side, participants)` 且 `side == CombatSide.Player` → `_pendingAmounts.Clear(); await PowerCmd.Remove(this)`。下一玩家回合/敌方回合不再有本 Power。
+  - **无触发次数上限**；**正常格挡机制**：`ValueProp.Move` → 原版 `DexterityPower`/`FrailPower` 等正常修正（已实测敏捷 +1 时 2 点变 3 点）；按原版规则在回合开始清空格挡。
+  - **多次打出叠加**：`Counter` 累加 Amount（与原版余像一致）；每张牌按它「开始打出时」记录的 Amount 结算，不追溯。第二张疾风架势是「第一张之后打出的其他牌」，会得到第一层给的格挡，然后自身层数叠加上去。
+- 卡面：title `疾风架势`；description `本回合中，每当你打出另一张牌，获得 {BlockPerPlay:diff()} 点格挡。`（基础 2，+ / ++ 3）；Power 描述 `本回合中，每当你打出另一张牌，获得 {Amount} 点格挡。`
 
-只改 5 个源码文件：`src/Trial/GrailTrialManager.cs`、`src/Trial/GrailTrialRewards.cs`、`src/Anim/NobleTheater.cs`、`src/Anim/ArtoriaAnim.cs`、`src/Testing/ArtoriaConsoleCmd.cs`（仅加 DebugOnly 探针/故障注入命令）；**未改游戏本体、BaseLib、卡牌/遗物/Power/Patches、文案与奖励配置**。
+#### 3. 王之恩赐 `ARTORIA-KINGS_GRACE_CARD`
 
-- **统一 UI 等待结果与生命周期解除**（GrailTrialManager）：
-  - 新增 `UiWaitOutcome { Completed, Unavailable, Interrupted }`、`TrialChoiceResult/CardPickResult/RelicPickResult`、`PendingBool/PendingCardPick/PendingRelicPick`；四个 UI 等待方法都返回明确结果。
-  - `TryPresentPopup` + `RunPopupCoreAsync`：创建抛异常/返回 null、`NModalContainer==null`、`Add` 后未真正挂载（`OpenModal != popup`）全部有 `Unavailable` 出口；`TestMode.IsOn` 仍保持弹窗 TCS 等待 `artoria trial ok/continue/claim/extra` 命令；`WaitForConfirmation` 的 `ContinueWith(ExecuteSynchronously)` 处理成功/异常/取消；节点 `TreeExiting` + 每帧 watchdog 解除等待；同 run 内 UI 创建失败或节点被销毁至多重试一次，仍失败降级 `Unavailable`；代际变化立即 `Interrupted`。
-  - 原版生命周期：`ReleasePopupNode` 先 `NModalContainer.ClearIfOpen(popup)`（原版 Clear 置空 OpenModal、移 hotkey 阻断、更新 ActiveScreenContext、隐藏 backstop、原版 QueueFree 子节点）再兜底 `QueueFree`；`ClearStaleModalIfNeeded` 处理外部直接销毁节点后失效的 OpenModal；`InterruptPendingUi` 先清弹窗/`NOverlayStack.Remove` 屏幕再置 `Interrupted`；`EnsureBound`/`DebugResetRuntimeForRecover` 递增 `_flowGeneration` + 统一解除 + 重置 running 标志。
-  - `PickCardAsync` 重写：`UseTestSelectors` 保留 `ICardSelector`+`pick` 等待；正常模式真实原版选牌屏成功/取消/异常/创建失败全部有出口；`TryPick` 支持反射原版 `SelectHolder` 驱动真实选牌/选遗物屏（走原版 `NOverlayStack.Remove` + `AfterOverlayClosed → QueueFreeSafely`），fallback 先完成等待再按原版 Overlay 生命周期关屏。
-  - `PickRelicAsync`：`TestMode.IsOn` 等待 `pick`；正常模式 `ShowScreen` null/异常→重试一次→`Unavailable`（遗物记录 `skipped`，不发放、不挂起）；`RelicsSelected()` 成功/取消/异常全部处理，节点销毁同代重试一次；watchdog + 节点 TCS 取消互兜底。
-  - 强化/删牌/稀有卡选择（`SelectCardForUpgrade/Removal` 等）改为 `CardPickResult`，取消/节点销毁同代重试一次后 `Unavailable` 跳过该项，代际变化 `Interrupted`；上层 `Interrupted` 直接 return 不写记录，`Unavailable` 记 `skipped` 写明原因。
-- **业务回退（不随意发奖、不重复执行）**：
-  - `ShowNoticeAsync` 失败→跳过提示继续流程；
-  - `AskContinueOrClaimAsync` 正常模式 UI 不可用→`DECISION-FALLBACK end-retain-rewards`：按“结束试炼，保留本轮已得奖励”处理（不进入下一轮、不重新发奖、不宣称全通）；
-  - `AskHealOrUpgradeAsync` 不可用→`choice` 记录 `skipped`（不回血、不强化、不生成后续强化/删牌记录）；
-  - 遗物/卡牌选择 UI 不可用→对应记录 `skipped`（“界面不可用，未获得…”）；
-  - 代际变化（读档/场景切换/recover）→旧流程所有 await 醒来即退出，不写新代记录；由 `TryResumeAfterLoadAsync` 新驱动恢复；
-  - `RunRewardFlowAsync` 异常/guard 超限→`AbortRewardFlowAfterErrorAsync`：`pending/granting` 标 `skipped`（注明“未发放/未确认（避免重复发放）”），**不重放 granting**、`granted` 保留、`Active=false`、清进度/记录、不增加 `ClaimedActs`、不宣称全通、不扣血→提示（UI 不可用则跳过）→多级 `ReturnToMapAsync`（`ProceedFromTerminalRewardsScreenAsync` → 清本模组残留弹窗/失效模态→`Proceed()` → `EnterRoom(new MapRoom())`）；
-  - `OnRoundWonAsync` 的 no-player/非活跃/异常全部有 `ReturnToMapAsync`/安全收尾出口；
-  - `_recordWriteGeneration` 守卫 + `ReplaceRewardRecord` 忽略旧代写回；`EnsureRoundRewardsAsync`/`GrantGold/Potion/Heal` 代际核对；`RevokeRecordAsync(player,item,gen)`/`RevokeAllRewardsAsync(player,gen)` 以调用方代际写保护；
-  - `DriveFailureAsync` catch 在同代调 `ReturnToMapAsync()`（`failphase` 仍 `processing` 留给读档续做，但界面可操作）；`ShowFailureNoticeAsync` UI 不可用也标 `done`（防篝火永久禁用），`Interrupted` 保持 `notice` 给下次恢复重显。
-- **宝具舞台加固**：
-  - `NobleTheater`：`ActiveCount` 静态计数、`IsAlive`、`volatile _disposed`；`Dispose` 立即 `Visible=false`+`RemoveChild` 脱离 Root 再 `QueueFree`；`Render` 发现不在树即自 Dispose。
-  - `PlayNobleAtlasAsync`：新增停滞 3s / 非暂停活跃墙钟 90s / 含暂停总墙钟 600s 三重退出条件；`NobleStillValid` 校验节点有效在树 + 当前房间仍是同一 `CombatRoom.CombatState`；`CanSettleNoble` 仅在同一场仍在进行的战斗内允许 `onHit`（场景切换/战斗结束后不补结算）；`hitDone` 保证 `onHit` 恰好一次；finally 无论异常/超时/中断都 `Dispose` 舞台、恢复原立绘可见性（`sabreWasVisible` 记录、Trace `NOBLE-RESTORE sabreVisible=`）、`UnregisterNoble`、清 `PlayingNoble`/`BackToIdle`。
-  - 旧库 `PlayNobleAsync` finally 的 onHit 加 try/catch + `CanSettleNoble`；`RegisterNoble` 跨战斗重置陈旧计数；`ShouldProtectCombat` 加 `CombatManager.IsInProgress`；`ExcaliburCard.OnPlay` 未改（伤害/辉光/生成新牌仍只在 onHit 一次）。
-- **调试命令（DebugOnly）**：`artoria trial uistate`（`ARTORIA_UI`：模态/Overlay/地图/挂起/代际/`nobleActive`/`nobleTheaters`/`saberVisible`）、`uifault <none|popup-create|popup-add-reject|relic-create|card-create>`、`uikill-popup [direct]`、`uikill-overlay`；`artoria trial pick` 支持真实选牌/选遗物屏。
+- 技能牌 `CardType.Skill`、稀有 `CardRarity.Rare`、目标自己；`CanonicalKeywords => { CardKeyword.Exhaust }`（带消耗，卡面自动追加 `[gold]消耗[/gold]`）。
+- 费用：**2** 费；`+` **1** 费（`EnergyCost.UpgradeBy(-1)`）；`++` **1** 费（任务只指定强化后降为 1；++ 保持 1 费与消耗，未新增其它效果）。
+- `OnPlay`（同步，**参考并照原版「神化」`Apotheosis` 的写法**）：
+  `foreach (CardModel allCard in Owner.PlayerCombatState.AllCards) { if (allCard != this && allCard.IsUpgradable) CardCmd.Upgrade(allCard); }`
+  - 覆盖当时战斗内的五个牌堆：手牌、抽牌堆、弃牌堆、消耗堆、出牌堆（`AllCards`）；包含已在消耗堆里的牌；排除正在打出的自己（`allCard != this`）。
+  - **只强化打出时已经存在的牌**：一次性遍历，没有持续监听；之后新加入手牌或由其它牌生成的新牌保持 0 级（已实测：风王铁槌打出后生成的第二张风王结界为 `lvl=0`，而之前已存在的第一张为 `lvl=1`）。
+  - **已有强化遵循原版**：`CardCmd.Upgrade` 内部再次检查 `IsUpgradable`：原版牌（`MaxUpgradeLevel=1`）已 `+` 的自动跳过；模组牌（`MaxUpgradeLevel=2`）`+` → `++`；满级跳过，不会超限（已实测连打两张王之恩赐：原版 `STRIKE/BASH` 保持 `lvl=1`，模组 `风王铁槌/风王结界/王之恩赐` 正常 `+1` 级）。
+  - **仅本场战斗有效**：升级的是 `PlayerCombatState` 的战斗牌副本，不写 `Player.Deck`/`RunState` 永久牌组；`PlayerCombatState.AfterCombatEnd` 清空战斗牌堆后，下一场战斗从 Run 牌组重新克隆出 0 级牌（已实测：战斗内 `artoria state` 的 `deck=[…]` 全程 `lvl=0`；结束后 `fight SLIMES_WEAK` 新战斗手牌/抽牌堆全部 `lvl=0`）。
+  - **费用叠加**：升级可能改基础费用（如原版 `Apotheosis` 2→1、`BODY_SLAM` 1→0；模组风王铁槌 ++ 才 1→0），再由星之加护全局 -1、最后原版钳 0；X 费牌升级后仍 `CostsX` 不被减费（均已实测，见测试结果）。
+- 卡面：title `王之恩赐`；description `强化当前战斗中所有已存在的卡牌，持续至本场战斗结束。`；`+`/`++` 标题自动为 `王之恩赐+` / `王之恩赐++`，都保持消耗。
 
-### 三、编译结果
+### 三、存在的无法覆盖 / 未覆盖特殊情况
 
-- 命令：`dotnet build src\Artoria.csproj -c Release -v q -nologo`（DOTNET_ROOT/DOTNET_CLI_HOME/NUGET_PACKAGES/TEMP/APPDATA 按交接文档指向 `D:\AI\work\tools\...`）
+1. **强化档位**：模组所有卡可强化两次，任务只给了部分档位。本轮取舍：星之加护 `+` 2 费 / `++` 1 费；疾风架势 `++` 保持 3 点格挡；王之恩赐 `++` 保持 1 费与消耗。没有自造其它 `++` 效果；若需要不同 `++` 设计需另行指定。
+2. **原版「一张牌只能有一个 Affliction」**：若打出的牌已有其它 Affliction（非 Bound，如原版缠身/污染等），`CardCmd.Afflict<Bound>` 不生效 → 该牌不获得魂缚、保持原版结算位置（不被改为消耗堆）→ 不会被星之加护回收。这是原版限制，没有引入第二套标记去绕过（避免破坏原版 Affliction 互斥规则）。
+3. **能力牌与复制牌不回收**：原版 `GetResultLocationForCardPlay` 对 `CardType.Power`、`IsDupe` 返回 `PileType.None`（打出后移出战斗、不进任何牌堆）。它们不在消耗堆，回收只扫消耗堆 → 不回收；星之加护/风王结界等能力牌与双发复制牌保持原版规则。第二张星之加护同样不被回收，也不会叠加。
+4. **其它改变结算位置的效果**：如 `FeralPower` 把牌送回手牌时，本 Power 只在 `location.pileType == PileType.Discard` 时才改成消耗堆；其它位置保持（这类牌不回消耗堆、不回收；仍按效果获得 Bound 留在它原本去的牌堆）。
+5. **原版魂缚锁链（`ChainsOfBindingPower`）在场**：玩家回合结束原版清除所有 Bound → 下回合回收靠辅助标记 `_boundCards` 完成（`nc_chains` 实测）。回收后正常抽牌时，原版锁链会按它自己的规则给抽到的前 Amount 张牌重新施加 Bound 并限制每回合只能打出 1 张带 Bound 的牌——这是原版玩法，本轮未改。若希望星之加护压制/抵消魂缚锁链，需要另行明确。
+6. **叠加语义**：星之加护不叠加（`Single`，重复打出第二张不生效、不叠减费）；疾风架势多次打出叠加每张格挡值（`Counter`，同原版余像）；王之恩赐重复打出会让仍可升级的牌再升一级（原版牌满级跳过）。任务未明确这些叠加规则，本轮采用与模组/原版最一致的做法，已在 CHANGELOG 3.18.6 写明。
+7. **未实现其它高速多动流组件**：辉光转化、辉光引导等其它牌按任务不实现；未触碰反击阶段/反击队列/反击伤害/既有卡牌数值/圣杯试炼；多人联机未支持/未测试。
+8. **卡图/图标占位**：没有新画卡图/Power 图标，沿用原版铁甲战士占位（见第一节）；卡面中文描述由 `Localization` 注入。
+
+### 四、构建结果
+
+- 命令：`D:\AI\work\tools\dotnet-sdk9\dotnet.exe build "D:\AI\work\Artoria mod\Artoria\src\Artoria.csproj" -c Release -v q -nologo`（DOTNET_CLI_HOME / NUGET_PACKAGES / TEMP / TMP / APPDATA / DOTNET_ROOT 按交接文档指向 `D:\AI\work\tools\...`）。
 - 结果：**0 错误**，仅既有 `MSB3539` 警告（1 个警告）。
-- 产物：`Artoria.dll` **418,816 字节**，SHA-256 `AC519D01E25B7FB9DF6050CB682CFF1CF3B8EC1E3327DD23DBCB10B17658CF86`。
-- 部署范围：仅隔离测试实例 `D:\AI\work\ArtoriaTests\isolated\game\mods\Artoria`（测试脚本自动同步）；**未动** `ArtoriaStandalone` 与真实游戏 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria`，未碰真实 settings/存档。
+- 产物：`Artoria.dll` **428,544 字节**，SHA-256 `C63AE4652C884B9BA0EA0F5288CD8A94BEA65AA124D933E26D91F41145D369DA`。
+- 部署：仅隔离测试实例 `D:\AI\work\ArtoriaTests\isolated\game\mods\Artoria`（`run-artoria-scenario.ps1` 自动同步）；**未动** `ArtoriaStandalone` 与真实游戏 `D:\App\Steam\steamapps\common\Slay the Spire 2\mods\Artoria`，未碰真实 settings/存档。
 
-### 四、原有回归测试结果
+### 五、测试结果（三张新卡，headless ScenarioRunner 真实引擎内）
 
-- **24/24 个 `r7_*` 场景全部 PASS**（`Scenario completed successfully`、`ERROR/Exception lines: 0`）：`r7_smoke`、`r7_save_probe`、`r7_save_load`、`r7_heal_r1`、`r7_end_r1`、`r7_end_r3`、`r7_lines`、`r7_avalon_noenergy_fail`、`r7_avalon_priority`、`r7_fail_r1_streak`、`r7_fail_r2`、`r7_fail_r3`、`r7_fail_r4`、`r7_fail_r6`、`r7_rollback_multi`、`r7_samecard_fail`、`r7_gold_spend_fail`、`r7_relic_existing_fail`、`r7_streak_roundtrip`、`r7_recover_cardpick`、`r7_recover_decision`、`r7_recover_rollback`、`r7_recover_partial`、`r7_full6`。
-- `r7_verify.ps1`：**`R7_VERIFY_RESULT pass=324 fail=0`**（报告 `r7_verify_report_rerun.txt`；旧基线 `r7_verify_report.txt` 的 307/0 保留）。
-- 关键观察：`r7_recover_cardpick` 恢复后 `pending=cardpick` 重现（计数 3 ≥ 2）、旧任务被 `UI-INTERRUPT` 解除、旧流程不再把新代记录误标 skipped，新流程完成选牌后 gold=116 / deck=11 无重复；`r7_recover_decision` 恢复后重新弹出决策并继续到第 2 轮；`r7_recover_rollback/partial` 回滚续做完成；`r7_full6` 仍六轮全通（gold=536、deck=17、relics 含 `FAR_AVALON_RELIC`）。
-- **`r7_verify.ps1` 的 4 条既有断言已语义化**（测试脚本自身对随机台词/上一轮隔离用户名的硬编码，不是产品行为回归）：首轮校验 4 FAIL 分别为 `r7_fail_r1_streak` 把第二次失败台词写死为一句（实际抽到同属 fail_streak 池的另一句），以及 `r7_lines` 三处写死 `Test Host` 与固定抽取顺序（本轮隔离环境用户名解析为 `1`，日志实际正确替换为「我打1，真的假的？」「很抱歉没让1大人使用全力」「连一刻都没有为1的死感到悲伤…」，无 `{user}` 残留）。已改为“台词属于对应池 / `resolved == raw.Replace('{user}', 实际 user)` 且含 `{user}` 样本”的语义断言，其余断言一条未改；修正后 `324 PASS / 0 FAIL`（断言总数比基线 307 多 17，因本轮 24 场景 `.godot.log` 全部归档并参与逐行断言）。
-- 完整 24 场景表、耗时与证据见 [CHANGELOG.md `## 6.18.2`](CHANGELOG.md)。
+新增 9 个场景（`D:\AI\work\ArtoriaTests\nc_*.txt`），全部 `Scenario completed successfully` + `ERROR/Exception lines: 0`（`nc_run_summary.txt`，`NC_RUN_START 2027-01-02 04:52:32` → `NC_RUN_END 2027-01-02 04:58:25`）；自动断言脚本 `nc_verify.ps1`：**`NC_VERIFY_RESULT pass=179 fail=0`**（`nc_verify_report.txt`）。每个场景保留 `nc_*.log` 与 `nc_*.godot.log`。
 
+- **星之加护**（`nc_star_blessing` 55s、`nc_chains` 29s、`nc_combo` 32s、`nc_smoke` 35s）：
+  - 费用：打出基础星之加护（3 费）后，手牌 STRIKE 1→0、BASH 2→1、DEFEND 1→0（`base` 仍 1/2/1）；抽牌堆/弃牌堆的牌同样减费；星之加护 `+` 基础 2 费（折扣后 cost 1）、`++` 基础 1 费（折扣后 cost 0）；`WHIRLWIND`（X 费）`costsX=True` 保持不变；`MANA_BURST`（0 费）保持 0；`APOTHEOSIS`（2 费）→1；`BODY_SLAM`（1 费）→0；全程无负费用。Run 牌组 `deck` 全程 `lvl=0`、原始费用。
+  - 魂缚与消耗：星之加护之前打出的 STRIKE 留在弃牌堆 `aff=-`；之后打出的 STRIKE（普攻）、DEFEND（技能）、MANA_BURST（0 费）、STRIKE_AIR（自带 Exhaust）全部进入消耗堆且 `aff=BOUND:1`，`marked=4`；未打出的手牌/抽牌堆/弃牌堆/生成的风王结界（`lvl=0`）全部 `aff=-`。
+  - 回收：回合结束→下一回合（`wait turn-started`）`exhaust=[]`、`marked=0`、`aff` 全部清除、`energy=3`、block=0；回收后的手牌前 4 张顺序正是消耗堆进入顺序 `STRIKE_IRONCLAD → DEFEND_IRONCLAD → MANA_BURST_CARD → STRIKE_AIR_CARD`（都在抽牌堆顶、被正常抽 5 全部抽到），第 5 张是旧抽牌堆顶 `DEFEND`；回收后 STRIKE_AIR 仍带 `kw={Exhaust}`、基础费用仍 1（折扣仍生效 cost 0）；旧弃牌堆的 STRIKE 留在原地（未被回收）；第二回合再打 STRIKE 再次得 Bound 进消耗堆、再下一回合再次回收；星之加护 Power 跨回合持续生效。
+  - 原版魂缚锁链在场（`nc_chains`）：`CHAINS_OF_BINDING_POWER:1` 时，回合结束原版清掉 Bound，但下回合 `exhaust` 仍清空（牌已被辅助标记回收回手牌顶）、`marked=0`；回收后抽到的第一张被原版锁链重新施加 `aff=BOUND:1`（原版玩法保留）。
+- **疾风架势**（`nc_gale_base` 35s、`nc_gale_upgraded` 35s、`nc_gale_pp` 34s、`nc_gale_overlap` 41s）：
+  - 基础：卡面 2 点；打出后 `ARTORIA-GALE_STANCE_POWER:2`，block=0（自身不触发）；打 STRIKE → block 2；打 DEFEND（5 格挡）→ 9（+2 架势 +5）；打 BASH → 11；敌人攻击 1 点 → block 10（只扣 1，不触发）；回合结束→下回合 `powers=[]`、block 0。
+  - 强化：`+` 卡面 3 点 → Power:3，block 0→3→6→14（+5 DEFEND）→ 回合结束清除；`++` 仍 3 点，block 0→3→6→清除。
+  - 叠加与敏捷：一回合两张基础 → Power 2→4，第二张打出后 block 2（第一层给的），再打 STRIKE block 6（+4）；回合结束清除。下回合风王结界给 `DEXTERITY_POWER:1` + 6 格挡后，疾风架势自身不触发（block 仍 6），再打 STRIKE → block 9（2+1 敏捷=3，证明 `ValueProp.Move` 正常吃格挡修正）。
+- **王之恩赐**（`nc_kings_grace` 58s、`nc_combo` 32s）：
+  - 打出前布局：手牌 2 张、抽牌堆 6 张（含生成的风王结界 `lvl=0`）、弃牌堆 3 张、消耗堆 1 张（风王铁槌 `lvl=0`）；王之恩赐卡面 `lvl=0 rarity=Rare kw={Exhaust} cost=2/base=2`。
+  - 打出（2 费 19→17）后：手牌/抽牌堆/弃牌堆/消耗堆里当时存在的牌**全部 `lvl=1`**（含消耗堆里的风王铁槌、之前生成的风王结界）；王之恩赐自身 `lvl=0`（排除自身）、进消耗堆带 `kw={Exhaust}`；Run `deck` 全程 `lvl=0`。
+  - 后续新牌：王之恩赐之后新加的 `STRIKE_AIR_CARD` 为 `lvl=0`；它打出后生成的新风王结界 `lvl=0`，而旧的（王之恩赐前已存在）仍是 `lvl=1`。
+  - 重复强化：第二张王之恩赐打出后，原版 `STRIKE/BASH` 保持 `lvl=1`（满级跳过），模组 `STRIKE_AIR` `lvl=1→2`（++ 后 `cost=0`）、旧风王结界 `1→2`、新风王结界 `0→1`、之前消耗堆里的王之恩赐 `0→1`；无异常。
+  - 强化档：王之恩赐 `+` = `lvl=1 base=1 cost=1 kw={Exhaust}`；`++` = `lvl=2 base=1 cost=1 kw={Exhaust}`。
+  - 战斗结束恢复：杀光敌人后战斗内五堆清空；`fight SLIMES_WEAK` 新战斗手牌 5 张与抽牌堆全部 `lvl=0`、`powers=[]`。
+  - 与星之加护叠加（`nc_combo`）：星之加护生效后 `WHIRLWIND costsX=True cost=0/base=0`、`MANA_BURST 0`、`APOTHEOSIS 2→1`、`BODY_SLAM 1→0`、`STRIKE 1→0`、`BASH 2→1`；打出王之恩赐（2→1 费 20→19）后：STRIKE `lvl=1 cost=0/base=1`、BASH `lvl=1 cost=1/base=2`、WHIRLWIND `lvl=1 costsX=True base=0`、APOTHEOSIS `lvl=1 cost=0/base=1`（升级 2→1 再 -1）、BODY_SLAM `lvl=1 cost=0/base=0`（升级 1→0 再 -1 → 0，不出现负数）、MANA_BURST `lvl=1 cost=0/base=0`；抽牌堆全部 `lvl=1`；王之恩赐自身 `lvl=0 cost=1/base=2 aff=BOUND:1`（排除自身、因星之加护得魂缚）；`+` 版王之恩赐 `lvl=1 base=1 cost=0`、`++` 版 `lvl=2 base=1 cost=0 kw={Exhaust}`；全程无 `cost=-数字`；Run `deck` 全 `lvl=0`。
 
-### 五、新增的真实窗口测试与结果
+详细逐状态数值表见 [CHANGELOG.md `## 6.19`](CHANGELOG.md)。
 
-- **8 个真实窗口场景（`-Windowed -Resolution 1600x900 -FastMode Fast`）+ 1 个 headless 故障场景：9/9 PASS**（`Scenario completed successfully`、`ERROR/Exception lines: 0`、无 GrailTrial 流程错误）：
-  - `r8_win_normal_battle`（35s）：普通（非试炼）战斗结束→原版奖励屏→`press ui_confirm`→地图；`mapOpen=1 mapVisible=1`、`modal=none`、`pending=none`、`nobleActive=0 nobleTheaters=0`；截图显示正常搜刮屏与地图。
-  - `r8_win_trial_r1`（46s）：真实篝火入口 `enterrest` → R1 开始提示→战斗→真实原版三选一选牌屏（`pick` 反射 `SelectHolder`）→二选一弹窗→决策弹窗→主动结束→地图；`pending=cardpick[...] … overlayTop=NChooseACardSelectionScreen`、`gold=116`、`deckCount=11`、`claimedActs=[OVERGROWTH]`、`mapOpen=1`；截图显示真实选牌屏与战斗界面。
-  - `r8_win_trial_fail`（34s）：致命伤害→失败回滚→失败提示弹窗→确认；`FAILED-BEGIN/FAILED-ROOM entered/FAILED-DONE`、`hp=77/77`、`gold=99`、`failPhase=[done]`、`room=MapRoom`、`pending=none`；截图显示失败提示（最大生命 -3、77/77）。
-  - `r8_win_ui_fault_popup`（35s）：正常模式弹窗创建失败（`uifault popup-create`）→开始提示跳过继续进战斗、真实选牌完成、二选一记录 `skipped`、决策 `DECISION-FALLBACK end-retain-rewards`（结束并保留已得）、结束提示失败仍回地图；godot 记录 gold/card 各 granted 1 次、choice unavailable 1 次、无 `REWARD-ABORT`；最终 `active=0 claimedActs=[OVERGROWTH] gold=116 deckCount=11 pending=none`。
-  - `r8_win_ui_popup_killed`（52s）：弹窗被直接 `QueueFree()`（OpenModal 短暂指向已释放节点）或 `NModalContainer.Clear()`（原版清理顺序）销毁 → `UI-INTERRUPT` 解除挂起、`LIFECYCLE-RETRY`×3（notice/extra/decision 各重建成功、`modal=NGenericPopup modalValid=1`）、无 `Screen invariant violated`、最终 `mapOpen=1 pending=none modal=none overlays=0`、gold=116/deck=11。
-  - `r8_win_noble_survive`（46s，`ARTORIA_ANIM_TRACE=1`）：Excalibur 舞台演出（敌人存活 22/40、33/51）→ `NOBLE-END completed=True`、`NOBLE-THEATER-DISPOSED`、`NOBLE-RESTORE sabreVisible=1`、`NOBLE-DAMAGE-NODE onHit` 各 1 次；`nobleActive=1 nobleTheaters=1 saberVisible=0` → `nobleActive=0 nobleTheaters=0 saberVisible=1`；截图显示立绘恢复、正常战斗界面。
-  - `r8_win_noble_kill`（55s，`ARTORIA_ANIM_TRACE=1`）：非试炼普通战斗里 Excalibur 击杀最后一个敌人→`onHit` 恰好 1 次→收招结束→原版奖励屏→`press ui_confirm`→地图；舞台计数归零，无 `NOBLE-SETTLE-SKIPPED`。
-  - `r8_win_trial_full6`（132s）：六轮全通窗口流程（真实篝火入口、真实弹窗 + 真实原版 `NChooseARelicSelection` 遗物三选一）；`FINAL-PASS`、`pending=relicpick[...] … overlayTop=NChooseARelicSelection`；最终 `active=0 claimedActs=[OVERGROWTH] gold=536 deckCount=17 pending=none failPhase=[]`、relics 含 `FAR_AVALON_RELIC`、`mapOpen=1 modal=none overlays=0`；截图显示真实「选择一件遗物」三选一。
-  - `r8_trial_relic_fault`（headless，126s）：R6 `uifault relic-create` → 重试一次仍失败 `RELIC-UI-UNAVAILABLE create-failed`×2 → `REWARD relic skipped id=c1-r6-relic-2 outcome=Unavailable`（未发放遗物）→ `FINAL-PASS`→地图；不挂起、无 `REWARD-FLOW-ERROR`。
-- `r8_verify.ps1`：**`R8_VERIFY_RESULT pass=114 fail=0`**（报告 `r8_verify_report.txt`）；归档 31 张真实窗口截图到 `r8_shots\`（人工抽查了 `r8_normal_rewards`、`r8_normal_map`、`r8_trial_r1_card_screen`、`r8_trial_r1_combat`、`r8_trial_r1_decision_popup`、`r8_full6_r6_relic_screen`、`r8_trial_fail_notice`、`r8_ui_fault_after_rewards`、`r8_noble_survive_after`：均为正常画面，无黑屏/空白/地图遮挡）。
-- 说明：这是真实窗口 + 原版 UI 节点 + 调试命令驱动（`enterrest/ok/continue/claim/extra/pick/uifault/uikill-popup/press ui_confirm`），不是 CUA 人工鼠标逐屏点按，也不等价于真实玩家完整通关一局；逐场景证据与边界见 [CHANGELOG.md `## 6.18.3`](CHANGELOG.md)。
+### 六、现有自动化测试（回归）结果
 
+本轮最终构建（428,544 字节 / `C63AE465…`）上复跑既有回归，全部通过（`run_r7_all.ps1` 与 `run_r8_all.ps1` 原脚本未改）：
+- **r7 headless 回归 24/24 场景 PASS**（`Scenario completed successfully` + `ERROR/Exception lines: 0`；`r7_rerun_summary.txt`：`R7_RERUN_START 2027-01-02 04:59:30` → 结束；场景：`r7_smoke`、`r7_save_probe`、`r7_save_load`、`r7_heal_r1`、`r7_end_r1`、`r7_end_r3`、`r7_lines`、`r7_avalon_noenergy_fail`、`r7_avalon_priority`、`r7_fail_r1_streak`、`r7_fail_r2`、`r7_fail_r3`、`r7_fail_r4`、`r7_fail_r6`、`r7_rollback_multi`、`r7_samecard_fail`、`r7_gold_spend_fail`、`r7_relic_existing_fail`、`r7_streak_roundtrip`、`r7_recover_cardpick`、`r7_recover_decision`、`r7_recover_rollback`、`r7_recover_partial`、`r7_full6`）；`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_verify_report_rerun.txt`）。
+- **r8 真实窗口回归 9/9 场景 PASS**（8 个 `-Windowed -Resolution 1600x900 -FastMode Fast` 场景 + headless `r8_trial_relic_fault`；`r8_run_summary.txt`：`R8_RUN_START 2027-01-02 05:21:48`）；`r8_verify.ps1` → **`R8_VERIFY_RESULT pass=114 fail=0`**（`r8_verify_report.txt`；31 张窗口截图归档 `r8_shots\`）。
+- 说明：r7/r8 是上一轮（黑屏专项修复）的回归基线，本轮未改其场景/断言脚本；本轮对 `ArtoriaConsoleCmd.cs` 只做 DebugOnly 输出追加字段（不删旧字段），并新增卡牌/Power，回归证明未破坏既有机制与既有测试。**新卡本身没有窗口/真实 UI 截图测试**（仅 headless 场景 + `artoria state` 日志断言，见第七节人工验收）。
 
-### 六、已证实 / 仍需真实游戏人工验证
+### 七、仍需人工实机验收的内容
 
-**已由本轮代码审查 + 编译 + 自动/窗口测试证实：**
-- `NGenericPopup` 正常模式创建失败/null、`NModalContainer` 不可用、`Add` 被静默拒绝：`ShowNoticeAsync` 跳过并继续；`AskContinueOrClaimAsync` 回退“结束试炼并保留已得奖励”；`AskHealOrUpgradeAsync` 把 choice 记录标 skipped；流程回地图不挂起、不重复发奖（`r8_win_ui_fault_popup`）。
-- `PickRelicAsync` 正常模式 `ShowScreen` 失败：重试一次后 `Unavailable` → 遗物记录 skipped，不挂起、不发放；R6 仍走到全通提示→地图（`r8_trial_relic_fault`）。
-- 弹窗被直接 `QueueFree()`（OpenModal 短暂指向失效节点）或 `NModalContainer.Clear()` 外部销毁：挂起 TCS 解除、同代重建成功（notice/extra/decision 各一次）、无 `Screen invariant violated`、无残留模态（`r8_win_ui_popup_killed`）。
-- 读档/recover：旧挂起 UI 任务被统一解除（不再永久泄漏），旧代奖励/回滚流程退出且不写新代记录；新代恢复重现选牌/决策并完成，无重复发奖（`r7_recover_cardpick/decision/partial/rollback`，`pending=cardpick` 重现、`UI-INTERRUPT` 记录、gold=116/deck=11）。
-- 奖励流程异常/超限安全收尾（`pending/granting`→skipped 不重放、`granted` 保留、结束本次挑战不冒领全通/不扣血）、`ReturnToMapAsync` 多级兜底：**代码审查 + 正常路径回归**；发放 API 异常本身未在真实战斗内直接注入。
-- 失败回滚→`MapRoom`→失败提示→确认：`hp=77/77 gold=99 failPhase=[done]`（`r8_win_trial_fail`）；UI 不可用分支为代码审查。
-- Excalibur 舞台可靠销毁（`nobleTheaters=0`）、Saber 原立绘恢复可见（`saberVisible=1`）、`_nobleActive=0`（`r8_win_noble_survive`）；击杀最后敌人→战斗正常结束→原版奖励屏→地图，`onHit` 恰好 1 次（`r8_win_noble_kill`）；旧库回退路径 finally 的异常泄漏修复为代码审查（窗口测试用新 Atlas）。
-- 六轮试炼全通窗口流程（真实弹窗 + 真实遗物三选一）最终 `active=0 claimedActs=[OVERGROWTH] gold=536 deckCount=17 FAR_AVALON_RELIC`、`mapOpen=1`（`r8_win_trial_full6`）。
-- 非圣杯试炼的普通战斗结束→奖励屏→地图（`r8_win_normal_battle`）与普通战斗中 Excalibur 击杀最后敌人→奖励屏→地图（`r8_win_noble_kill`）均正常；宝具舞台/保护计数是跨试炼风险点，已兜底。
-- 原有 24 个 r7 场景全部 PASS，`r7_verify` 324 PASS / 0 FAIL（4 条随机/用户名硬编码断言已语义化，其余未改）。
+自动测试是 headless ScenarioRunner 真实引擎内的加卡/升级/出牌/真实回合流转与 `artoria state` 日志断言（固定铁甲战士开局 + 直接加卡，不等价于以阿尔托莉雅开新档真实游玩）。仍需真实游戏里人工确认：
+1. **UI 与操作**：阿尔托莉雅真实牌组/奖励/商店中三张新卡的卡面（名称、费用、描述换行、`+`/`++` 预览绿色数值）；打牌动画（星之加护/王之恩赐 `spell02`、疾风架势 `spell`）与真实鼠标点击/拖拽。
+2. **魂缚显示**：打出的牌在消耗堆中卡面是否按原版显示「魂缚」标签/叠层（`Bound` 的 `extraCardText`）；下回合回收后魂缚消失、牌出现在抽牌堆顶/被优先抽到；消耗堆整理界面与实际抽牌顺序的观感。
+3. **王之恩赐视觉**：打出后战斗内不同牌堆（手牌/抽牌堆/弃牌堆/消耗堆）的卡牌等级/数值/描述是否即时刷新；新生成的牌未强化在 UI 上可辨；战斗前后 Run 牌组界面无永久变化。
+4. **原版魂缚锁链真实交互**：真实 Queen 等敌人施加魂缚锁链时，星之加护的回收与辅助标记表现、每回合 1 张限制是否按原版出现。
+5. **叠加/费用**：X 费牌在星之加护下的真实费用显示（应仍为 X）、0 费牌不变负、与其它遗物/能力（如 Corruption 类）叠加的 UI 显示。
+6. **其它**：多人联机（未支持）；与全部已装模组共存；真实窗口截图（本轮没有任何窗口截图）。
 
-**仍需真实游戏人工验证（自动测试不能替代）：**
-1. 真实游戏（非 ScenarioRunner）用阿尔托莉雅完整走一轮六轮试炼：真实鼠标/手柄点击弹窗按钮、原版选牌/遗物/强化/删牌屏、第 4 轮单遗物与第 6 轮遗物三选一。
-2. 真实游玩中事件选项触发战斗 → 使用 Excalibur（含命中前切场景/退出到主菜单/快速结束）→ 返回事件/地图无黑屏；普通战斗结束→原版奖励屏真实点击。
-3. 真实意外 UI 生命周期：切场景/读档/退出到主菜单恰逢弹窗或选牌/遗物屏显示、模态被其他模组弹窗占用（`NModalContainer.Add` 拒绝）时的实际表现与回退。
-4. 真实发放 API/序列化异常的触发（正常游戏无法注入）：`AbortRewardFlowAfterErrorAsync`/`ReturnToMapAsync` 兜底与不重复发奖目前由代码审查 + 正常路径证明，需开发构建/断点环境注入验证。
-5. 真实设备上 `Engine.TimeScale`/暂停异常或长时间暂停时宝具舞台强制收尾（3s 停滞/90s 活跃/600s 墙钟为保守阈值，需确认无误杀/无残留）；旧库回退（新 Atlas 缺失）路径的 onHit 异常/中断行为。
-6. 真实玩家 Steam 名的 `{user}` 与真实存档退出重进“继续”的 `NGame.LoadRun` 端到端恢复；其他已装模组共存下的场景切换/模态交互。
+### 八、交付物与复现
 
-**已知边界：** 原版 `NCombatUi.ShowRewards` 自身异常仍由 `TaskHelper.RunSafely` 记录并停在结束界面（本模组不接管普通战斗；若仍有非试炼黑屏先查 `NOBLE-*`/`TaskHelper` 日志与 `artoria trial uistate`）；发放 API 在“资源已变更但记录未写回”的极窄窗口抛异常时，本轮策略是 `granting`→skipped 不重放，极少数已实际发放但未记 granted 的奖励会保守留在玩家身上（不补发、不撤销）；决策 UI 不可用回退为“结束并保留已得奖励”；完整清单见 [CHANGELOG.md `## 6.18.4`](CHANGELOG.md)。
-
-
-### 七、交付物与复现
-
-- 源码修改：`src/Trial/GrailTrialManager.cs`、`src/Trial/GrailTrialRewards.cs`、`src/Anim/NobleTheater.cs`、`src/Anim/ArtoriaAnim.cs`、`src/Testing/ArtoriaConsoleCmd.cs`；重建 `Artoria.dll`。
-- 文档：本 README（任务汇报）、`CHANGELOG.md`（更新日志；新增 `## 3.17` 与 `## 6.18`）。
-- 测试资产（仓库外 `D:\AI\work\ArtoriaTests`）：`r8_win_*.txt`（窗口场景）、`r8_trial_relic_fault.txt`（headless 遗物 UI 失败）、`run_r8_all.ps1`、`r8_verify.ps1`、`r8_shots\`（真实窗口截图）、`r8_verify_report.txt`、`r8_run_summary.txt`、各场景 `.log`/`.godot.log`；原有 `r7_*.txt`/`r7_verify.ps1` 回归资产保留，`r7_verify_report_rerun.txt`/`r7_rerun_summary.txt` 为本轮重跑记录，`baseline_51d6ea6\` 为上一版（51d6ea6）基线归档。
-- 复现命令：
-  - 原回归：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\ArtoriaTests\run_r7_all.ps1`
-  - 新窗口测试：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\ArtoriaTests\run_r8_all.ps1`（窗口场景 `-Windowed -FastMode Fast -Resolution 1600x900`；`r8_trial_relic_fault` 为 headless）。
+- 源码：新增 `src/Cards/StarBlessingCard.cs`、`src/Powers/StarBlessingPower.cs`、`src/Cards/GaleStanceCard.cs`、`src/Powers/GaleStancePower.cs`、`src/Cards/KingsGraceCard.cs`；修改 `src/Testing/ArtoriaConsoleCmd.cs`（DebugOnly）；重新构建 `Artoria.dll`。
+- 文档：本 README（任务汇报）；`CHANGELOG.md` 追加 `## 3.18`（实现）与 `## 6.19`（测试记录）；`D:\AI\work\交接文档.md` 追加本轮（第九轮）记录。
+- 测试资产（仓库外 `D:\AI\work\ArtoriaTests`）：`nc_smoke.txt`、`nc_star_blessing.txt`、`nc_kings_grace.txt`、`nc_gale_base.txt`、`nc_gale_upgraded.txt`、`nc_gale_pp.txt`、`nc_gale_overlap.txt`、`nc_combo.txt`、`nc_chains.txt`；各 `nc_*.log` / `nc_*.godot.log`；`nc_verify.ps1`（UTF-8 BOM）、`nc_verify_report.txt`（179 PASS / 0 FAIL）、`nc_run_summary.txt`（9/9 PASS）。
+- 复现：
+  - 构建：`D:\AI\work\tools\dotnet-sdk9\dotnet.exe build "D:\AI\work\Artoria mod\Artoria\src\Artoria.csproj" -c Release -v q -nologo`（环境变量按交接文档 2.4 节）。
+  - 单场景：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\tools\run-artoria-scenario.ps1 -Name nc_star_blessing -TimeoutSec 300`（其余 `nc_*` 同理）。
+  - 新卡断言：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\ArtoriaTests\nc_verify.ps1`（输出 `NC_VERIFY_RESULT pass=179 fail=0`）。
+  - 现有回归：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\ArtoriaTests\run_r7_all.ps1`；`powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\work\ArtoriaTests\run_r8_all.ps1`。
 
 ---
 
@@ -144,7 +147,8 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.17` / `## 6.18` — 2027-01-02 黑屏专项修复（本轮）
+- `## 3.18` / `## 6.19` — 2027-01-02 高速多动流三张核心卡牌：星之加护 / 疾风架势 / 王之恩赐（本轮）
+- `## 3.17` / `## 6.18` — 2027-01-02 黑屏专项修复（UI 异步等待 / 奖励与失败兜底 / 宝具舞台生命周期）
 - `## 3.16` / `## 6.17` — 2027-01-01 圣杯试炼改版第二阶段（即时奖励 / 独立奖励记录与失败回滚 / 完整台词 / 读档恢复）
 - `## 3.15` / `## 6.16` — 2027-01-01 圣杯试炼改版第一阶段（篝火外观 / 六轮遭遇 / 基础+额外奖励）
 - `## 3.14` / `## 6.15` — 2027-01-01 圣杯试炼初版（历史）

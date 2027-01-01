@@ -27,6 +27,7 @@ using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Random;
@@ -54,7 +55,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uifault <none|popup-create|popup-add-reject|relic-create|card-create>|uikill-popup [direct]|uikill-overlay]";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | chains [apply <n>|clear|state] | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uifault <none|popup-create|popup-add-reject|relic-create|card-create>|uikill-popup [direct]|uikill-overlay]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -76,6 +77,30 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             {
                 case "state":
                     return new CmdResult(true, StateLine(me));
+
+                case "chains":
+                {
+                    // 测试用（DebugOnly）：模拟原版「魂缚锁链」ChainsOfBindingPower 施加到玩家身上
+                    //（原版 Queen 等怪物用 PowerCmd.Apply<ChainsOfBindingPower>(ctx, targets, amount, Creature, null) 给玩家施加）。
+                    // 用于验证：原版锁链会在玩家回合结束时清除所有 Bound 时，星之加护仍能凭辅助标记在下一回合回收。
+                    string mode = args.Length > 1 ? args[1].ToLowerInvariant() : "state";
+                    if (mode == "apply")
+                    {
+                        decimal amount = 1m;
+                        if (args.Length > 2 && decimal.TryParse(args[2], out decimal parsed) && parsed >= 1m)
+                        {
+                            amount = parsed;
+                        }
+                        Task applyTask = PowerCmd.Apply<ChainsOfBindingPower>(new BlockingPlayerChoiceContext(), me.Creature, amount, me.Creature, null);
+                        return new CmdResult(applyTask, true, "ARTORIA_CHAINS apply=" + amount);
+                    }
+                    if (mode == "clear")
+                    {
+                        Task removeTask = PowerCmd.Remove<ChainsOfBindingPower>(me.Creature);
+                        return new CmdResult(removeTask, true, "ARTORIA_CHAINS cleared");
+                    }
+                    return new CmdResult(true, "ARTORIA_CHAINS " + StateLine(me));
+                }
 
                 case "phase":
                 {
@@ -437,7 +462,9 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         ModelDb.Power<ManaBurstAuraPower>(),
                         ModelDb.Power<ManaBurstStrengthPower>(),
                         ModelDb.Power<UnmovingPower>(),
-                        ModelDb.Power<EternalCamelotPower>()
+                        ModelDb.Power<EternalCamelotPower>(),
+                        ModelDb.Power<StarBlessingPower>(),
+                        ModelDb.Power<GaleStancePower>()
                     })
                     {
                         sb.Append(Safe(() =>
@@ -891,6 +918,9 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             sb.Append("] ");
             sb.Append("piles{hand=[" + DumpPile(me, PileType.Hand) + "] draw=[" + DumpPile(me, PileType.Draw)
                 + "] discard=[" + DumpPile(me, PileType.Discard) + "] exhaust=[" + DumpPile(me, PileType.Exhaust) + "]} ");
+            // Run 牌组（永久牌组）的升级/基础费用：验证战斗内临时强化/减费不会写回牌组。
+            sb.Append("deck=[" + string.Join(";", me.Deck.Cards.Select(card =>
+                $"{card.Id.Entry}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetWithModifiers(CostModifiers.None)}")) + "] ");
         }
         return sb.ToString();
     }
@@ -901,6 +931,8 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             + (p is CounterStancePower sp ? $"{{retaliates={sp.RetaliateCount},finish={sp.FinishPerTrigger}}}" : "")
             + (p is InvisibleAirPower ip ? $"{{level={ip.BestLevel},hits={ip.Hits}}}" : "")
             + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")
+            + (p is StarBlessingPower sb ? $"{{marked={sb.BoundMarkerCount}}}" : "")
+            + (p is GaleStancePower gs ? $"{{pending={gs.PendingCount}}}" : "")
             + (p is EternalCamelotPower ec ? $"{{checked={ec.CheckedThisEnemyTurn}}}" : "")));
 
     /// <summary>测试用：非敌方来源的自伤（dealer=自己），验证阿瓦隆不会因此触发护盾。</summary>
@@ -939,7 +971,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 
     private static string DumpPile(Player me, PileType pile)
         => string.Join(";", pile.GetPile(me).Cards.Select(card =>
-            $"{card.Id.Entry}|{card.Title}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetResolved()}|kw={{{string.Join(",", card.Keywords)}}}|canplay={card.CanPlay()}"));
+            $"{card.Id.Entry}|{card.Title}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetResolved()}|kw={{{string.Join(",", card.Keywords)}}}|canplay={card.CanPlay()}|aff={(card.Affliction == null ? "-" : card.Affliction.Id.Entry + ":" + card.Affliction.Amount)}|costsX={card.EnergyCost.CostsX}|base={card.EnergyCost.GetWithModifiers(CostModifiers.None)}|canonical={card.EnergyCost.Canonical}"));
 
     /// <summary>
     /// 测试用（开发预览，DebugOnly）：直接把指定 Atlas 动画播在 Saber 节点上，并在 startMs 后每隔 intervalMs 抓一张整屏图。
