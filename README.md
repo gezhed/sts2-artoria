@@ -36,7 +36,7 @@
 ### 三、文件与提交
 
 - 源码：`src/Relics/AvalonRelic.cs`、`src/Cards/KnightsCounterCard.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`；仓库外 `ArtoriaTests\txt_audit_verify.ps1` 等测试资产。
-- 本地提交：`（本轮提交见 git log 最新一条；未推送远端，推送以用户要求为准）`。
+- 本地提交：`d460429`（`feat(localization): rename Avalon relic and simplify Lionheart counter description`），**已推送 origin/main**（本地/远端一致；本行随后由文档提交更新）。
 
 ---
 
