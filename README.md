@@ -39,7 +39,7 @@
 - 宝具 0–9.07s 角色动作为旧库原始 NP_actor（4 个姿态快照，与参考模组 UnityMeshStage 一致），不是新 Atlas 的 treasureArms 骨骼动画；这是与 np.geom 特效对齐的原始配套。
 - 10–16.5s 网格阶段画面明暗/内容由 np.geom 原始数据决定（17.0–17.5s parts=0 收尾黑场），未改网格。
 - 暂停未做专项实机（ScenarioRunner 无 pause 命令；演出时钟/暂停判断代码未改）；玩家在宝具中死亡的专项场景未单独构造（`ArtoriaDeathPatch`/`NotifyExternalTrigger`/`NobleStillValid`/`CanSettleNoble` 未改；`r8_win_noble_kill` 覆盖敌人全灭后战斗结束）。
-- 本轮改动已提交并推送 `origin/main`（feat(round20)）。
+- 已提交 `69075b9`（feat(round20)）+ 随后 docs 提交并推送 `origin/main`。
 
 ---
 

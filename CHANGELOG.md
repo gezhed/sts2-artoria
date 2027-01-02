@@ -2864,4 +2864,4 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 中断回归 noble_interrupt（宝具 1.5s 时 trigger Attack/Idle/ArtoriaSpell/ArtoriaSpell02）：被吞，12.2 命中 / 17.51 完成 / 释放 / 恢复，PASS 0 ERROR。
 - 渲染异常释放 r9_shop_noble_fault：NOBLE-THEATER-RENDER-FAIL → 同 ms RELEASED active=0 → interrupted=True → RESTORE → END completed=False；之后奖励屏与商店正常，PASS 0 ERROR。
 - 说明：run-artoria-scenario.ps1 -Resolution 会被隔离 settings.save 的 window_size 覆盖；真分辨率验证通过备份并改隔离 settings 的 window_size 完成（settings_backup\ 恢复 2560×1361）。一次 1280 运行因 Steam 未运行启动弹窗 Starting run 超时失败，重试通过（环境偶发）。
-- 完整报告：D:\AI\work\ArtoriaTests\noble_visual_fix_report.md。暂停/玩家死亡专项未做新场景（相关代码路径未改）。本轮改动已提交并推送 `origin/main`（feat(round20)）。
+- 完整报告：D:\AI\work\ArtoriaTests\noble_visual_fix_report.md。暂停/玩家死亡专项未做新场景（相关代码路径未改）。本轮改动已提交 `69075b9`（feat(round20)）+ 随后 docs 提交并推送 `origin/main`。
