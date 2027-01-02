@@ -32,7 +32,7 @@
 
 - 源码：`src/Cards/EnergyConvertSmallCard.cs`、`src/Cards/EnergyConvertMediumCard.cs`、`src/Cards/EnergyConvertLargeCard.cs`（title）；`src/Cards/DragonHeartCard.cs`（注释）；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
 - 仓库外测试资产：`gl_verify.ps1`、`txt_audit_verify.ps1`、重跑日志（`gl_models.log`、`gl_core.log`、`txt_audit.log`）、`r16_rename_run_summary.txt`。
-- 提交：本轮 feat 提交与 docs 提交已推送到 `origin/main`（提交号见 `git log`）。
+- 提交：`4c0d116`（feat(cards)：龙之炉心三张能量转换牌改名 微燃/炽燃/炉心过载 + 构建产物与文档）与随后一条 docs 提交（记录提交号）；已推送到 `origin/main`。
 
 ---
 
