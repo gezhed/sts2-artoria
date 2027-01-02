@@ -2713,3 +2713,29 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 报告：`r15_verify_report.txt`（172/0）、`txt_audit_report.txt`（112/0）、`gl_verify_report.txt`（221/0）、`r9_verify_report.txt`（47/0）、`r14_verify_report.txt`（132/0）。
 - 仓库外测试资产：`r15_*.txt`（20 场景）、`r15_verify.ps1`、`r15_verify_report.txt`、`r15_run_summary.txt`、`r15_rerun_existing_summary.txt`；更新的 `txt_audit.txt`、`txt_audit_verify.ps1`、`gl_verify.ps1`、`r9_verify.ps1`。
 - 未改真实游戏存档/真实游戏安装目录；只改 `D:\AI\work\ArtoriaTests\isolated` 测试实例与仓库源码/文档 + `Artoria.dll`；`D:\AI\work\ArtoriaStandalone\...` 未触碰。
+
+## 3.27 龙之炉心三张能量转换牌改名：微燃 / 炽燃 / 炉心过载（2027-01-02）
+
+> 对应用户要求：「将『龙之炉心』卡牌提供的三种转换牌分别改名为『微燃』、『炽燃』、『炉心过载』，然后提交 GitHub」。只改显示名称（title），不改内部 ID / 类名 / 文件名 / 效果 / 数值 / 稀有度 / 描述 / 卡池 / 存档标识。
+
+### 修改
+
+- `src/Cards/EnergyConvertSmallCard.cs`：Localization title `小型转换牌` → `微燃`（能量转换牌 · 小；0 费技能，消耗，Token；消耗 2 点辉光，获得 1 点能量）。
+- `src/Cards/EnergyConvertMediumCard.cs`：Localization title `中型转换牌` → `炽燃`（0 费技能，消耗，Token；消耗 9 点辉光，获得 3 点能量）。
+- `src/Cards/EnergyConvertLargeCard.cs`：Localization title `大型转换牌` → `炉心过载`（0 费技能，消耗，Token；消耗全部辉光，每消耗 3 点辉光获得 1 点能量，向下取整）。
+- `src/Cards/DragonHeartCard.cs`：仅更新注释中的候选牌名称（`微燃 / 炽燃 / 炉心过载`）；候选顺序、卡牌引用、选择逻辑与描述不变。
+- 未改：内部模型 ID（`ARTORIA-ENERGY_CONVERT_SMALL_CARD` / `MEDIUM_CARD` / `LARGE_CARD`）、类名、文件名、描述模板、卡图 key、稀有度 Token、0 费、消耗属性、效果数值、卡池、存档标识；也未改「先吃饭吧」的寿司 / 饭团 / 茶泡饭。
+
+### 构建与测试（新构建；隔离实例）
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539 警告）；`Artoria.dll` 493,568 字节 / SHA-256 `357DB47A12A765871BD1D97972D8396CE6B9CFF80AF39A1E58AB6EC2B10E32AB`。
+- 更新并重跑：`gl_models`（17s）、`gl_core`（35s）、`txt_audit`（18s）全部 `Scenario completed successfully` + `ERROR/Exception lines: 0`（`r16_rename_run_summary.txt`）；同步更新 `gl_verify.ps1`（三张卡标题映射、`pickOptions` 选项串、三张卡 `ARTORIA_DESC` 标题断言）与 `txt_audit_verify.ps1`（三张卡 title 期望）。`gl_verify.ps1` → `GL_VERIFY_RESULT pass=221 fail=0`；`txt_audit_verify.ps1` → `TXT_AUDIT_RESULT pass=112 fail=0`。
+- 实测确认：`artoria modelinfo` 三张卡 title 分别为 `微燃` / `炽燃` / `炉心过载`；`gl_core` 选牌屏选项为 `[...|微燃|...;...|炽燃|...;...|炉心过载|...]`，`artoria desc` 与 `state` 中标题为新名；三张卡的描述、类型（Skill/Token/0 费/Exhaust）、效果与内部 ID 不变；`gl_models` 中龙之炉心与寿司/饭团/茶泡饭名称、`txt_audit` 其余 32 张卡断言均通过。
+- 未重跑：`r15_*`、`r14_*`、`r9_*`、`r13_*`、`nc_*`、`r7_*`、`r8_*`、`gl_smoke`/`gl_newbattle`/`gl_limits`/`gl_zero` 等（本轮未改其逻辑；`gl_verify` 其余场景读旧日志）。
+
+## 6.28 3.27 改名测试记录（2027-01-02）
+
+- 重跑场景：`gl_models`、`gl_core`、`txt_audit`，全部 `Scenario completed successfully` + `ERROR/Exception lines: 0`（`r16_rename_run_summary.txt`）。
+- 报告：`gl_verify_report.txt`（221/0）、`txt_audit_report.txt`（112/0）。
+- 更新的测试资产：`gl_verify.ps1`、`txt_audit_verify.ps1`；相关 `.log` 为本次重跑新日志。
+- 未改真实游戏存档/真实游戏安装目录；只改 `ArtoriaTests\isolated` 测试实例与仓库源码/文档 + `Artoria.dll`。

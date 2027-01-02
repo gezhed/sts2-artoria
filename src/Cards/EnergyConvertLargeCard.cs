@@ -8,7 +8,7 @@ using MegaCrit.Sts2.Core.Localization.DynamicVars;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 大型转换牌（能量转换牌 · 大；0 费技能，消耗，Token）。
+/// 炉心过载（能量转换牌 · 大；0 费技能，消耗，Token）。
 /// 消耗全部辉光，每消耗 3 点辉光获得 1 点能量（向下取整，例如 10 点辉光 → 消耗 10 点、获得 3 点能量）。
 /// 由「龙之炉心」三选一生成，不进入永久牌组。
 /// </summary>
@@ -26,7 +26,7 @@ public sealed class EnergyConvertLargeCard : GlowConvertCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "大型转换牌"),
+        ("title", "炉心过载"),
         ("description", "消耗全部辉光，每消耗 {GlowPerEnergy} 点辉光获得 {GainEnergy} 点能量（向下取整）。")
     };
 

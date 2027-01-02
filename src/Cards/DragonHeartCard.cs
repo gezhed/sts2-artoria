@@ -47,7 +47,7 @@ public sealed class DragonHeartCard : ArtoriaCard
             return;
         }
 
-        // 三张候选固定为：小型转换牌 / 中型转换牌 / 大型转换牌（均为 0 费技能牌、带消耗属性）。
+        // 三张候选固定为：微燃 / 炽燃 / 炉心过载（均为 0 费技能牌、带消耗属性）。
         var candidates = new List<CardModel>
         {
             combatState.CreateCard<EnergyConvertSmallCard>(player),

@@ -8,7 +8,7 @@ using MegaCrit.Sts2.Core.Localization.DynamicVars;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 小型转换牌（能量转换牌 · 小；0 费技能，消耗，Token）。
+/// 微燃（能量转换牌 · 小；0 费技能，消耗，Token）。
 /// 消耗 2 点辉光，获得 1 点能量。由「龙之炉心」三选一生成，不进入永久牌组。
 /// </summary>
 public sealed class EnergyConvertSmallCard : GlowConvertCard
@@ -27,7 +27,7 @@ public sealed class EnergyConvertSmallCard : GlowConvertCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "小型转换牌"),
+        ("title", "微燃"),
         ("description", "消耗 {GlowCost} 点辉光，获得 {GainEnergy} 点能量。")
     };
 
