@@ -2761,3 +2761,31 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 
 - 本轮未做实机场景测试；只做一次 Release 构建（0 错误，仅既有 MSB3539）与源码/产物静态核对（3 张卡 + 2 个 Power 类型、中文文案、费用、稀有度、升级分支）。
 - 提交：`de26e11`（feat(round17)：三张核心牌 + 构建产物与文档）+ 随后一条 docs 提交（记录提交号）；已推送到 `origin/main`。
+
+## 3.29 修复王者威仪重复打出的阈值更新（2027-01-02）
+
+> 局部修复 `RoyalMajestyCard` / `RoyalMajestyPower`：重复打出王者威仪时只允许降低当前生效阈值（不能提高），保留累计进度，并在降低后立即结算已达/超过新阈值的进度；不改其他牌与前两个流派。
+
+### 修改
+
+- `src/Powers/RoyalMajestyPower.cs`：
+  - 新增 `public async Task<bool> TryLowerThresholdAsync(PlayerChoiceContext choiceContext, int newThreshold)`：`newThreshold >= Threshold` 时直接返回 false（阈值不变/提高都不改、也不重新结算）；否则调用原版 `SetAmount(newThreshold)` 原地更新 Amount，再 `await SettleAsync(choiceContext)`。`SetAmount` 触发 `DisplayAmountChanged` / `InvokePowerModified`，`IAddDumbVariablesToPowerDescription` 注入的 `{Threshold}` 随 Amount 同步刷新；不删除/不重新施加 Power、不触发 `AfterApplied`、`_progress` 保留。
+  - 抽取 `private async Task SettleAsync(PlayerChoiceContext choiceContext)`：`while (_progress >= threshold) { _progress -= threshold; gained++; }`，`gained > 0 && Owner != null && Owner.IsAlive` 时 `PowerCmd.Apply<StrengthPower>(choiceContext, Owner, (decimal)gained, Owner, null, false)`（cardSource=null，与原行为一致）。`AfterPowerAmountChanged` 累计 `_progress += (int)amount` 后复用 `SettleAsync`。
+- `src/Cards/RoyalMajestyCard.cs`：OnPlay 读取 `threshold` 后取 `me.Powers.OfType<RoyalMajestyPower>().FirstOrDefault()`：已有实例时 `await existing.TryLowerThresholdAsync(choiceContext, threshold)`，否则走原 `PowerCmd.Apply<RoyalMajestyPower>`（首次打出行为不变）。`++` 的「打出时额外获得 1 点力量」仍是独立的 `PowerCmd.Apply<StrengthPower>(..., me, this, false)`，即使当前阈值已为 6 也照常给予；与阈值是否变化无关。
+- 其他文件未改。
+
+### 静态核对（按同一条件推演 + 反编译产物）
+
+- 阈值表：8+8→8、8+7→7、8+6→6、7+8→7、7+6→6、6+8→6、6+7→6。
+- 进度溢出（新阈值 6）：进度 7 → 力量 +1、余 1；进度 13 → 力量 +2、余 1；进度恰等于阈值时同样结算并余 0。
+- 反编译确认：`TryLowerThresholdAsync` 中 `if (newThreshold >= Threshold)` 提前返回、`SetAmount(newThreshold, false)`、`await SettleAsync(choiceContext)`；`SettleAsync` 中 `while (_progress >= threshold)` 扣减并一次性施加 `StrengthPower`（cardSource null）；`AfterApplied` 仅首次施加时 `_progress = 0`。
+
+### 构建与提交
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539 警告）；`Artoria.dll` 501,248 字节 / SHA-256 `75F6E4C345681244E3BD22BB3578852EFC46B77C82B333B6805DFB6CCEA2E86A`。
+- 只做这一次 Release 构建与静态核对；未运行 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架。
+
+## 6.30 3.29 测试记录（2027-01-02）
+
+- 本轮仅一次 Release 构建（0 错误，仅既有 MSB3539 警告）与源码/产物静态核对（阈值 7 种组合、进度 7/13 溢出到阈值 6 的结算与余数、++ 额外力量独立结算）。
+- 未做实机场景测试、未新增测试场景/验证脚本。

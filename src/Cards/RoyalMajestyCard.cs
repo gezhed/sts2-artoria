@@ -18,8 +18,10 @@ namespace Artoria.Cards;
 ///    累计进度达到阈值后扣除阈值并保留余数，单次获得超过阈值时按倍数结算。
 ///  · 只统计打出本牌之后新获得的辉光（监听原版 GlowPower 正增量）；消耗辉光不影响累计进度。
 ///  · 力量走原版 StrengthPower（RoyalMajestyPower 内施加）。
+///  · 重复打出时只允许降低当前生效的阈值（不能提高），保留累计进度；
+///    降低后已有进度达到/超过新阈值时立即结算力量并保留余数（见 RoyalMajestyPower.TryLowerThresholdAsync）。
 ///  · 强化（+）：阈值 8 → 7。
-///  · 强化（++）：阈值 7 → 6，并在打出时额外获得 1 点力量。
+///  · 强化（++）：阈值 7 → 6，并在打出时额外获得 1 点力量（即使已有阈值为 6 也照常给予）。
 /// </summary>
 public sealed class RoyalMajestyCard : ArtoriaCard
 {
@@ -49,9 +51,15 @@ public sealed class RoyalMajestyCard : ArtoriaCard
         // 表现层：举剑展开王威（spell02）；不影响下方辉光累计/原版力量逻辑。
         ArtoriaAnim.PlaySpell02(Owner.Creature);
         Creature me = Owner.Creature;
-        if (!me.Powers.OfType<RoyalMajestyPower>().Any())
+        int threshold = (int)DynamicVars["Threshold"].BaseValue;
+        RoyalMajestyPower? existing = me.Powers.OfType<RoyalMajestyPower>().FirstOrDefault();
+        if (existing != null)
         {
-            int threshold = (int)DynamicVars["Threshold"].BaseValue;
+            // 重复打出：只允许降低阈值（只降不升），保留累计进度；降低后由 Power 按新阈值立即结算溢出进度。
+            await existing.TryLowerThresholdAsync(choiceContext, threshold);
+        }
+        else
+        {
             await PowerCmd.Apply<RoyalMajestyPower>(choiceContext, me, (decimal)threshold, me, this);
         }
         if (CurrentUpgradeLevel >= 2)
