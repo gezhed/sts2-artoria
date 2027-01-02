@@ -2175,3 +2175,198 @@
 - 既有回归（本构建）：`r8_win_noble_survive`（窗口 45s）PASS、`r8_win_noble_kill`（窗口 54s）PASS、`r7_smoke`（headless 35s）PASS（均 `Scenario completed successfully` + 0 ERROR/Exception）；`r8_verify.ps1` 对现有 r8 日志 `R8_VERIFY_RESULT pass=114 fail=0`（其中两个窗口宝具日志为本构建重跑，其余旧日志未重跑）；`r7` 仅冒烟，未全量重跑 24 个场景。运行中演出态 uistate 可见 `nobleActive=1 nobleTheaters=1 saberVisible=0 sceneNobleLayers=1 sceneRootKids=5`（说明真实树中舞台存在时被探针识别，结束/异常后回到 0）。
 - 归档：`r9_godot_noble_fault.log`（带 trace 的 godot.log 副本，验证用）；截图在隔离实例 `screenshots\` 下（`r9_shop_direct`、`r9_shop_normal`、`r9_noble_fault_after_render`、`r9_shop_after_fault` 等）。
 - 未做/限制：真实游戏非隔离环境真实鼠标点击购买/离开、真实异常（非注入）触发条件、真实多模组共存、`r7` 全量 24 场景与 `r8` 全量 9 场景重跑；`CanvasLayer/Node2D` 是否参与引擎 GUI 命中由引擎内部决定（本次未证明它吞点击；已证明的是商店 UI 未创建）。同店两张破绽追击为最小兜底，未改卡池构成/稀有度。
+
+## 3.20 高速多动流·辉光转换体系：龙之炉心 / 先吃饭吧 + 六张转换牌（2027-01-02）
+
+> 依据 `D:\AI\work\任务要求.md`《实现阿尔托莉雅高速多动流的辉光转换体系》实现。只实现两张核心牌与六张衍生牌；未修改星之加护、疾风架势、王之恩赐（第九轮三张高速多动流核心牌）的代码；未实现辉光引导等其它高速多动流卡牌；未改反击流/圣杯试炼/动画/游戏本体。
+
+### 3.20.1 新增与修改的文件
+
+新增源码 9 个（csproj `<EnableDefaultCompileItems>true`，自动纳入编译；`[Pool(typeof(ArtoriaCardPool))]` 在 `ArtoriaCard` 基类上，自动注册进 Artoria 卡池）：
+
+- `src/Cards/GlowConvertCard.cs`：六张转换牌共用基类（抽象 `ArtoriaCard` 子类）。
+- `src/Cards/DragonHeartCard.cs`：龙之炉心。
+- `src/Cards/EatFirstCard.cs`：先吃饭吧。
+- `src/Cards/EnergyConvertSmallCard.cs`、`EnergyConvertMediumCard.cs`、`EnergyConvertLargeCard.cs`：小型/中型/大型转换牌。
+- `src/Cards/SushiCard.cs`、`OnigiriCard.cs`、`OchazukeCard.cs`：寿司/饭团/茶泡饭。
+- `src/Testing/ArtoriaTestCardSelector.cs`：DebugOnly 测试用原版 `ICardSelector` 实现（仅 `artoria picker on` 时安装到 `CardSelectorStack`，用于自动化驱动原版三选一调用并记录候选清单；不安装时正常游玩完全走原版选牌屏）。
+
+修改 1 个源码文件（全部为 DebugOnly 测试辅助，旧输出字段未删改）：
+
+- `src/Testing/ArtoriaConsoleCmd.cs`：新增 `artoria picker [on [idx]|set <idx>|off|reset|log]`、`artoria glow [get|set <n>|add <n>]`、`artoria tryplay <handIdx>`、`artoria modelinfo <cardId>` 及 `Args` 帮助文本。
+- `Artoria.dll` 重新构建；仓库根 `README.md` 汇报替换为本轮，`CHANGELOG.md` 追加 `## 3.20` / `## 6.21`。
+
+未改动：`ArtoriaCard.cs`、`GlowPower.cs`、`ExcaliburRelic.cs`、第九轮三张牌的 Card/Power、`ArtoriaCardPool.cs`、`ArtoriaCharacter.cs`（起始牌组）、`Artoria.json`、`assets/`、游戏本体与 BaseLib、`ArtoriaStandalone`、真实游戏 mods/settings/存档。
+
+### 3.20.2 两张核心牌
+
+| 卡牌 | ID | 类型 / 稀有度 / 费用 / 目标 | 强化 |
+|---|---|---|---|
+| 龙之炉心 | `ARTORIA-DRAGON_HEART_CARD` | Skill / Uncommon（罕见） / 0 / Self | 任务未指定 → 未自造（OnUpgrade 空） |
+| 先吃饭吧 | `ARTORIA-EAT_FIRST_CARD` | Skill / Uncommon（罕见） / 1 / Self | 任务未指定 → 未自造（OnUpgrade 空） |
+
+两张核心牌的 `OnPlay` 流程相同（复用原版战斗内选牌入口，参考原版 `Discovery`）：
+
+1. `ArtoriaAnim.PlaySpell(Owner.Creature)`（纯表现层，headless 安全）。
+2. 用 `combatState.CreateCard<T>(player)` 创建三张战斗内临时候选实例：
+   - 龙之炉心：`EnergyConvertSmallCard`、`EnergyConvertMediumCard`、`EnergyConvertLargeCard`（固定顺序：小/中/大）。
+   - 先吃饭吧：`SushiCard`、`OnigiriCard`、`OchazukeCard`（固定顺序：寿司/饭团/茶泡饭）。
+3. `CardModel? chosen = await CardSelectCmd.FromChooseACardScreen(choiceContext, candidates, player, canSkip: false);`
+   - 原版 `CardSelectCmd.FromChooseACardScreen`（只接受 ≤3 张）：正常游玩时打开原版三选一选牌屏 `NChooseACardSelectionScreen.ShowScreen(cards, canSkip:false)`，不可跳过；本地玩家选择经 `PlayerChoiceSynchronizer` 同步；多人远端玩家走原版 `WaitForRemoteChoice`。
+   - 原版 `RunManager.Instance.CardSelectorStack` 的 `ICardSelector`（测试/AutoSlay 注入点）优先于 UI：自动化用 `ArtoriaTestCardSelector` 注入候选记录与选择索引。
+4. 仅把选中的那 1 张 `await CardPileCmd.AddGeneratedCardToCombat(chosen, PileType.Hand, player)` 加入手牌（默认 Bottom 位置，同原版 Discovery）：
+   - 记录战斗内生成历史（`CombatManager.Instance.History.CardGenerated`）并触发 `AfterCardGeneratedForCombat`；
+   - 加入手牌后触发原版 `AfterCardEnteredCombat` / `AfterCardChangedPiles` 等钩子；
+   - 满手牌时原版 `CardPileCmd.Add` 会把生成牌改放弃牌堆并提示 `HAND_FULL`（本模组不绕过）；
+   - 未选中的两张不加入任何牌堆（无 `Pile`），不会写进永久牌组，也不是 `AddGeneratedCardToCombat` 的输入。
+5. 核心牌自身无消耗关键词：结算后进入弃牌堆（战斗内副本，战斗结束清空，不影响 Run `me.Deck`）。
+6. 正常游玩不存在「跳过」按钮（`canSkip:false`）；仅当测试选择器返回空或远端异常返回 null 时 `chosen == null` → 不加入任何牌。
+
+### 3.20.3 六张转换牌（数值与实现）
+
+全部为「0 费技能牌、稀有度 Token、目标自己、具有消耗属性」，由 `GlowConvertCard` 基类统一实现，ID 由类名自动生成：
+
+| 卡牌（临时名） | ID | 辉光消耗 | 收益 | 消耗方式 | 原版收益调用 |
+|---|---|---|---|---|---|
+| 小型转换牌 | `ARTORIA-ENERGY_CONVERT_SMALL_CARD` | 2 | 能量 +1 | 固定（`PowerCmd.Apply<GlowPower>(-2)`） | `PlayerCmd.GainEnergy(1, player)` |
+| 中型转换牌 | `ARTORIA-ENERGY_CONVERT_MEDIUM_CARD` | 9 | 能量 +3 | 固定（`-9`） | `PlayerCmd.GainEnergy(3, player)` |
+| 大型转换牌 | `ARTORIA-ENERGY_CONVERT_LARGE_CARD` | 全部 | 能量 +⌊辉光/3⌋ | 读取后 `PowerCmd.Remove<GlowPower>` | `PlayerCmd.GainEnergy(glow/3, player)` |
+| 寿司 | `ARTORIA-SUSHI_CARD` | 4 | 抽 2 张 | 固定（`-4`） | `CardPileCmd.Draw(ctx, 2, player)` |
+| 饭团 | `ARTORIA-ONIGIRI_CARD` | 8 | 抽 4 张 | 固定（`-8`） | `CardPileCmd.Draw(ctx, 4, player)` |
+| 茶泡饭 | `ARTORIA-OCHAZUKE_CARD` | 全部 | 抽 ⌊辉光/2⌋ 张 | 读取后 `PowerCmd.Remove<GlowPower>` | `CardPileCmd.Draw(ctx, glow/2, player)` |
+
+基类关键实现（`GlowConvertCard.cs`）：
+
+- 构造：`base(0, CardType.Skill, CardRarity.Token, TargetType.Self)`；`CanonicalKeywords => { CardKeyword.Exhaust }`（卡面自动显示 `[gold]消耗[/gold]。`，描述正文不含关键词重复文本）。
+- `IsPlayable`：`Owner != null && (ConsumesAllGlow || GlowPower.GetAmount(Owner.Creature) >= GlowCost)`。
+  - 固定消耗牌：辉光不足时不可打出（`CanPlay()=false`）。
+  - 全部转换牌：无最低辉光门槛，0 辉光也可打出、收益为 0（不产生负数）。
+- `OnPlay`：
+  1. `int glow = GlowPower.GetAmount(me);`（复用 `GlowPower`，不新建资源）。
+  2. 全部转换：`consumed = glow; await PowerCmd.Remove<GlowPower>(me);`（先读取到局部变量，再清空整个 Power；同 `ExcaliburCard` 清空写法）。
+  3. 固定消耗：`if (glow < cost) return;`（二次防御：不支付、不发收益）→ `await PowerCmd.Apply<GlowPower>(choiceContext, me, -(decimal)cost, me, this, silent: true);`（与遗物获得辉光使用同一个 `PowerCmd` 接口；负数扣减；`GlowPower` 默认 `AllowNegative=false`，到 0 时原版 `ShouldRemoveDueToAmount` 自动移除，不会负值）。
+  4. 仅当 `consumed > 0` 时调用子类 `GrantRewardAsync(choiceContext, player, consumed)`：
+     - 能量类：`PlayerCmd.GainEnergy`（0 收益时不调用）。
+     - 抽牌类：`CardPileCmd.Draw(ctx, n, player)`（n=0 时不调用；整数除法 `glow / 3`、`glow / 2` 即向下取整）。
+  5. 消耗来源：原版 `CardModel.GetResultLocationForCardPlay()` 对 `Keywords.Contains(Exhaust)` 返回 `PileType.Exhaust` → 结算（`OnPlayWrapper`）后进入消耗堆。基类/子类未在 `OnPlay` 里添加 Exhaust 关键词，也无需改结果位置钩子（不是通过 `ModifyCardPlayResultLocation` 的被动转消耗，而是牌自身带 `Exhaust`）。
+- `OnUpgrade`：未覆写（`CardModel.OnUpgrade` 为 virtual 空实现）；`MaxUpgradeLevel` 沿用 `ArtoriaCard=2`，升级仅改标题后缀，不新增效果/数值。任务未指定任何强化档位，因此不自行发明。
+- 卡面描述（`Localization`）+ `DynamicVars`：
+  - 小型/中型：`消耗 {GlowCost} 点辉光，获得 {GainEnergy} 点能量。`
+  - 大型：`消耗全部辉光。每消耗 {GlowPerEnergy} 点辉光，获得 {GainEnergy} 点能量。`
+  - 寿司/饭团：`消耗 {GlowCost} 点辉光，抽 {DrawCards} 张牌。`
+  - 茶泡饭：`消耗全部辉光。每消耗 {GlowPerDraw} 点辉光，抽 {DrawCards} 张牌。`
+- 占位卡图 `ArtKey`（复用原版铁甲卡图键，非专属美术）：小型 `rage`、中型 `inflame`、大型 `demon_form`、寿司 `shrug_it_off`、饭团 `taunt`、茶泡饭 `second_wind`、龙之炉心 `demon_form`、先吃饭吧 `entrench`。
+
+### 3.20.4 与既有机制的交互 / 边界
+
+- **辉光遗物获取兼容**：`ExcaliburRelic.AfterCardPlayed` 在卡牌结算后按原规则给辉光（核心牌/转换牌均为技能牌、不造成伤害、不给 Buff → 各 +2）。因此一轮的辉光表现为「先扣除/清空 → 结算收益 → 遗物再 +2」：
+  - 小型在 2 辉光时：2 → 0 →（+1 能量）→ 遗物 +2 → 2；在 5 时：5 → 3 → +2 = 5。
+  - 中型在 11 时：11 → 2 → +2 = 4。
+  - 大型在 12 时：12 → 0 →（+4 能量）→ +2 = 2。
+  - 测试中 `artoria glow set <n>` 只用于在打转换牌前设置辉光以精确验证；无遗物的战斗（gl_zero、gl_fixed_insufficient）可看到纯扣除结果（辉光直接 = 初始 − 消耗）。
+- **不进入永久牌组**：候选与选中牌都是 `CombatState.CreateCard<T>` 的战斗内实例；`RunState`/`me.Deck` 不变（`artoria state` 的 `deck=[…]` 始终 10 张原始牌）；战斗结束 `PlayerCombatState.AfterCombatEnd` 清空战斗牌堆，新战斗从 Run 牌组重新克隆，手牌只有基础 5 张 + Excalibur（遗物），无任何转换牌/核心牌泄漏；`CardRarity.Token` 与原版卡池过滤使它们不出现在战斗奖励/商店奖励候选中（沿用 Excalibur/风王铁槌的既有 Token 做法；`artoria pools` 的 `all/unlocked` 会列出 Token 模型属原版卡池枚举，不等于可随机奖励）。
+- **消耗堆与洗牌**：六张牌自身带 `Exhaust`，打出后在 exhaust、不在 discard/hand/draw；gl_limits 中连续两次结束回合触发真实洗牌（弃牌堆 15 张洗回、draw 10、手牌 5），普通核心牌龙之炉心回到 draw，转换牌仍只在 exhaust（未参与洗牌）。
+- **手牌上限**：`CardPile.MaxCardsInHand=10`。打出核心牌先离手（−1），再加入选中牌（+1）：10 张满手牌打龙之炉心 → 9 → 选一张 → 10，无溢出/丢失（gl_limits）。
+  - 若外部效果在生成牌加入时手牌已满，原版 `CardPileCmd.Add(card, Hand)` 会把生成牌改放 `Discard` 并提示 `HAND_FULL`（原版机制；本轮不绕开、不额外加特判）。正常从手牌打核心牌的路径不会触发（手牌打出后至多 9）。
+- **抽牌规则**：`CardPileCmd.Draw` 原版：先从抽牌堆顶抽、抽牌堆不足时把弃牌堆洗回（`Hook.ShouldDraw` 等钩子照常触发）、手牌上限即停（`hand.Cards.Count >= CardPile.MaxCardsInHand`）、抽牌数量超过剩余可抽牌按原版少抽/不抽。实测：寿司 4 辉光 draw 5→3、手牌 6→7；饭团 8 辉光 draw 5→1、手牌 6→9；茶泡饭 11 辉光 draw 5→0、手牌 6→10；茶泡饭 1 辉光 draw 5→5（抽 0）；茶泡饭 3 辉光 draw 5→4（抽 1）。
+- **能量**：`PlayerCmd.GainEnergy` 走原版能量系统（战斗内 `PlayerCombatState.Energy` 增加，可用于后续出牌；不写 Run 永久数据）。能量只增不减，不存在负能量。
+- **星之加护 / 王之恩赐 / 疾风架势（第九轮）**：未改其代码；`StarBlessingPower` 的全局费用修正对 0 费转换牌无影响（仍 0）；转换牌自带消耗，不依赖星之加护的转消耗钩子。星之加护在场时打出的转换牌会按其既有「魂缚回收」规则在下一回合开始被放回抽牌堆顶（带魂缚的消耗牌回收是星之加护的既有机制；转换牌自身不会因洗牌回抽牌堆）。王之恩赐可升级手牌中的转换牌（升级只改标题，无额外效果，见 3.20.3 强化说明）。
+- **动画/语音**：核心牌播放 `ArtoriaAnim.PlaySpell`（技能施法姿态+技能语音，headless 安全）；转换牌未加额外动画调用（不改变现有动画系统）。
+- **多人**：三选一走原版 `FromChooseACardScreen`，远端玩家经 `PlayerChoiceSynchronizer`；未做多人实测（同既有卡牌）。
+
+### 3.20.5 DebugOnly 测试辅助（`ArtoriaConsoleCmd.cs`）
+
+- `artoria picker [on [idx]|set <idx>|off|reset|log]`：安装/卸载原版 `ICardSelector` 测试选择器（`CardSelectorStack.PushSelector(player, new ArtoriaTestCardSelector())`，安装后一直生效到 `off`）；`set <idx>` 更新自动选择索引（0 起，越界钳制）；`reset` 清空记录；无参数（或 `log`）输出：
+  `ARTORIA_PICKER installed=1 index=0 calls=1 optionCount=3 min=0 max=1 options=[ID|Title|type=…|rarity=…|cost=…|kw={…};…] picked=<ID>`
+  用于断言「三张候选是什么、每张的类型/稀有度/费用/关键词、min/max、选中了哪张」。不安装时该选择器不存在，正常走原版 UI。
+- `artoria glow [get|set <n>|add <n>]`：读取/设置辉光（`set 0` 走 `PowerCmd.Remove<GlowPower>`；>0 走 `PowerCmd.Apply<GlowPower>` 补差值；输出 `ARTORIA_GLOW …`）。仅测试用。
+- `artoria tryplay <handIdx>`：先 `card.CanPlay()`，仅当可打出时调用 `card.TryManualPlay(null)`；输出 `ARTORIA_TRYPLAY idx=… id=… canPlay=True/False tryManualPlay=True/False glow=… energy=…`。用于证明固定消耗牌辉光不足时即使走原版手动出牌入口也被拒绝（不支付、不发收益、不移动牌）。注意若 `canPlay=True` 会真的把牌打出队列（gl_large 的 E 轮用它验证 2 辉光大型→+0 能量）。
+- `artoria modelinfo <cardId>`：按模型 ID 打印 `ARTORIA_MODEL id=… type=… rarity=… baseCost=… maxUpgrade=… canonicalKw={…} loc=[title=… desc=…]`（不依赖手牌；`loc` 为未格式化的本地化模板；带 `ARTORIA-` 前缀或省略前缀均可）。
+
+### 3.20.6 构建
+
+- `dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539 警告）。
+- `Artoria.dll` **471,552 字节**，SHA-256 `A3FDE77E5D058F97B8569B723AD9F2E3A748AA71E81A4BF47556F50AA9018F15`。
+- 仅同步到隔离测试实例 `D:\AI\work\ArtoriaTests\isolated\game\mods\Artoria`（run-artoria-scenario.ps1 自动同步）；未动 `ArtoriaStandalone`、真实游戏 mods/settings/存档。
+
+
+## 6.21 辉光转换体系测试记录（龙之炉心 / 先吃饭吧 + 六张转换牌，2027-01-02）
+
+### 6.21.1 构建与产物
+
+- `dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539）。
+- `Artoria.dll` 471,552 字节，SHA-256 `A3FDE77E5D058F97B8569B723AD9F2E3A748AA71E81A4BF47556F50AA9018F15`；`run-artoria-scenario.ps1` 同步到隔离实例 `ArtoriaTests\isolated\game\mods\Artoria`；未动真实游戏/独立实例。
+
+### 6.21.2 新卡场景（`ArtoriaTests\gl_*`，全部在隔离实例真实引擎内运行）
+
+headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERROR/Exception lines: 0`）：
+
+| 场景 | 内容 | 耗时 |
+|---|---|---|
+| `gl_smoke` | 冒烟：龙之炉心 0 费→原版三选一→选小型入手→手牌/辉光/牌组 | 23s |
+| `gl_models` | `artoria modelinfo` 八张牌模型元信息 + `artoria pools`（all=26） | 18s |
+| `gl_core` | 龙之炉心三次分别选小/中/大；候选清单/选中唯一/属性/能量/辉光/消耗堆/牌组 | 36s |
+| `gl_eat_select` | 先吃饭吧：候选 寿司/饭团/茶泡饭，选饭团；1 费；只入手 1 张 | 23s |
+| `gl_large` | 大型转换：10/11/12/2 辉光 + 第 5 轮 TryManualPlay（2 辉光→+0） | 47s |
+| `gl_sushi` | 寿司：3 辉光不足拒绝；4 辉光抽 2（draw 5→3，hand 6→7） | 26s |
+| `gl_onigiri` | 饭团：7 辉光不足拒绝；8 辉光抽 4（draw 5→1，hand 6→9） | 26s |
+| `gl_ochazuke` | 茶泡饭：11 辉光抽 5（draw 5→0，hand 6→10=手牌上限） | 24s |
+| `gl_ochazuke_small` | 茶泡饭：1 辉光抽 0（draw 5 不变）；3 辉光抽 1（draw 5→4，hand 6→6） | 30s |
+| `gl_limits` | 手牌 10 张边界打龙之炉心（10→9→选 1→10）；两次结束回合后洗牌，转换牌只在 exhaust | 38s |
+| `gl_newbattle` | 战斗结束清空牌堆；新战斗手牌=5 基础+EXCALIBUR，draw 5，无新卡；deck 10 张原始 | 41s |
+| `gl_zero` | 无遗物：0 辉光打大型/茶泡饭（可打出、收益 0、辉光/能量 0、无负数） | 29s |
+| `gl_fixed_insufficient` | 无遗物：小型 1/2 辉光、中型 8/9 辉光不足/恰好对照；`TryManualPlay=False`、全不变 | 32s |
+
+窗口场景 2 个（`-Windowed -FastMode Fast -Resolution 1600x900`，未安装测试选择器，真实 UI）：
+
+| 场景 | 关键证据 | 耗时 |
+|---|---|---|
+| `gl_win_ui` | `ARTORIA_UI … overlays=1 overlayTop=NChooseACardSelectionScreen … room=CombatRoom testMode=0`；截图 `gl_shots\gl_ui_dragon_choice.png`（三张能量转换牌：0 费、技能、消耗，描述与数值正确） | 27s |
+| `gl_win_eat` | `ARTORIA_UI … overlays=1 overlayTop=NChooseACardSelectionScreen … room=CombatRoom`；截图 `gl_shots\gl_ui_eat_choice.png`（寿司/饭团/茶泡饭：0 费、技能、消耗，能量 52/3 已付 1 费） | 27s |
+
+断言脚本 `ArtoriaTests\gl_verify.ps1`（UTF-8 BOM）→ **`GL_VERIFY_RESULT pass=221 fail=0`**，报告 `gl_verify_report.txt`。覆盖：
+
+- 所有 15 个 gl 场景日志 `Scenario completed successfully`、无 `[ERROR]`；所有 state 的 `deck` 均不含 8 张新卡中的任何一张。
+- `gl_models`：八张牌 `ARTORIA_MODEL` 的 type/rarity/baseCost/canonicalKw/标题/描述模板；池 `all=26` 且列出 8 张新卡。
+- `gl_core`：三次三选一 `optionCount=3 min=0 max=1 options=[SMALL;MEDIUM;LARGE]`（每张 `type=Skill|rarity=Token|cost=0|kw={Exhaust}`），`picked` 分别为小/中/大；每次入手牌只多 1 张且只有选中的那张；未选两张不在 hand；核心牌 0 费（能量 53 不变）、弃牌堆有龙之炉心、exhaust 空；desc 核对小/中/大三张实际卡面与 `[gold]消耗[/gold]`；能量 53→54（+1）、54→57（+3）、57→61（+4）；辉光 2→0→+2=2、11→2→+2=4、12→0→+2=2；消耗堆有且只有对应转换牌；`deck=10`。
+- `gl_eat_select`：先吃饭吧 cost=1（能量 53→52）、Uncommon；三候选 `[SUSHI;ONIGIRI;OCHAZUKE]`（Skill/Token/cost 0/Exhaust），`picked=ONIGIRI`；只加入饭团；抽牌堆仍 5；desc 核对饭团。
+- `gl_large`：10→+3（53→56，辉光 2）、11→+3（56→59）、12→+4（59→63）、2→+0（能量 63、辉光 2）、TryManualPlay 打出的第 5 张 +0（能量 63，exhaust 5 张）；每轮仅一张大型入手；`deck=10`。
+- `gl_sushi` / `gl_onigiri`：不足时 `ARTORIA_TRYPLAY … canPlay=False tryManualPlay=False`，之后 state 的 glow/energy/hand/draw/exhaust 全不变（牌仍在手）；恰好时 `ARTORIA_CANPLAY … canplay=True`，打出后能量不变（0 费）、辉光清零后遗物 +2=2、抽牌 2/4 张、draw/hand 精确变化、转换牌仅 exhaust、`deck=10`。
+- `gl_ochazuke` / `gl_ochazuke_small`：11 辉光抽 5（draw 5→0、hand 6→10）、1 辉光抽 0（draw 5 不变、hand 6→5）、3 辉光抽 1（draw 5→4、hand 6→6）；能量 52/51；辉光清零→+2=2；exhaust 张数 1/2；picker 一场景两次选择均为茶泡饭；desc 核对茶泡饭。
+- `gl_limits`：state 序列 hand 10（含龙之炉心）→ 打核心牌选 1 后 hand=10（含小型）→ 打小型 hand=9、能量 54、exhaust 有小型 → endturn 后 hand 5、draw 0、energy 3、discard 有龙之炉心且 exhaust 仍有小型 → 再次 endturn 后 draw 10、discard 0、hand 5、draw 含龙之炉心但不含小型、小型只在 exhaust；`deck=10`。
+- `gl_newbattle`：战斗后牌堆清空（hand 0/draw 0/discard 0/exhaust 0）；新战斗 energy 3、glow 0、hand 6（5 基础+EXCALIBUR）、draw 5；新战斗 hand/draw 不含 8 张新卡；deck 10 张原始 Ironclad 牌（无 `ARTORIA-`）；exhaust 空。
+- `gl_zero`：0 辉光 `canplay=True` 对大型与茶泡饭；打出后能量 53/52 不变、辉光 0、收益 0、draw 5 不变、手牌 6→5、牌进 exhaust；`deck=10`。
+- `gl_fixed_insufficient`：无遗物时小型 1 辉光、`TRYPLAY … False`，glow=1/energy=53 不变；2 辉光→能量 54、glow 0、exhaust 有小型。中型 8 辉光 `TRYPLAY … False`，glow=8/energy=54 不变、牌仍在手、未进 exhaust；9 辉光→能量 57、glow 0、exhaust 有中型；`deck=10`。
+- 窗口：两场景 `overlays=1 overlayTop=NChooseACardSelectionScreen room=CombatRoom` 且日志中无 `ARTORIA_PICKER_CMD on=`；两张截图文件存在。
+
+### 6.21.3 关键实测数值汇总
+
+| 牌 | 设置辉光 | 实际消耗 | 收益 | 结算后辉光（有遗物 +2 / 无遗物） |
+|---|---|---|---|---|
+| 小型转换牌 | 2 | 2 | 能量 +1（53→54） | 2（2−2+2） / 0（无遗物） |
+| 中型转换牌 | 9（打核心牌后 11） | 9 | 能量 +3（54→57） | 4（11−9+2） / 0（无遗物恰好 9） |
+| 大型转换牌 | 10 / 11 / 12 / 2 / 0 | 全部 | +3 / +3 / +4 / +0 / +0 | 2 / 2 / 2 / 2 / 2 |
+| 寿司 | 4 | 4 | 抽 2（draw 5→3，hand 6→7） | 2 |
+| 饭团 | 8 | 8 | 抽 4（draw 5→1，hand 6→9） | 2 |
+| 茶泡饭 | 11 / 3 / 1 | 全部 | 抽 5 / 1 / 0（draw 5→0 / 5→4 / 5→5；hand 6→10 / 6→6 / 6→5） | 2 |
+| 小型（不足） | 1 | 不支付 | 无收益；canPlay=False，TryManualPlay=False | 1（不变） |
+| 中型（不足） | 8 | 不支付 | 无收益；canPlay=False，TryManualPlay=False | 8（不变） |
+| 寿司（不足） | 3 | 不支付 | 无收益；canPlay=False，TryManualPlay=False | 3（不变） |
+| 饭团（不足） | 7 | 不支付 | 无收益；canPlay=False，TryManualPlay=False | 7（不变） |
+
+（有遗物的场景在打转换牌前用 `artoria glow set` 设值；核心牌本身打出后遗物 +2 已计入上面「中型 9→11」的对照；无遗物对照见 gl_zero / gl_fixed_insufficient。）
+
+### 6.21.4 既有回归（本构建复跑，场景与断言脚本均未改）
+
+- nc：`run_nc_all.ps1`（新写的循环脚本，复用旧 nc 场景）→ 9/9 PASS，`nc_verify.ps1` → **`NC_VERIFY_RESULT pass=179 fail=0`**；覆盖星之加护/疾风架势/王之恩赐与魂缚。`nc_run_summary.txt`。
+- r7：`run_r7_all.ps1` → 24/24 场景 PASS，`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0 scenarios=…`**；`r7_rerun_summary.txt` / `r7_verify_report_rerun.txt`。
+- r8：`run_r8_all.ps1` → 首次 8/9 PASS；`r8_win_ui_fault_popup` 首次失败：`Line 14: 'artoria trial win' failed: ARTORIA_TRIAL_WIN not in combat`，当时 `ARTORIA_TRIAL … room=null inProgress=1`、`ARTORIA_UI … room=null`（`artoria trial start` 后 wait 4 秒仍未进入战斗，未发生异常；未见与本轮新卡/选择器代码的关联——本轮未改试炼/进入战斗路径，且同批 `r8_win_trial_r1`/`r8_win_trial_fail`/`r8_win_trial_full6` 等试炼窗口场景均通过）。同一构建、同一参数（`-Windowed -FastMode Fast -Resolution 1600x900 -TimeoutSec 600`）单独重跑 `r8_win_ui_fault_popup` → **PASS**，`Scenario completed successfully`、0 ERROR/Exception、35s；重跑后归档 `r8_win_ui_fault_popup.godot.log`、`r8_shots\r8_ui_fault_card_screen.png`、`r8_shots\r8_ui_fault_after_rewards.png`，`r8_run_summary.txt` 保留首次 FAIL 行并追加重跑 PASS 说明；随后 `r8_verify.ps1` → **`R8_VERIFY_RESULT pass=114 fail=0`**（`r8_verify_report.txt`）。首次失败判定为窗口环境偶发（进入试炼战斗延迟），不是产品代码回归。
+- 回归时长记录：nc 07:30:04–07:35:57（约 5 分 53 秒）；r7 07:35:57–07:58:17（约 22 分 20 秒）；r8 首轮 07:58:17–08:07:28（约 9 分 11 秒）+ 重跑 35s。
+
+### 6.21.5 未做 / 限制（需人工确认）
+
+- 真实窗口下**用鼠标/手柄点选候选卡**的完整交互未自动化：窗口场景只证明原版三选一屏真实出现（截图/overlayTop）；选择逻辑（经原版 `ICardSelector` 注入）已在 headless 验证（只加入一张、其余两张不入手、手牌上限、消耗堆等）。真实点选、按钮反馈需人工验收。
+- 以阿尔托莉雅真实新档从奖励/商店获得核心牌并打出的端到端流程未做（战斗中用 `artoria card` 命令加入手牌 + `artoria model` 窗口只验证了角色动画路径与真实 UI）。
+- 未做：多人联机、旧存档迁移（未新增存档字段）、真实长时间对局、专属卡图/美术、强化数值（任务未指定）。
+- 王之恩赐升级手牌中的转换牌、星之加护在场时的魂缚回收等组合行为按源码机制推理描述，未单独写自动化场景（相关既有回归已通过）。
+

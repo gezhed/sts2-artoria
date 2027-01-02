@@ -8,55 +8,102 @@
 
 ---
 
-## 最近一次任务汇报：商店黑屏根因修复 + 宝具舞台释放计数修复 + UI 树诊断（2027-01-02）
+## 最近一次任务汇报：高速多动流·辉光转换体系（龙之炉心 / 先吃饭吧 + 六张转换牌）（2027-01-02）
 
-**任务**：针对「进入商店后黑屏，音乐/光标正常，点击商人与前进按钮无反应」做只读排查并完成修复：检查全局输入拦截、Modal/Overlay 状态、原版 ShopRoom 初始化、NobleTheater 生命周期；扩展诊断；最小修复并回归。未改游戏本体，未清空全局 OverlayStack / ModalContainer，未跳过商店初始化。完整细节见 [CHANGELOG.md `## 3.19` / `## 6.20`](CHANGELOG.md)。
+**任务**：按 `任务要求.md` 实现「龙之炉心」「先吃饭吧」两张核心牌及其六张衍生牌（小型/中型/大型转换牌、寿司/饭团/茶泡饭）。只实现这八张牌；未修改星之加护/疾风架势/王之恩赐，未提前实现其它高速多动流卡牌，未改游戏本体/BaseLib/反击流/圣杯试炼。完整实现细节与测试记录见 [CHANGELOG.md `## 3.20` / `## 6.21`](CHANGELOG.md)。
 
-### 一、最可能的故障节点 / 调用链（运行日志 + 源码证实）
+### 一、修改了哪些文件
 
-1. **商店黑屏的直接根因（已证实）**：原版 `MerchantRoom.EnterInternal` → `MerchantSynchronizer.OnMerchantEntered()` 生成正常商店库存 → `MerchantInventory.CreateForNormalMerchant` → `MerchantInventory.Setup()` → 依次 `MerchantCardEntry.Populate()` → `CardFactory.CreateForMerchant(player, options, blacklist, CardType.Attack)`。
-   原版每个商店要 5 张彩色角色卡：`Attack×2、Skill×2、Power×1`（`MerchantInventory._coloredCardTypes`），并用 `blacklist` 避免同店重复。
-   Artoria 卡池 18 张卡里「非 Basic、非 Token、可售卖」的 Attack 只有 1 张——破绽追击（`ARTORIA-OPPORTUNITY_PURSUIT_CARD`，Uncommon，池中确认存在且可解锁，见 `artoria pools`）。第 1 个 Attack 槽生成成功并被加入 blacklist → 第 2 个 Attack 槽再按类型/稀有度找不到任何候选 → 原版 `CardFactory.CreateForMerchant` 抛 `InvalidOperationException: Can't generate valid rarity for merchant card type Attack with card options: …`（异常列表里恰好缺 `OPPORTUNITY_PURSUIT_CARD` 且已去掉两张 Basic；即被第 1 个 Attack 槽用掉）。
-   该异常发生在 `NRun.Instance.SetCurrentRoom(NStandardMerchantRoom.Create(...))` **之前**，`MerchantRoom.EnterInternal` 中断：`RunState.CurrentRoom` 已是 `MerchantRoom`，但房间 UI 没有创建（`NMerchantRoom.Instance == null`、场景树里没有任何 `NMerchantRoom`/`NStandardMerchantRoom` 节点）→ 画面黑/空、无商人按钮/前进按钮可点；音乐与光标正常。
-   证据：修复前 `r9_shop_normal` 首次运行（旧场景日志被后续覆盖，异常原文已存档于交接文档/本文件）`ENTER-SHOP-ERROR InvalidOperationException: Can't generate valid rarity for merchant card type Attack with card options: CARD.ARTORIA-COUNTER_AFTERMATH_CARD,…,CARD.ARTORIA-UNMOVING_CARD`；`ARTORIA_UI room=MerchantRoom … shopPresent=0`；`uiscene` 中 `ARTORIA_UISCENE_SHOP present=0`。修复后（`r9_shop_direct` / `r9_shop_headless` / `r9_shop_noble_fault`）：`room=MerchantRoom` 且 `shopPresent=1`，`NStandardMerchantRoom`、`NProceedButton`、`NMerchantButton`、`NMerchantInventory` 均在树可见，`proceedEnabled=1`、`merchetEnabled=1`、`shopInvOpen=0`、`invEntries=14`；窗口截图 `r9_shop_direct` 可见正常商店（另 `r9_shop_normal` 截图显示打开库存态：两张破绽追击、其他卡/遗物/药水/删牌共 14 槽）。`ENTER-SHOP done room=MerchantRoom shopUi=1`（godot.log）。
-2. **NobleTheater.Render 异常分支缺陷（源码证实，属独立真实缺陷，已修）**：`NobleTheater` 的 `CanvasLayer(Layer=86)` 挂在 `SceneTree.Root` 下（不随房间/战斗场景销毁）。旧 `Render()` 的 catch 直接 `_disposed = true; _layer.QueueFree();`：没有 `Visible=false`、没有 `RemoveChild`、没有递减 `_activeCount`；之后 `Dispose()` 因 `_disposed` 已为 true 直接 return，既不再释放、也不减计数。于是若渲染异常，静态 `ActiveCount` 与实际树节点可能不一致，且节点只依赖帧末 QueueFree。此路径与商店库存异常是两个独立缺陷；修复后通过 DebugOnly 故障注入复现并验证：`NOBLE-THEATER-RENDER-FAIL InvalidOperationException: debug noble render fault` → `NOBLE-THEATER-RELEASED active=0`（2ms 后）→ `NOBLE-HITPOINT reached=False … interrupted=True`、`onHit` 仍恰好一次 → finally `NOBLE-THEATER-DISPOSED`（幂等，`RELEASED` 只出现一次）→ 之后进商店 `shopUi=1`、`sceneNobleLayers=0`（真实树无 `ArtoriaNobleTheater*` 节点）。正常窗口宝具场景 `r8_win_noble_survive` / `r8_win_noble_kill` 复跑仍 PASS（演出中计数=1 可由 uistate 观察到）。
-3. **全局输入拦截 / Modal / Overlay（排查结论）**：`NobleTheater` 的 `_layer` 是 `CanvasLayer`，`_stage`/`backdrop` 是 `Node2D`（两者都不是 `Control`，没有 `MouseFilter`），因此即便它残留也只覆盖画面、不是 Godot GUI 命中意义上的 `Stop` 控件；`uiscene` 对真实 `SceneTree.Root` 的统计按 `Control.GetGlobalRect()` 与 `MouseFilter` 给出「可见全屏 Control / 覆盖鼠标的 Stop 控件」，并在 `--HIT--` 标出候选（注意 `CanvasItem.GetViewportRect()` 对所有 CanvasItem 返回的是视口矩形，不能用来判定节点矩形——探针只对 `Control` 用 `GetGlobalRect()`）。修复后的正常商店：`modal=none openModal=none overlays=0 overlayTop=none`，`NModalContainer` 与 `NOverlayStack` 自身 `MouseFilter=Ignor`；`NMerchantInventory` 关闭时 `MouseFilter=Ignor`、打开时 `Stop`（原版行为）；`NStandardMerchantRoom` 全屏但这是房间本身（不是拦截异常），商人与前进按钮 rect 在其上且 enabled。**没有发现残留的全屏 Stop 遮罩需要清理**；未改动 `NModalContainer`/`NOverlayStack`。
-4. **商店界面初始化（源码+运行确认）**：非 TestMode 下 `MerchantRoom.EnterInternal` → `PreloadManager.LoadRoomMerchantAssets` → `NStandardMerchantRoom.Create`（`NMerchantRoom` 子类，`_Ready` 里绑定 `%ProceedButton` 的 `Released`、`%Inventory` 初始化、`AfterRoomIsLoaded` 生成 `NMerchantCharacter`）→ `NStandardMerchantRoom._Ready` 里再绑定 `%MerchantButton` 的 `MerchantOpened`。修复前根本没有走到 `Create`；修复后 `proceed`/`merchant` 按钮 `Valid=1 InTree=1 Vis=1 Enabled=1`、`shopPlayers=1`、`invEntries=14`。Artoria 占位角色通过 BaseLib `PlaceholderCharacterModel.CustomMerchantAnimPath`→`ironclad_merchant` 的 Harmony prefix 复用原版商人动画（BaseLib `MerchantAnimPath` patch），资源存在。
-5. **仍需运行时/人工验证**：真实游戏（非 ScenarioRunner）里实际点击商人/前进、购买/离开商店；真实多模组共存、真实中文名/分辨率缩放下的鼠标命中；`Render` 真实异常（非注入）的触发条件与频率；`CanvasLayer`/`Node2D` 在 Godot 原生层是否会被纳入输入分派不是本次黑屏的已证实原因（本次证实的是 UI 未创建）。
+**新增源码（9 个）**
 
-### 二、修改了哪些文件
+- `src/Cards/GlowConvertCard.cs`：六张转换牌共用抽象基类（0 费技能 / Token / 自带 Exhaust；读取辉光 → 固定扣除或全部清空 → 按原版接口给收益；固定消耗不足时二次防御）。
+- `src/Cards/DragonHeartCard.cs`：龙之炉心（Skill / Uncommon / 0 费 / Self）。
+- `src/Cards/EatFirstCard.cs`：先吃饭吧（Skill / Uncommon / 1 费 / Self）。
+- `src/Cards/EnergyConvertSmallCard.cs`、`EnergyConvertMediumCard.cs`、`EnergyConvertLargeCard.cs`：小型/中型/大型转换牌（0 费 Skill / Token / Exhaust）。
+- `src/Cards/SushiCard.cs`、`OnigiriCard.cs`、`OchazukeCard.cs`：寿司/饭团/茶泡饭（0 费 Skill / Token / Exhaust）。
+- `src/Testing/ArtoriaTestCardSelector.cs`：DebugOnly 测试用原版 `ICardSelector`（仅 `artoria picker on` 时安装，记录候选并自动选择；正常游玩不存在）。
 
-- 新增 `src/Patches/ArtoriaMerchantCardPatch.cs`（Harmony Prefix on `CardFactory.CreateForMerchant(Player, IEnumerable<CardModel>, IEnumerable<CardModel>, CardType)`）：只在「`player.Character.CardPool is ArtoriaCardPool` + `CardType.Attack` + 按原版前置过滤（`ModifyMerchantCardPool`→去 Basic→`IsAllowedInRun`→去 blacklist）已没有任何可售卖 Attack（Common/Uncommon/Rare）」时，忽略 blacklist 允许同卡重复，再用原版 rarity 重载生成（仍走原版稀有度 hook/升级 roll）；任何其它角色/卡池/类型/有候选/异常探测一律 `return true` 走原版。**不改卡牌稀有度（保留破绽追击 Uncommon、StrikeAir/Excalibur Token）、不改原版库存结构（仍 Attack×2/Skill×2/Power×1 五张）、不伪造卡牌**。效果上商店的第二个 Attack 槽显示第二张「破绽追击」（同店同卡重复；原版角色不会触发）。
-- 修改 `src/Anim/NobleTheater.cs`：新增 `_released`/`_counted` 幂等标志与私有 `Release()`；`Dispose()` 与 `Render()` 异常分支统一调用 `Release()`（`Visible=false` → 脱离 Root → `QueueFree`；`Interlocked` 只递减一次 `_activeCount`；计数只在加入 Root 成功后 +1，AddChild 失败时清理不计数）；为诊断给层/舞台/背景/主角命名 `ArtoriaNobleTheaterLayer/Stage/Backdrop/Actor`；新增 DebugOnly 的 `DebugFaultRender` 一次性故障注入。
-- 新增 `src/Testing/ArtoriaUiProbe.cs`：只读实时场景树探针（遍历 `SceneTree.Root`，剪掉 `@SpineMesh*` 大量子树；输出根直接子节点、所有 `CanvasLayer`、可见全屏/覆盖鼠标的 `Stop` Control、焦点、可疑的 `NMerchant*/NChooseA*/NRewardsScreen` 节点；`NModalContainer`/`OpenModal`、`NOverlayStack/ScreenCount/Peek` 有效性；`NMerchantRoom.Instance`、`NProceedButton`、`NMerchantButton`、`NMerchantInventory`、`NMerchantCharacter` 是否在树/可见/启用/矩形/是否命中鼠标；`NobleTheater` 残留在真实树中的计数与名字；鼠标坐标与 `hitG/hitL`）。
-- 修改 `src/Trial/GrailTrialManager.cs`：`DescribeUiProbe` 在旧字段之后追加 `sceneProbe=…`（旧字段顺序不变）；`DebugSetUiFault` 接受 `noble-render` 并切换 `NobleTheater.DebugFaultRender`。
-- 修改 `src/Testing/ArtoriaConsoleCmd.cs`（全部 DebugOnly）：`artoria uiscene` / `artoria trial uiscene`（完整探针）、`artoria shopenter`（走原版 `RunManager.EnterRoomDebug(RoomType.Shop, …)`：先退出当前房间、按真实进入房间流程 `ClearScreens` → 创建 `MerchantRoom` → `NStandardMerchantRoom`）、`artoria pools`（核对卡池 AllCards/GetUnlockedCards 与破绽追击）、`artoria trial uifault noble-render`。
-- 重新构建 `Artoria.dll`：**455,680 字节**，SHA-256 `F1C387E2C4FFF4C3E26C05FC21C499CA51F283ECF0C5FDE0C1357F19798F101B`；构建 0 错误（仅既有 MSB3539）。仅同步到隔离测试实例；未改游戏本体/BaseLib/真实游戏 mods。
+**修改（1 个，全部是 DebugOnly 测试辅助；旧输出字段未删改）**
 
-### 三、主要验证
+- `src/Testing/ArtoriaConsoleCmd.cs`：新增 `artoria picker [on [idx]|set <idx>|off|reset|log]`、`artoria glow [get|set <n>|add <n>]`、`artoria tryplay <handIdx>`、`artoria modelinfo <cardId>`。
 
-- `r9_shop_direct`（窗口 1600×900 Fast）：真实非 TestMode 进入商店 → `shopPresent=1`、`shopType=NStandardMerchantRoom`、`proceedEnabled=1`、`merchetEnabled=1`、`shopInvOpen=0`、`shopSlots=14`、`shopPlayers=1`、`sceneNobleLayers=0`、`sceneTruncated=0`；截图 `r9_shop_direct`。
-- `r9_shop_headless`（headless）：同样生成 `NStandardMerchantRoom`、两按钮 enabled、14 槽。
-- `r9_shop_noble_fault`（窗口，带 `ARTORIA_ANIM_TRACE=1`）：注入渲染异常后见上节 trace；进入商店 `shopUi=1` 且 `proceedEnabled=1/merchetEnabled=1`、`sceneNobleLayers=0`；截图 `r9_noble_fault_after_render`、`r9_shop_after_fault`。
-- `r9_shop_normal`（窗口，经奖励屏 + `press ui_confirm` 后进入）：修复后也进入真实商店（`shopPresent=1`）；注意残留的 `ui_confirm` 会按原版热键自动打开商店库存（`shopInvOpen=1`、两按钮暂时 Disabled 属库存打开时的原版行为），因此另建 `r9_shop_direct` 作为干净断言场景。
-- `r9_pools_diag`（headless）：`all=18`、`unlocked=18`、`opp=ARTORIA-OPPORTUNITY_PURSUIT_CARD:Uncommon:Attack`、`oppInPool=True`（证实破绽追击在卡池，异常不是没注册卡，而是「唯一可售卖 Attack 被第一槽黑名单用掉」）。
-- 断言脚本 `ArtoriaTests\r9_verify.ps1` → **`R9_VERIFY_RESULT pass=47 fail=0`**（`r9_verify_report.txt`）。
-- 既有回归：本构建复跑 `r8_win_noble_survive`、`r8_win_noble_kill`（窗口）与 `r7_smoke`（headless）全部 PASS（0 ERROR/Exception）；`r8_verify.ps1` 对现有 r8 日志 `pass=114 fail=0`（其中本轮重跑的两个窗口日志为新构建；其余旧场景日志未重跑）；`r7` 仅冒烟未全量重跑 24 场景。
+**构建产物**：`Artoria.dll` 重新构建为 **471,552 字节**，SHA-256 `A3FDE77E5D058F97B8569B723AD9F2E3A748AA71E81A4BF47556F50AA9018F15`（0 错误，仅既有 MSB3539）；仅同步隔离测试实例，未动 `ArtoriaStandalone`/真实游戏 mods/settings/存档。仓库只更新 `README.md`、`CHANGELOG.md` 与源码/DLL；`ArtoriaTests\gl_*`（场景/日志/断言脚本）在仓库外不提交。
 
-### 四、诊断命令速查（DebugOnly）
+**未改**：`ArtoriaCard.cs`、`GlowPower.cs`、`ExcaliburRelic.cs`、第九轮三张牌的 Card/Power、`ArtoriaCardPool.cs`、`ArtoriaCharacter.cs`（起始牌组未加新卡，新卡作为 Uncommon 进入 Artoria 卡池）、`Artoria.json`、`assets/`。
 
-- `artoria trial uistate`：原一行 `ARTORIA_UI …`（旧字段不变）末尾追加 `sceneProbe=…`：`testMode`、`sceneRootKids/Visited/SkippedSpine/Truncated`、`sceneCanvasLayers/NobleLayers`、`sceneControls/FullControls/StopFullControls/StopControls/StopHitMouse`、`sceneFocus*`、`shopPresent/shopProceed/proceedEnabled/proceedVis/…/shopMerchant/…/shopInvOpen/shopSlots/shopPlayers`。
-- `artoria uiscene` 或 `artoria trial uiscene`：详表（`ARTORIA_UISCENE …` / `_LAYER` / `_NODE` / `_SUSPICIOUS` / `_SHOP` / `_MODAL` / `_OVERLAY` / `_FOCUS` / `_HIT` / `_STOP-FULL` / `_END`）。
-- `artoria shopenter`：真实走原版 `EnterRoomDebug(RoomType.Shop)` 进入商店（先关地图、原版 ClearScreens，清掉奖励屏/地图再创建房间）。
-- `artoria trial uifault noble-render`：下一次 `NobleTheater.Render` 抛异常（一次性），复现异常释放路径；`artoria trial uifault none` 清空（同时复位标志）。
-- `artoria pools`：打印卡池 AllCards/GetUnlockedCards 及破绽追击状态。
+### 二、八张牌的实际实现方式
+
+| 卡牌 | 模型 ID | 类型/稀有度/费用 | 效果 | 实现要点 |
+|---|---|---|---|---|
+| 龙之炉心 | `ARTORIA-DRAGON_HEART_CARD` | Skill / Uncommon / 0 | 从三张能量转换牌中选一张加入手牌 | 原版 `CardSelectCmd.FromChooseACardScreen(..., canSkip:false)` → `CardPileCmd.AddGeneratedCardToCombat(chosen, Hand, player)` |
+| 先吃饭吧 | `ARTORIA-EAT_FIRST_CARD` | Skill / Uncommon / 1 | 从寿司/饭团/茶泡饭中选一张加入手牌 | 同上；选中的一张加入手牌，费用走原版 `EnergyCost`（1 费） |
+| 小型转换牌 | `ARTORIA-ENERGY_CONVERT_SMALL_CARD` | Skill / Token / 0 / Exhaust | 消耗 2 辉光，获得 1 能量 | `PowerCmd.Apply<GlowPower>(-2)` → `PlayerCmd.GainEnergy(1, player)` |
+| 中型转换牌 | `ARTORIA-ENERGY_CONVERT_MEDIUM_CARD` | Skill / Token / 0 / Exhaust | 消耗 9 辉光，获得 3 能量 | `PowerCmd.Apply<GlowPower>(-9)` → `PlayerCmd.GainEnergy(3, player)` |
+| 大型转换牌 | `ARTORIA-ENERGY_CONVERT_LARGE_CARD` | Skill / Token / 0 / Exhaust | 消耗全部辉光，每 3 点获 1 能量（向下取整） | `glow=GlowPower.GetAmount` → `PowerCmd.Remove<GlowPower>` 清空 → `PlayerCmd.GainEnergy(glow/3, player)` |
+| 寿司 | `ARTORIA-SUSHI_CARD` | Skill / Token / 0 / Exhaust | 消耗 4 辉光，抽 2 张 | `PowerCmd.Apply<GlowPower>(-4)` → `CardPileCmd.Draw(ctx, 2, player)` |
+| 饭团 | `ARTORIA-ONIGIRI_CARD` | Skill / Token / 0 / Exhaust | 消耗 8 辉光，抽 4 张 | `PowerCmd.Apply<GlowPower>(-8)` → `CardPileCmd.Draw(ctx, 4, player)` |
+| 茶泡饭 | `ARTORIA-OCHAZUKE_CARD` | Skill / Token / 0 / Exhaust | 消耗全部辉光，每 2 点抽 1 张（向下取整） | `glow=GlowPower.GetAmount` → `PowerCmd.Remove<GlowPower>` 清空 → `CardPileCmd.Draw(ctx, glow/2, player)` |
+
+- **三选一复用原版选择牌机制**：是。复用了原版战斗内选牌入口 `CardSelectCmd.FromChooseACardScreen(choiceContext, candidates, player, canSkip:false)`（原版 `Discovery` 同款）：正常游玩打开原版三选一选牌屏 `NChooseACardSelectionScreen`、不可跳过；本地选择经 `PlayerChoiceSynchronizer` 同步、远端玩家走原版等待；测试/AutoSlay 的 `CardSelectorStack`（`ICardSelector`）注入点同样沿用。三张候选固定（龙之炉心：小/中/大；先吃饭吧：寿司/饭团/茶泡饭），不随机、不一次全加。
+- **生成牌复用原版**：候选与选中牌都是 `CombatState.CreateCard<T>(player)` 的战斗内临时实例；只用 `CardPileCmd.AddGeneratedCardToCombat` 加入选中的 1 张（记录 `CardGenerated` 历史、触发 `AfterCardGeneratedForCombat`、`AfterCardEnteredCombat` 等钩子）；未选两张不加入任何牌堆。不写 Run 牌组。
+- **辉光复用现有系统**：读取 `GlowPower.GetAmount`、固定扣除 `PowerCmd.Apply<GlowPower>(负数)`、全部清空 `PowerCmd.Remove<GlowPower>`（与 Excalibur 清空/遗物获得同一 `GlowPower`）；没有新建资源/Power/存档字段。`GlowPower` 默认不允许负值，到 0 时原版自动移除。
+- **能量与抽牌复用原版**：能量 `PlayerCmd.GainEnergy`；抽牌 `CardPileCmd.Draw`（正常抽牌/洗牌/手牌上限/钩子）。消耗属性由 `CardKeyword.Exhaust` 提供，原版结果牌堆规则让牌进入消耗堆。
+- **描述**：小型/中型「消耗 X 点辉光，获得 Y 点能量。」；大型「消耗全部辉光。每消耗 3 点辉光，获得 1 点能量。」；寿司/饭团「消耗 X 点辉光，抽 Y 张牌。」；茶泡饭「消耗全部辉光。每消耗 2 点辉光，抽 1 张牌。」；系统自动追加 `[gold]消耗[/gold]。`。
+
+### 三、辉光不足、手牌上限等特殊情况的处理
+
+- **固定消耗不足（小 2 / 中 9 / 寿司 4 / 饭团 8）**：`IsPlayable` 要求 `GlowPower.GetAmount(Owner.Creature) >= 成本`，`CanPlay()` 为 False；`OnPlay` 再检查一次并直接 return——不支付、不发收益、牌不动。`TryManualPlay` 也被原版拒绝（实测 `canPlay=False tryManualPlay=False`，辉光/能量/手牌/抽牌堆/消耗堆全不变：gl_fixed_insufficient、gl_sushi、gl_onigiri）。恰好足够（2/9/4/8）时可以正常打出并得到完整收益。
+- **全部转换（大型 / 茶泡饭）**：无最低辉光门槛。先读取当前辉光到局部变量 → `PowerCmd.Remove<GlowPower>` 清空 → 按比例向下取整（整数除法）；辉光 0 时可打出、收益为 0、不产生负数（gl_zero）。实测大型：10→+3、11→+3、12→+4、2→+0、0→+0；茶泡饭：11→抽 5、3→抽 1、1→抽 0、0→抽 0。能量/辉光永不为负；收益为 0 时不调用 `GainEnergy`/`Draw`。
+- **手牌上限（10）**：打出核心牌先离手（−1），选中的一张再加入（+1）。手牌 10 张时打出龙之炉心 → 9 → 选一张 → 回到 10 张，无溢出无丢失（gl_limits）。若外部效果在生成牌加入时使手牌已满，则按原版 `CardPileCmd.Add` 规则把生成牌改放弃牌堆并提示 `HAND_FULL`（未绕开原版）；正常从手牌打核心牌的路径不会触达该分支。
+- **抽牌超过剩余可抽牌**：完全交给原版 `CardPileCmd.Draw`（抽干抽牌堆→必要时把弃牌堆洗回→手牌达上限即停）。实测寿司 4 辉光：draw 5→3、手牌 6→7；饭团 8 辉光：draw 5→1、手牌 6→9；茶泡饭 11 辉光：draw 5→0、手牌 6→10。
+- **消耗堆/洗牌**：六张牌自身带 `Exhaust`，打出后在 exhaust，不在 discard/hand/draw；gl_limits 连续两次结束回合发生真实洗牌（弃牌堆洗回、draw 10、手牌 5），普通核心牌龙之炉心回到抽牌堆，转换牌仍只在消耗堆，未参与洗牌。
+- **永久牌组**：`deck=[…]` 始终是原始 10 张（无任何新卡 ID）；战斗结束清空战斗牌堆，新战斗手牌为基础 5 张 + Excalibur（遗物），无转换牌/核心牌泄漏（gl_newbattle）。Token 稀有度不进战斗奖励/商店。
+- **与现有辉光获取机制兼容**：战斗中通过 Excalibur 遗物获得辉光。打出核心牌 / 转换牌后按遗物规则额外 +2（技能牌、无伤害、无 Buff）：核心牌 0→2；小型 2→0→+2=2；中型 11→2→+2=4；大型 12→0→+2=2；抽牌牌同理（测试在打转换牌前用 `artoria glow set` 设值以精确验证；无遗物场景可直接看到纯扣除）。
+- **强化**：任务未指定两张核心牌与六张衍生牌任何强化档位 → 未自造强化数值（`MaxUpgradeLevel` 沿用基类 2，升级只改标题后缀，无新增效果）。如需 +/++ 效果请产品指定。
+- **既有流派**：未改反击流与第九轮三张高速流牌的代码；`StarBlessingPower` 的减费对 0 费转换牌无影响；星之加护在场时转换牌按其既有「魂缚回收」规则可在下回合被放回抽牌堆顶（星之加护既有机制，不是转换牌自身洗回）；王之恩赐升级手牌中的转换牌只改标题无额外效果。
+- **美术**：复用原版铁甲卡图键占位（非专属卡图）；形态/数值/机制为本次实现范围。
+
+### 四、构建与测试结果
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **471,552 字节** / SHA-256 `A3FDE77E5D058F97B8569B723AD9F2E3A748AA71E81A4BF47556F50AA9018F15`。
+- 新卡实跑（隔离实例，全部 `Scenario completed successfully` + 0 ERROR/Exception）：13 个 headless 场景 `gl_smoke`、`gl_models`、`gl_core`、`gl_eat_select`、`gl_large`、`gl_sushi`、`gl_onigiri`、`gl_ochazuke`、`gl_ochazuke_small`、`gl_limits`、`gl_newbattle`、`gl_zero`、`gl_fixed_insufficient` + 2 个真实窗口场景 `gl_win_ui`、`gl_win_eat`；断言脚本 `ArtoriaTests\gl_verify.ps1` → **`GL_VERIFY_RESULT pass=221 fail=0`**（报告 `gl_verify_report.txt`）。
+- 关键实测数值（初始能量 53，均加 Excalibur 遗物；括号内为打出后辉光，含遗物 +2）：
+
+| 场景 | 操作（设置辉光） | 实测结果 |
+|---|---|---|
+| gl_core | 龙之炉心 0 费 → 选小/中/大 | 三张候选 Skill/Token/cost 0/Exhaust；每次只加入选中 1 张；核心牌 0 费、能量不变；牌组 10 张不变 |
+| gl_core | 小型（2）| 能量 53→54（+1）；辉光 2→0→遗物 +2=2；消耗堆有小型、弃牌堆无 |
+| gl_core | 中型（先设 9，核心牌 +2 → 11）| 能量 54→57（+3）；辉光 11→2→+2=4；消耗堆有中型 |
+| gl_core | 大型（先设 10，核心牌 +2 → 12）| 能量 57→61（+4）；辉光 12→0→+2=2；消耗堆有大型 |
+| gl_eat_select | 先吃饭吧（1 费）→ 选饭团 | 能量 53→52；三候选 Skill/Token/cost 0/Exhaust；只加入饭团；抽牌堆仍 5 |
+| gl_large | 大型：10/11/12/2/0 辉光 | 能量 +3/+3/+4/+0/+0；均清空；2 与 0 不产生负数；5 张均进消耗堆 |
+| gl_sushi | 寿司 3 辉光（不足）→ 4 辉光 | 3：canPlay=False、TryManualPlay=False、全不变；4：抽 2（draw 5→3，手牌 6→7），辉光 4→0→+2=2 |
+| gl_onigiri | 饭团 7 辉光（不足）→ 8 辉光 | 7：拒绝、全不变；8：抽 4（draw 5→1，手牌 6→9），辉光 8→0→+2=2 |
+| gl_ochazuke | 茶泡饭 11 辉光 | 抽 5（draw 5→0，手牌 6→10=上限），全部 11 点清空→遗物 +2=2 |
+| gl_ochazuke_small | 茶泡饭 1 / 3 辉光 | 1：抽 floor(1/2)=0（draw 5 不变）；3：抽 floor(3/2)=1（draw 5→4） |
+| gl_limits | 手牌 10 张打龙之炉心 | 10→9→选 1 →10，无溢出；两次结束回合后洗牌：龙之炉心回 draw，转换牌只在 exhaust |
+| gl_newbattle | 战斗结束→新战斗 | 战斗牌堆清空；新战斗手牌=5 基础+EXCALIBUR，draw 5、exhaust 空、deck 10 无新卡 |
+| gl_zero | 无遗物、0 辉光打大型/茶泡饭 | 均可打出：能量不变、抽 0、辉光保持 0、牌进消耗堆，无负数 |
+| gl_fixed_insufficient | 无遗物：小型 1/2 辉光、中型 8/9 辉光 | 1/8：canPlay=False、TryManualPlay=False、全不变；2：+1 能量、辉光 0；9：+3 能量、辉光 0 |
+
+- 既有回归（本构建复跑，场景与断言脚本未改）：
+  - nc（第九轮三张高速流牌）9/9 场景 PASS + `nc_verify.ps1` → **`NC_VERIFY_RESULT pass=179 fail=0`**（`nc_run_summary.txt` / `nc_verify_report.txt`）。
+  - r7（反击流 / 圣杯试炼 headless）24/24 场景 PASS + `r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_rerun_summary.txt` / `r7_verify_report_rerun.txt`）。
+  - r8（试炼/宝具真实窗口）9 个场景：`r8_win_normal_battle`、`r8_win_trial_r1`、`r8_win_trial_fail`、`r8_win_ui_popup_killed`、`r8_win_noble_survive`、`r8_win_noble_kill`、`r8_win_trial_full6`、`r8_trial_relic_fault` 8 个首次 PASS；`r8_win_ui_fault_popup` 首次在 Line 14 报 `'artoria trial win' failed: ARTORIA_TRIAL_WIN not in combat`（`artoria trial start` 后 4 秒 `room=null`、未进入战斗——试炼窗口场景偶发，本轮改动不涉及试炼进入路径）；同一构建同参数单独重跑 **PASS**（`Scenario completed successfully`，0 ERROR/Exception，35s），重跑日志 `r8_win_ui_fault_popup.godot.log` 与截图 `r8_shots\r8_ui_fault_card_screen.png`、`r8_ui_fault_after_rewards.png` 已归档，`r8_run_summary.txt` 保留首次 FAIL 行并追加了重跑 PASS 说明；随后 `r8_verify.ps1` → **`R8_VERIFY_RESULT pass=114 fail=0`**（`r8_verify_report.txt`）。
+- 窗口真实 UI（headless 之外）：
+  - `gl_win_ui`（`-Windowed -FastMode Fast -Resolution 1600x900`，27s）：`artoria model` → `fight CULTISTS_NORMAL` → `card` 龙之炉心 → `play`（**未安装**测试选择器）→ wait 3 → 截图。`artoria trial uistate`：`overlays=1 overlayTop=NChooseACardSelectionScreen mapOpen=0 room=CombatRoom testMode=0`；截图 `ArtoriaTests\gl_shots\gl_ui_dragon_choice.png` 可见原版「选择一张牌」屏三张能量转换牌（均 0 费、技能、消耗；「消耗 2 点辉光，获得 1 点能量」/「消耗 9 点辉光，获得 3 点能量」/「消耗全部辉光。每消耗 3 点辉光，获得 1 点能量」）。
+  - `gl_win_eat`（同参数，27s）：同样走真实 UI，`overlays=1 overlayTop=NChooseACardSelectionScreen room=CombatRoom`；截图 `ArtoriaTests\gl_shots\gl_ui_eat_choice.png` 可见寿司/饭团/茶泡饭三张（均 0 费、技能、消耗；「消耗 4 点辉光，抽 2 张牌」/「消耗 8 点辉光，抽 4 张牌」/「消耗全部辉光。每消耗 2 点辉光，抽 1 张牌」），能量 52/3（已付 1 费）。
+  - 两个窗口场景只为截图而停在选择屏（未注入 picker、未点击选牌）；**选择→只加入一张→手牌上限/消耗堆** 的完整流程由 headless 场景经原版 `ICardSelector` 注入实测；真实鼠标点选未自动化。
+- 说明：`gl_models` 的 `artoria modelinfo` 核对八张牌模型：核心牌 Skill/Uncommon（0 费、1 费）；六张派生 Skill/Token/0 费/canonicalKw={Exhaust}；标题、描述模板正确；`artoria pools` all=26（旧 18 + 新 8）。`artoria desc` 核对六张牌卡面实际显示数值与 `[gold]消耗[/gold]`。
 
 ### 五、仍需人工实机验收
 
-1. 真实游戏（非隔离）以阿尔托莉雅进入普通商店：确认可见商店与两个按钮，点击商人开库存/关闭、点击前进回地图（本轮自动化只在隔离窗口验证节点状态+截图，未做真实鼠标点击）。
-2. 真实游玩中经历一次 Excalibur 演出后进入商店；以及真实异常场景下确认没有 `ArtoriaNobleTheaterLayer` 残留（当前通过 DebugOnly 注入故障验证了异常分支）。
-3. 多模组共存（RitsuLib 等其它 CanvasLayer/Overlay）下运行 `artoria uiscene` 复核 `--HIT--`/`--STOP-FULL--` 候选。
-4. 商店第二张 Attack 与第一张同名（两格都是破绽追击）为当前最小兜底结果；如需「第二格补其它类型」的视觉/玩法，需产品另行定口径（本轮未改卡池构成/稀有度）。
+1. 真实游戏以阿尔托莉雅打出「龙之炉心」「先吃饭吧」：原版三选一选牌屏已在隔离窗口下真实出现并截图（`gl_shots\gl_ui_dragon_choice.png` / `gl_ui_eat_choice.png`，`overlayTop=NChooseACardSelectionScreen`）；但**鼠标/手柄点选候选→只加入一张到手牌**的真实 UI 交互未自动化点击（自动化用原版 `ICardSelector` 注入完成选择路径）。请在真实游戏里点选确认三张候选可点、选后只入手一张、无跳过空选路径。
+2. 真实手牌中查看六张转换牌卡面（0 费、消耗关键词、描述数值、占位卡图），打出后确认进入消耗堆的显示/动画（转换牌未加额外动画调用；核心牌有施法姿态）。
+3. 真实对局中与星之加护、王之恩赐、疾风架势同时使用的手感与边界（星之加护的魂缚回收会把带魂缚的消耗牌放回抽牌堆顶，属既有机制；王之恩赐升级转换牌只改标题）。
+4. 以阿尔托莉雅真实新档从奖励/商店获得两张核心牌并实际使用（本轮用 `card` 命令加入手牌战斗内验证，非奖励流获取，未做真实抽卡/奖励界面点击）。
+5. 专属卡图/美术（当前为原版铁甲占位卡图）；多人联机；旧存档兼容（未新增存档字段，无迁移）。
+6. 强化档位（任务未指定，当前无强化数值；如需 +/++ 请产品指定）。
 
 ---
 
@@ -64,7 +111,8 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.19` / `## 6.20` — 2027-01-02 商店黑屏根因修复（卡池 Attack 不足兜底）+ 宝具舞台释放计数修复 + UI 树诊断（本轮）
+- `## 3.20` / `## 6.21` — 2027-01-02 高速多动流·辉光转换体系：龙之炉心 / 先吃饭吧 + 六张转换牌（本轮）
+- `## 3.19` / `## 6.20` — 2027-01-02 商店黑屏根因修复（卡池 Attack 不足兜底）+ 宝具舞台释放计数修复 + UI 树诊断
 - `## 3.18` / `## 6.19` — 2027-01-02 高速多动流三张核心卡牌：星之加护 / 疾风架势 / 王之恩赐
 - `## 3.17` / `## 6.18` — 2027-01-02 黑屏专项修复（UI 异步等待 / 奖励与失败兜底 / 宝具舞台生命周期）
 - `## 3.16` / `## 6.17` — 2027-01-01 圣杯试炼改版第二阶段（即时奖励 / 独立奖励记录与失败回滚 / 完整台词 / 读档恢复）

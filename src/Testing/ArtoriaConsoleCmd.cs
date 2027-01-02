@@ -55,7 +55,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | picker [on [idx]|set <idx>|off|reset|log] | glow [get|set <n>|add <n>] | tryplay <handIdx> | modelinfo <cardId> | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -77,6 +77,108 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             {
                 case "state":
                     return new CmdResult(true, StateLine(me));
+
+                case "picker":
+                {
+                    // 测试用（DebugOnly）：安装/卸载原版 ICardSelector 测试选择器，驱动龙之炉心/先吃饭吧的原版三选一调用。
+                    //   artoria picker on [idx]  安装（按 idx 自动选一张；重复调用只更新索引）
+                    //   artoria picker set <idx> 更新选择索引（0 起）
+                    //   artoria picker off       卸载（恢复原版选牌屏路径）
+                    //   artoria picker reset     清空记录
+                    //   artoria picker           输出最近一次候选清单/索引/min/max/picked（进场景日志）
+                    string modePk = args.Length > 1 ? args[1].ToLowerInvariant() : "log";
+                    if (modePk == "on")
+                    {
+                        int idxPk = 0;
+                        if (args.Length > 2) int.TryParse(args[2], out idxPk);
+                        if (idxPk < 0) idxPk = 0;
+                        ArtoriaTestCardSelector.SelectIndex = idxPk;
+                        string installPk = ArtoriaTestCardSelector.Install(me);
+                        return new CmdResult(true, $"ARTORIA_PICKER_CMD on={installPk} index={idxPk}");
+                    }
+                    if (modePk == "off")
+                    {
+                        return new CmdResult(true, "ARTORIA_PICKER_CMD off=" + ArtoriaTestCardSelector.Uninstall());
+                    }
+                    if (modePk == "set")
+                    {
+                        int idxSetPk = 0;
+                        if (args.Length > 2 && int.TryParse(args[2], out int parsedPk)) idxSetPk = parsedPk;
+                        if (idxSetPk < 0) idxSetPk = 0;
+                        ArtoriaTestCardSelector.SelectIndex = idxSetPk;
+                        return new CmdResult(true, "ARTORIA_PICKER_CMD set=" + idxSetPk);
+                    }
+                    if (modePk == "reset")
+                    {
+                        ArtoriaTestCardSelector.ResetLog();
+                        return new CmdResult(true, "ARTORIA_PICKER_CMD reset");
+                    }
+                    return new CmdResult(true, ArtoriaTestCardSelector.Describe());
+                }
+
+                case "glow":
+                {
+                    // 测试用（DebugOnly）：读取/设置辉光（走同一个 GlowPower / PowerCmd 接口，不新建资源）。
+                    //   artoria glow get | set <n> | add <n>
+                    string modeGl = args.Length > 1 ? args[1].ToLowerInvariant() : "get";
+                    int curGl = GlowPower.GetAmount(me.Creature);
+                    if (modeGl == "set" || modeGl == "add")
+                    {
+                        if (args.Length < 3 || !int.TryParse(args[2], out int amountGl) || amountGl < 0)
+                        {
+                            return new CmdResult(false, "usage: artoria glow get | set <n> | add <n>");
+                        }
+                        int targetGl = modeGl == "set" ? amountGl : curGl + amountGl;
+                        if (targetGl <= 0)
+                        {
+                            Task tGlowRemove = PowerCmd.Remove<GlowPower>(me.Creature);
+                            return new CmdResult(tGlowRemove, true, $"ARTORIA_GLOW {modeGl} from={curGl} to=0");
+                        }
+                        Task tGlowApply = PowerCmd.Apply<GlowPower>(new BlockingPlayerChoiceContext(), me.Creature, (decimal)(targetGl - curGl), me.Creature, null, true);
+                        return new CmdResult(tGlowApply, true, $"ARTORIA_GLOW {modeGl} from={curGl} to={targetGl}");
+                    }
+                    return new CmdResult(true, $"ARTORIA_GLOW now={curGl}");
+                }
+
+                case "tryplay":
+                {
+                    // 测试用（DebugOnly）：按原版 TryManualPlay 入口尝试打出一张手牌，返回 canPlay/tryManualPlay 与辉光/能量（用于证明辉光不足时不会支付）。
+                    // 仅对预期不可打出的牌使用；可打出的牌会真的进入出牌队列。
+                    if (args.Length < 2 || !int.TryParse(args[1], out int idxTp))
+                    {
+                        return new CmdResult(false, "usage: artoria tryplay <handIdx>");
+                    }
+                    CardPile handTp = PileType.Hand.GetPile(me);
+                    if (idxTp < 0 || idxTp >= handTp.Cards.Count)
+                    {
+                        return new CmdResult(false, $"ARTORIA_TRYPLAY bad index {idxTp}; hand={handTp.Cards.Count}");
+                    }
+                    CardModel cardTp = handTp.Cards[idxTp];
+                    bool canTp = cardTp.CanPlay();
+                    bool okTp = canTp && cardTp.TryManualPlay(null);
+                    return new CmdResult(true, $"ARTORIA_TRYPLAY idx={idxTp} id={cardTp.Id.Entry} canPlay={canTp} tryManualPlay={okTp} glow={GlowPower.GetAmount(me.Creature)} energy={(me.PlayerCombatState?.Energy ?? -1)}");
+                }
+
+                case "modelinfo":
+                {
+                    // 测试用（DebugOnly）：按模型 ID 打印卡牌模型的元信息（类型/稀有度/费用/关键词/本地化原文），不依赖手牌。
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria modelinfo <cardId>");
+                    }
+                    string wantMi = args[1].ToUpperInvariant();
+                    if (!wantMi.Contains("-"))
+                    {
+                        wantMi = "ARTORIA-" + wantMi;
+                    }
+                    CardModel? mcMi = ModelDb.AllCards.FirstOrDefault(c => c.Id.Entry == wantMi);
+                    if (mcMi == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_MODEL not found " + wantMi);
+                    }
+                    string locMi = "title=" + OneLine(mcMi.TitleLocString.GetRawText()) + " desc=" + OneLine(mcMi.Description.GetRawText());
+                    return new CmdResult(true, $"ARTORIA_MODEL id={mcMi.Id.Entry} type={mcMi.Type} rarity={mcMi.Rarity} baseCost={mcMi.EnergyCost.Canonical} maxUpgrade={mcMi.MaxUpgradeLevel} canonicalKw={{{string.Join(",", mcMi.CanonicalKeywords)}}} loc=[{locMi}]");
+                }
 
                 case "chains":
                 {
