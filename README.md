@@ -8,9 +8,9 @@
 
 ---
 
-## 最近一次任务汇报：反击次数按敌方攻击次数计算 + 决斗宣告临时上限 + 狮心反击卡面补伤害数值（2027-01-02）
+## 最近一次任务汇报：反击次数按敌方攻击次数计算 + 决斗宣告临时上限 + 狮心反击卡面补伤害数值（2027-01-02；含微调：状态说明动态上限、卡面口径）
 
-**任务**：按用户反馈检查并修复两点：(1) 反击次数是否随敌方攻击次数增加——原实现按「整次 `AttackCommand` 只算 1 次敌方攻击」，多段攻击只触发 1 组反击，不满足「敌方攻击次数越多，造成伤害次数越多」；(2) 「狮心反击」卡面未写伤害数值。并要求：单个敌人每回合至多 3 次；使用「决斗宣告」后上限在本回合临时增加至 3×敌方攻击者数量。上一轮为 3.22（`## 3.22` / `## 6.23`）。
+**任务**：按用户反馈检查并修复两点：(1) 反击次数是否随敌方攻击次数增加——原实现按「整次 `AttackCommand` 只算 1 次敌方攻击」，多段攻击只触发 1 组反击，不满足「敌方攻击次数越多，造成伤害次数越多」；(2) 「狮心反击」卡面未写伤害数值。并要求：单个敌人每回合至多 3 次；使用「决斗宣告」后上限在本回合临时增加至 3×打出时场上存活的敌人数。上一轮为 3.22（`## 3.22` / `## 6.23`）。
 
 ### 一、本轮修改
 
@@ -23,10 +23,10 @@
 
 #### 2) 「决斗宣告」临时提高本回合上限 — `src/Powers/CounterPower.cs`、`src/Cards/KnightsChallengeCard.cs`
 - `CounterPower` 新增 `TempMaxPerEnemyPerTurn` / `CurrentMaxPerEnemyPerTurn`：基础上限仍是 3；`TryReserve` 改用当前上限。
-- 打出「决斗宣告」时：`attackerCount = 场上存活敌人数`，`SetTempMaxPerEnemyPerTurn(3 × max(1, attackerCount))`，即本回合每名敌人的反击次数上限临时 = 3 × 敌方攻击者数量（2 个敌人 → 6 组/敌/回合）。
+- 打出「决斗宣告」时：`attackerCount = 场上存活敌人数`，`SetTempMaxPerEnemyPerTurn(3 × max(1, attackerCount))`，即本回合每名敌人的反击次数上限临时 = 3 × 打出时场上存活的敌人数（2 个敌人 → 6 组/敌/回合）。
 - 该临时上限持续到本回合的反击阶段结束（`CounterPhase.CleanupAsync` 清除 `TempMaxPerEnemyPerTurn`，恢复 3），不跨回合保留。
 - 集火目标/阶段（基础 1、`++` 2）、`+` 的每次反击 +2 伤害、目标死亡回退等既有行为不变。
-- 「决斗宣告」卡面 `LevelNote` 追加说明：「本回合中，每名敌人每回合的反击次数上限临时提高至 3×敌方攻击者数量。」
+- 「决斗宣告」卡面 `LevelNote` 追加说明：「本回合中，每名敌人每回合的反击次数上限临时提高至 3×打出时场上存活的敌人数。」
 
 #### 3) 「狮心反击」卡面补伤害数值 — `src/Cards/KnightsCounterCard.cs`
 - description：`你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击。` → **`你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击，每次反击造成 {CounterDamage:diff()} 点伤害。`**
@@ -35,22 +35,28 @@
 #### 4) 状态输出 — `src/Testing/ArtoriaConsoleCmd.cs` / `CounterPhase.DescribePowers`
 - `artoria state` / `artoria phase` 的 `ARTORIA-COUNTER_POWER` 摘要追加 `limit=<当前每敌上限>`，便于验证（基础 3，决斗宣告后 6 等）。
 
+#### 5) 微调：CounterPower 状态悬浮说明动态显示当前上限 — `src/Powers/CounterPower.cs`
+- 描述模板由写死的「每名敌人每回合最多触发 3 组反击」改为「每名敌人每回合最多触发 {MaxGroups} 组反击」。
+- `AddDumbVariablesToPowerDescription` 每次生成悬浮说明时注入 `MaxGroups = CurrentMaxPerEnemyPerTurn`：基础 3；决斗宣告生效的本回合为 6（2 个敌人）、9（3 个敌人）等；阶段结束后恢复 3，与实际结算上限一致。
+- `POWER_CANON`（模型基础文本）仍显示 3；`POWER_LIVE` 随当前上限变化（实测 3 → 6 → 3）。
+
 ### 二、构建与测试结果
 
-- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539 警告）；`Artoria.dll` **473,088 字节** / SHA-256 `52CDD106080B8E742CEED59AB0621BBCD266051D3DBBE4CADFAB14179025BB29`；隔离测试实例加载的 DLL 哈希一致。
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539 警告）；`Artoria.dll` **473,088 字节** / SHA-256 `C2ACFD4F93E4BCCD7E9C9E1141B9A1E027060F62150F5F313609AC4EF89AB183`；隔离测试实例加载的 DLL 哈希一致。
 - 新机制场景（均 `Scenario completed successfully` + 0 ERROR/Exception，隔离实例）：
   - `r13_counter_basic`（39s）：一次 5 段攻击 → `collected=3、queue=3、used=DAMP_CULTIST=3`，阶段后 3 组 × 2 伤害 → DAMP 51→45（`hits=3`）；下一回合 4 次独立攻击 → 仍只入 3 组（DAMP 45→39，第 4 次被拒）；两敌各一次多段（#0 4 段、#1 2 段）→ 分别 3 组 / 2 组（#0 40→34、#1 39→35）。
   - `r13_counter_challenge`（33s）：场上 2 敌人时打出决斗宣告 → `limit=6`；同一敌人一次 8 段攻击 → 6 组入队（`used=DAMP_CULTIST=6`，DAMP 51→39）；阶段结束 `limit` 恢复 3、集火清除；下回合 5 段攻击 → 只入 3 组（DAMP 39→33）。
-  - `r13_counter_text`（26s）：三档卡面 `2 / 3 / 3` 点伤害与升级预览（`+` 预览显示绿色 `[green]3[/green]`）；决斗宣告卡面含临时上限说明与 `+` 的 2 点额外伤害句。
-  - `r13_verify.ps1` → **`R13_VERIFY_RESULT pass=56 fail=0`**（`r13_verify_report.txt`）。
-- 文本审计：`txt_audit` 场景重跑 + 更新后的 `txt_audit_verify.ps1` → **`TXT_AUDIT_RESULT pass=89 fail=0`**（狮心反击 modelinfo 原始模板断言更新为含 `{CounterDamage:diff()}`）。
-- 回归（新构建、隔离实例）：`t3_guard_unmoving`（44s）、`t4_focus`（36s）、`t5_wind`（65s）、`t7_stance`（29s）、`r4_aftermath_basic`（36s）全部 **Scenario completed successfully + 0 ERROR**。数据核对：王之守护/寸步不让在按段计数下正常（2 段攻击→2 基础组 + 1 额外组）；集火 +2 与阶段递减正常（决斗宣告后 `limit=6`、阶段后回 3）；风王结界 1/3/4 击与每敌 3 组上限正常（第 4 组被拒）；乘势而起 4 组 12 击 DEX 1→4（额度 3）正常。旧 `t2_phase_basic` / `t3_guard_unmoving` 场景注释中「多段=1组」的预期已被本规则取代；旧 `challenge_b`/`stance_c`/`unmoving_e` 等用 `artoria hit` 直伤的 2026-12-31 场景本就不走 `AfterAttack` 反击，属历史场景。
+  - `r13_counter_text`（26s）：三档卡面 `2 / 3 / 3` 点伤害与升级预览（`+` 预览显示绿色 `[green]3[/green]`）；决斗宣告卡面含临时上限说明（3.24 起为「3×打出时场上存活的敌人数」）与 `+` 的 2 点额外伤害句。
+  - `r13_counter_live`（27s）：`artoria texts` 的 `POWER_LIVE[ARTORIA-COUNTER_POWER]` 悬浮说明依次显示「最多触发 3 组」「最多触发 6 组」「最多触发 3 组」（基础 → 决斗宣告生效、2 敌存活 → 阶段结束恢复）；同场景 state 的 `limit=6→3`。
+  - `r13_verify.ps1` → **`R13_VERIFY_RESULT pass=65 fail=0`**（`r13_verify_report.txt`）。
+- 文本审计：`txt_audit` 场景重跑 + 更新后的 `txt_audit_verify.ps1` → **`TXT_AUDIT_RESULT pass=89 fail=0`**（狮心反击 modelinfo 原始模板断言更新为含 `{CounterDamage:diff()}`；3.24 把 CounterPower 描述改为 `{MaxGroups}` 动态变量后 `POWER_CANON` 仍显示 3 组，89/0 通过）。
+- 回归（新构建、隔离实例）：`t3_guard_unmoving`（44s）、`t4_focus`（36s）、`t5_wind`（65s）、`t7_stance`（29s）、`r4_aftermath_basic`（36s）全部 **Scenario completed successfully + 0 ERROR**（3.23 构建测试；3.24 微调只改描述模板/文本与变量注入，未改逻辑，未重跑这些回归场景）。数据核对：王之守护/寸步不让在按段计数下正常（2 段攻击→2 基础组 + 1 额外组）；集火 +2 与阶段递减正常（决斗宣告后 `limit=6`、阶段后回 3）；风王结界 1/3/4 击与每敌 3 组上限正常（第 4 组被拒）；乘势而起 4 组 12 击 DEX 1→4（额度 3）正常。旧 `t2_phase_basic` / `t3_guard_unmoving` 场景注释中「多段=1组」的预期已被本规则取代；旧 `challenge_b`/`stance_c`/`unmoving_e` 等用 `artoria hit` 直伤的 2026-12-31 场景本就不走 `AfterAttack` 反击，属历史场景。
 - 未重跑 nc/gl/r7/r8/r9 全套（本轮未触及这些系统；上一提交结果见 `6.22`/`6.23`）。
 
 ### 三、文件与提交
 
 - 源码：`src/Powers/CounterPhase.cs`、`src/Powers/CounterPower.cs`、`src/Cards/KnightsChallengeCard.cs`、`src/Cards/KnightsCounterCard.cs`、`src/Testing/ArtoriaConsoleCmd.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`；仓库外测试资产 `ArtoriaTests\r13_*.txt`、`r13_verify.ps1`、`txt_audit_verify.ps1`。
-- 本地提交：`aca549e`（`fix(counters): count per enemy hit, add Duel Declaration cap, show Lionheart damage`），**已推送 `origin/main`**（`git ls-remote` 远端 main 与本地 HEAD 一致）；本次文档更新由后续 docs 提交记录。
+- 本地提交：`aca549e`（`fix(counters): count per enemy hit, add Duel Declaration cap, show Lionheart damage`）与文档 `529988e`，均已推送 `origin/main`；3.24 微调提交号见 `git log` 与 CHANGELOG `## 3.24`。
 
 ---
 
@@ -58,7 +64,8 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.23` / `## 6.24` — 2027-01-02 反击次数按敌方攻击次数计算、决斗宣告临时上限、狮心反击卡面补伤害数值（本轮）
+- ## 3.24 / ## 6.25 — 2027-01-02 微调：CounterPower 状态说明动态显示当前上限、决斗宣告卡面改为「打出时场上存活的敌人数」（本轮）
+- ## 3.23 / ## 6.24 — 2027-01-02 反击次数按敌方攻击次数计算、决斗宣告临时上限、狮心反击卡面补伤害数值（上一轮）
 - `## 3.22` / `## 6.23` — 2027-01-02 用户反馈微调：「阿瓦隆」改名与四条说明、狮心反击说明单句化
 - `## 3.21` / `## 6.22` — 2027-01-02 卡牌与遗物名称统一、描述文本精简优化（完整名称/描述表格与全套回归）
 - `## 3.20` / `## 6.21` — 2027-01-02 高速多动流·辉光转换体系：龙之炉心 / 先吃饭吧 + 六张转换牌

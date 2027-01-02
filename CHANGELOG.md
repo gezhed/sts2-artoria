@@ -2562,3 +2562,31 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 报告：`r13_verify_report.txt`（56/0）、`txt_audit_report.txt`（89/0）。
 - 已知：旧 `t2_phase_basic`/`t3_guard_unmoving` 场景内「多段攻击=1 组」的注释/预期已被本轮新规则取代（未改仓库外旧场景文件）；2026-12-31 的 `challenge_b`/`stance_c`/`unmoving_e` 等场景用 `artoria hit`（直伤不走 `AttackCommand`），2027-01-01 重做后就不产生反击请求，属历史场景。nc/gl/r7/r8/r9 未重跑（本轮未涉及）。
 
+---
+
+## 3.24 微调：CounterPower 状态说明动态显示当前上限 + 决斗宣告卡面口径（2027-01-02）
+
+> 按用户反馈微调（紧接 3.23）。只改文本模板/描述变量注入/注释；未改任何数值或逻辑。
+
+- `src/Powers/CounterPower.cs`：
+  - `Localization` 的 description 模板由「每名敌人每回合最多触发 3 组反击」改为「每名敌人每回合最多触发 `{MaxGroups}` 组反击」。
+  - `AddDumbVariablesToPowerDescription` 新增 `description.Add("MaxGroups", CurrentMaxPerEnemyPerTurn);`：每次生成 Power 悬浮说明时读取当前上限——基础 3；「决斗宣告」生效的本回合为 `3 × 打出时场上存活的敌人数`（2 敌 → 6，3 敌 → 9 …）；反击阶段结束（`CleanupAsync` 清除临时上限）后恢复 3。与 `artoria state` 的 `limit=` 来源相同（`CurrentMaxPerEnemyPerTurn`）。
+  - 注释同步为「3 × 打出时场上存活的敌人数」。
+- `src/Cards/KnightsChallengeCard.cs`：`LevelNote` 的临时上限句改为 `本回合中，每名敌人每回合的反击次数上限临时提高至 3×打出时场上存活的敌人数。`；注释同步。
+- `src/Powers/CounterPhase.cs`：注释同步为「3 × 打出时场上存活的敌人数」。
+- 未改：`SetTempMaxPerEnemyPerTurn` 的算法（`me.CombatState.Enemies.Count(e => e != null && e.IsAlive)`）、`TryReserve`、阶段清理、任何伤害/上限数值或触发逻辑。
+
+### 测试（新构建；隔离实例，全部 `Scenario completed successfully` + 0 ERROR/Exception）
+- 构建：0 错误（仅既有 MSB3539）；`Artoria.dll` 473,088 字节 / SHA-256 `C2ACFD4F93E4BCCD7E9C9E1141B9A1E027060F62150F5F313609AC4EF89AB183`。
+- 新增场景 `r13_counter_live`（27s）：打出狮心反击后 `artoria texts` 的 `POWER_LIVE[ARTORIA-COUNTER_POWER:2]` 显示「每名敌人每回合最多触发 3 组反击」；打出决斗宣告（2 敌存活）后显示「…最多触发 6 组反击」且 `artoria state` 为 `limit=6`；一次 2 段敌方攻击 → 阶段结算后 `limit=3`，`artoria texts` 显示「…最多触发 3 组反击」。
+- 重跑 `r13_counter_text`（26s）：决斗宣告基础/`+` 卡面为 `…上限临时提高至 3×打出时场上存活的敌人数。`，不再出现「敌方攻击者数量」；狮心反击卡面 `2 / 3 / 3` 点伤害不变。
+- 重跑 `txt_audit`（18s）+ `txt_audit_verify.ps1` → `TXT_AUDIT_RESULT pass=89 fail=0`：`POWER_CANON[ARTORIA-COUNTER_POWER]` 的 `{MaxGroups}` 已格式化为 3，其余文本断言不变。
+- 更新 `r13_verify.ps1`（新增 live 场景与动态描述断言）：`R13_VERIFY_RESULT pass=65 fail=0` → `r13_verify_report.txt`。
+- 未重跑 `r13_counter_basic`/`r13_counter_challenge` 与 t3/t4/t5/t7/r4_aftermath_basic：本轮只改描述文本/变量注入与注释，未改逻辑（`limit=6→3` 的生效/恢复已由 `r13_counter_live` 覆盖）。
+
+## 6.25 3.24 微调复测记录（2027-01-02）
+
+- 场景耗时：`r13_counter_live` 27s、`r13_counter_text` 26s、`txt_audit` 18s。
+- 报告：`r13_verify_report.txt`（65/0）、`txt_audit_report.txt`（89/0）。
+- 运行时悬浮描述顺序（`r13_counter_live.log`）：`POWER_LIVE[ARTORIA-COUNTER_POWER:2] … 每名敌人每回合最多触发 3 组反击` → `… 6 组反击` → `… 3 组反击`（对应 state `limit=6` → `limit=3`）。
+

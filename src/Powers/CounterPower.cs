@@ -21,7 +21,7 @@ namespace Artoria.Powers;
 ///  · 敌方每次攻击（AttackCommand.Results 的每个命中段，多段攻击逐段计算）由 CounterPhase.CollectFromAttackAsync
 ///    依据该段结果生成「反击请求」（一组）；同一命中段的狮心反击/王之守护合并为一组，寸步不让的额外请求单独成组；
 ///  · 每名敌人每回合最多入队 3 组（_used 按敌人计数；基础上限 MaxPerEnemyPerTurn）；
-///    打出「决斗宣告」后，本回合（本次反击阶段结束前）每名敌人的上限临时提高至 3 × 敌方攻击者数量（TempMaxPerEnemyPerTurn）；
+///    打出「决斗宣告」后，本回合（本次反击阶段结束前）每名敌人的上限临时提高至 3 × 打出时场上存活的敌人数（TempMaxPerEnemyPerTurn）；
 ///  · 所有请求进入统一的反击阶段（CounterPhase.RunIfNeededAsync，在敌方回合结束、玩家回合开始之前执行），
 ///    按队列顺序逐组播放剑击动画并在每一击的命中时点结算独立伤害。
 /// 反击伤害通过 CreatureCmd.Damage + ValueProp.Move 结算：吃力量、易伤等常规攻击修正（临时力量可以强化反击），
@@ -33,7 +33,7 @@ public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescrip
 
     /// <summary>
     /// 「决斗宣告」带来的本回合临时每敌每回合上限（0 表示使用基础 MaxPerEnemyPerTurn）。
-    /// 打出「决斗宣告」时设置为 3 × 敌方攻击者数量（打出时场上存活敌人数），在本次反击阶段结束时由
+    /// 打出「决斗宣告」时设置为 3 × 打出时场上存活的敌人数，在本次反击阶段结束时由
     /// CounterPhase.CleanupAsync 清零，恢复基础上限。
     /// </summary>
     public int TempMaxPerEnemyPerTurn;
@@ -62,17 +62,19 @@ public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescrip
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "狮心反击"),
-        ("description", "敌方回合结束后的反击阶段中，你的反击对攻击者造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 3 组反击；一组反击中的多次攻击只计为 1 组。")
+        ("description", "敌方回合结束后的反击阶段中，你的反击对攻击者造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 {MaxGroups} 组反击；一组反击中的多次攻击只计为 1 组。")
     };
 
     /// <summary>
-    /// 把「完全格挡额外伤害」注入 Power 悬浮说明（游戏默认只注入 Amount）。
+    /// 把「完全格挡额外伤害」与「当前每敌每回合反击组数上限」注入 Power 悬浮说明（游戏默认只注入 Amount）。
     /// 只有拥有「狮心反击」时 FullBlockBonus 才大于 0；仅由王之守护 / 决斗宣告 / 寸步不让建立的共享反击核心
     /// 不启用完全格挡加成（值为 0），这时不显示该句，避免出现「额外增加 0 点」。
+    /// MaxGroups 每次生成悬浮说明时读取 CurrentMaxPerEnemyPerTurn：基础 3，决斗宣告生效的本回合为 3 × 打出时场上存活的敌人数（6 / 9 …）。
     /// </summary>
     public void AddDumbVariablesToPowerDescription(LocString description)
     {
         description.Add("FullBlockLine", FullBlockBonus > 0 ? $"完全格挡一次攻击时，这组反击的每次攻击伤害额外增加 {FullBlockBonus} 点。" : "");
+        description.Add("MaxGroups", CurrentMaxPerEnemyPerTurn);
     }
 
     /// <summary>「狮心反击」是否已打出（决定阿尔托莉雅自己受击时是否产生反击请求）。</summary>

@@ -42,7 +42,7 @@ public sealed class CounterRequest
 ///
 /// 概念严格区分：
 ///  · 反击请求次数（组）：敌方每次攻击（AttackCommand.Results 的每个命中段，多段攻击逐段计算）依据该段结果产生的反击事件；
-///    每名敌人每回合最多 3 组（CounterPower.TryReserve 计数），打出「决斗宣告」后本回合临时为 3 × 敌方攻击者数量。
+///    每名敌人每回合最多 3 组（CounterPower.TryReserve 计数），打出「决斗宣告」后本回合临时为 3 × 打出时场上存活的敌人数。
 ///    王之守护 / 狮心反击对同一命中段合并为一组；寸步不让的额外反击（按整次 AttackCommand 判定）单独成一组。
 ///  · 独立攻击次数（击）：一组请求按当前风王结界反击模式造成 1 / 3 / 4 次独立伤害（InvisibleAirPower.CounterHits），
 ///    每一击都单独走 CreatureCmd.Damage，各自吃力量（含本组前面各击触发的临时力量）/易伤等修正。
@@ -161,7 +161,7 @@ public static class CounterPhase
     ///  · 该段命中盟友（powered）且王之守护生效 → 与迎击合并为同一组基础请求（同一命中段不重复记录）；
     ///  · 寸步不让：仍按整次攻击判定——阿尔托莉雅至少有一段命中且全部命中段无任何实际生命伤害 → 消耗 1 层并额外产生一组请求（extraDamage = BonusDamage）；
     ///  · 每组请求入队前都经 CounterPower.TryReserve 按敌人计数（每名敌人每回合上限：基础 3 组，
-    ///    「决斗宣告」后本回合临时为 3 × 敌方攻击者数量；满则不入队）。
+    ///    「决斗宣告」后本回合临时为 3 × 打出时场上存活的敌人数；满则不入队）。
     /// </summary>
     public static async Task CollectFromAttackAsync(PlayerChoiceContext? choiceContext, Creature? owner, AttackCommand? command)
     {

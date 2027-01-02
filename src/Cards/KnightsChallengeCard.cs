@@ -17,8 +17,8 @@ namespace Artoria.Cards;
 /// 指定一名敌人为集火目标：在接下来的反击阶段（到下一个敌方回合结束）中，
 /// 阿尔托莉雅造成的所有反击伤害（狮心反击 / 王之守护 / 寸步不让）都集中攻击该目标，而不再攻击触发反击的敌人。
 /// 集火状态保存在共享的 CounterPower 上。
-/// 「决斗宣告」还会在本回合临时提高反击组数上限：每名敌人每回合上限变为 3 × 敌方攻击者数量
-/// （= 打出时场上存活的敌人数），在本次反击阶段结束时恢复基础 3 组（由 CounterPhase.CleanupAsync 清除）。
+/// 「决斗宣告」还会在本回合临时提高反击组数上限：每名敌人每回合上限变为 3 × 打出时场上存活的敌人数，
+/// 在本次反击阶段结束时恢复基础 3 组（由 CounterPhase.CleanupAsync 清除）。
 /// 强化（+）：集火期间每次反击额外造成 2 点伤害。
 /// 强化（++）：保持 +2 的额外伤害，集火效果延续至下一次反击阶段（共 2 个敌方回合；基础 / + 仅 1 个）。
 /// </summary>
@@ -52,7 +52,7 @@ public sealed class KnightsChallengeCard : ArtoriaCard
                 int bonus = (int)DynamicVars["FocusBonus"].BaseValue;
                 text += $"每次反击攻击额外造成 {bonus} 点伤害。";
             }
-            text += "本回合中，每名敌人每回合的反击次数上限临时提高至 3×敌方攻击者数量。";
+            text += "本回合中，每名敌人每回合的反击次数上限临时提高至 3×打出时场上存活的敌人数。";
             return text;
         }
     }
@@ -84,7 +84,7 @@ public sealed class KnightsChallengeCard : ArtoriaCard
         int bonus = CurrentUpgradeLevel >= 1 ? (int)DynamicVars["FocusBonus"].BaseValue : 0;
         counter.SetFocus(target, stages, bonus);
 
-        // 本回合临时提高反击组数上限：每名敌人每回合 3 × 敌方攻击者数量（打出时场上存活的敌人数）。
+        // 本回合临时提高反击组数上限：每名敌人每回合 3 × 打出时场上存活的敌人数。
         // 仅本次反击阶段有效，阶段结束时由 CounterPhase.CleanupAsync 清除并恢复基础 3 组。
         int attackerCount = me.CombatState?.Enemies.Count(e => e != null && e.IsAlive) ?? 0;
         counter.SetTempMaxPerEnemyPerTurn(CounterPower.MaxPerEnemyPerTurn * Math.Max(1, attackerCount));
