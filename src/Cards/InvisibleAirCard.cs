@@ -45,7 +45,7 @@ public sealed class InvisibleAirCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "风王结界"),
-        ("description", "获得 {Dexterity:diff()} 点敏捷和 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆。本场战斗中，你的每组反击造成 {CounterHits:diff()} 次独立攻击伤害。{LevelNote}")
+        ("description", "获得 {Dexterity:diff()} 点敏捷和 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆底。\n本场战斗中，你的每组反击改为造成 {CounterHits:diff()} 次独立攻击伤害。{LevelNote}")
     };
 
     /// <summary>++ 生成的风王铁槌自带一次强化（+），只有 ++ 的卡面写出这一已生效的机制。</summary>

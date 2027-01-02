@@ -80,7 +80,7 @@ public sealed class ArtoriaCharacter : PlaceholderCharacterModel
         ("title", "阿尔托莉雅"),
         ("titleObject", "阿尔托莉雅"),
         ("shortTitle", "阿尔托莉雅"),
-        ("description", "来自不列颠的骑士王。以坚固的防御守护自身与盟友，并以反击击退敌人，最终解放誓约胜利之剑。"),
+        ("description", "来自不列颠的骑士王。以坚固的防御守护自身与盟友，并以反击击退敌人，最终解放 Excalibur。"),
         ("pronounSubject", "她"),
         ("pronounObject", "她"),
         ("pronounPossessive", "她的"),

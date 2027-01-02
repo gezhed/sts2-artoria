@@ -265,7 +265,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 
                 case "enemyblock":
                 {
-                    // 测试用：给一名存活敌人增加格挡（用于验证「被格挡完全抵消的反击不计入余波/破绽追击历史」）。
+                    // 测试用：给一名存活敌人增加格挡（用于验证「被格挡完全抵消的反击不计入乘势而起/乘胜追击历史」）。
                     if (args.Length < 3)
                     {
                         return new CmdResult(false, "usage: artoria enemyblock <enemyIdx> <amount>");
@@ -392,7 +392,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         return new CmdResult(false, $"ARTORIA enemy has no monster model: {enemy.Monster?.Id.Entry}");
                     }
                     // 走真实 AttackCommand：FromMonster 默认对玩家侧全体发动攻击，WithHitCount 产生多段伤害，
-                    // 结束时触发一次 Hook.AfterAttack（用于验证“不动如山”按整个攻击动作判定完全格挡）。
+                    // 结束时触发一次 Hook.AfterAttack（用于验证“寸步不让”按整个攻击动作判定完全格挡）。
                     Task t = DamageCmd.Attack((decimal)dmg)
                         .FromMonster(enemy.Monster)
                         .WithHitCount(hits)
@@ -685,7 +685,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 
                 case "pools":
                 {
-                    // 测试/诊断用（只读）：核对 Artoria 卡池 AllCards / GetUnlockedCards 是否包含破绽追击等卡，
+                    // 测试/诊断用（只读）：核对 Artoria 卡池 AllCards / GetUnlockedCards 是否包含乘胜追击等卡，
                     // 以及它与商店按类型/稀有度生成（CardFactory.CreateForMerchant）是否满足。
                     StringBuilder pb = new StringBuilder("ARTORIA_POOLS ");
                     ArtoriaCardPool pool = ModelDb.CardPool<ArtoriaCardPool>();

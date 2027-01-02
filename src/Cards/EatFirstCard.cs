@@ -33,7 +33,7 @@ public sealed class EatFirstCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "先吃饭吧"),
-        ("description", "从三张食物转换牌中选择一张加入手牌。")
+        ("description", "从 3 张食物转换牌中选择 1 张，加入手牌。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

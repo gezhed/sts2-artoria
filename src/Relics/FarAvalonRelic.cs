@@ -15,7 +15,7 @@ using MegaCrit.Sts2.Core.Nodes.CommonUi;
 namespace Artoria.Relics;
 
 /// <summary>
-/// 特殊遗物 遥远的理想城。
+/// 特殊遗物 湖之祝福。
 /// 在篝火处，额外获得一次卡牌强化机会：持有该遗物时，原生“锻造”选项被替换为
 /// FarAvalonSmithOption —— 仍然走原生的升级选择（CardSelectCmd.FromDeckForUpgrade）与
 /// 原生升级逻辑（CardCmd.Upgrade），只是连续执行两次，因此可以在同一张牌上连续强化两次
@@ -30,8 +30,8 @@ public sealed class FarAvalonRelic : ArtoriaRelic
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "遥远的理想城"),
-        ("description", "在篝火处锻造时，额外获得一次卡牌强化机会。\n两次强化可以用于同一张牌，也可以分别用于两张牌。")
+        ("title", "湖之祝福"),
+        ("description", "在篝火处锻造时，可连续强化 2 次。\n两次强化可以用于同一张牌，也可以分别用于两张牌。")
     };
 
     public override bool TryModifyRestSiteOptions(Player player, ICollection<RestSiteOption> options)
@@ -56,7 +56,7 @@ public sealed class FarAvalonRelic : ArtoriaRelic
 }
 
 /// <summary>
-/// 持有「遥远的理想城」时替换原生锻造的篝火选项：OptionId 仍为 SMITH（复用原版标题/图标/描述），
+/// 持有「湖之祝福」时替换原生锻造的篝火选项：OptionId 仍为 SMITH（复用原版标题/图标/描述），
 /// 但选中后连续进行两次原生的卡牌升级流程。
 /// </summary>
 public sealed class FarAvalonSmithOption : CustomRestSiteOption

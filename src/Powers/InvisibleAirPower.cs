@@ -27,7 +27,7 @@ public sealed class InvisibleAirPower : ArtoriaPower, IAddDumbVariablesToPowerDe
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "风王结界"),
-        ("description", "本场战斗中，你的每组反击造成 {Hits} 次独立攻击伤害。")
+        ("description", "本场战斗中，你的每组反击改为造成 {Hits} 次独立攻击伤害。")
     };
 
     /// <summary>已生效的最高强化等级：0 基础 / 1 + / 2 ++。</summary>

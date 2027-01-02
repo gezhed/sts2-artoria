@@ -8,9 +8,9 @@ using MegaCrit.Sts2.Core.Models.Powers;
 namespace Artoria.Powers;
 
 /// <summary>
-/// 「守势的余波」的独立战斗内触发状态（不显示为 Power，每名角色一个实例，随战斗结束丢弃）。
+/// 「乘势而起」的独立战斗内触发状态（不显示为 Power，每名角色一个实例，随战斗结束丢弃）。
 ///  · PendingQuota：本回合结束后的那个统一反击阶段里，还剩余的触发额度（每组有效反击消耗 1 点并获得 1 点敏捷）。
-///  · 打出「守势的余波」时累加额度：基础 / + 为 3，++ 为 5；多次打出可以累加。
+///  · 打出「乘势而起」时累加额度：基础 / + 为 3，++ 为 5；多次打出可以累加。
 ///  · 只在统一反击阶段（CounterPhase.ResolveRequestAsync 的整组请求结算完成后）由 CounterPhase 统一调用
 ///    NotifyGroupCompletedAsync：每一组只调用一次，所以无论一组有 1 / 3 / 4 次独立攻击、也无论打出过几张余波，
 ///    同一组最多获得 1 点敏捷。
@@ -26,7 +26,7 @@ public sealed class CounterAftermathState
 
     public static int GetQuota(Creature? owner) => owner == null ? 0 : Of(owner)._quota;
 
-    /// <summary>打出一张「守势的余波」时累加本次即将到来的反击阶段的触发额度。</summary>
+    /// <summary>打出一张「乘势而起」时累加本次即将到来的反击阶段的触发额度。</summary>
     public static void AddQuota(Creature? owner, int amount)
     {
         if (owner == null || amount <= 0)

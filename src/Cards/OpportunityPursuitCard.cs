@@ -13,7 +13,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 破绽追击（攻击牌，1 费，罕见；不消耗；单体目标）。
+/// 乘胜追击（攻击牌，1 费，罕见；不消耗；单体目标）。
 /// 造成基础伤害；若目标在上一个反击阶段中实际受到过你的反击生命伤害（CounterPhase.LastCounterTargets），
 /// 则基础伤害与条件额外伤害合并为同一次 AttackCommand 伤害结算，随后施加对应层数的原版易伤。
 ///  · 基础：7 +（条件 7）伤害，易伤 1 层；
@@ -38,8 +38,8 @@ public sealed class OpportunityPursuitCard : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "破绽追击"),
-        ("description", "造成 {Damage:diff()} 点伤害。若目标在上一个反击阶段中受到过你的反击伤害，则额外造成 {BonusDamage:diff()} 点伤害，并施加 {Vulnerable:diff()} 层易伤。")
+        ("title", "乘胜追击"),
+        ("description", "造成 {Damage:diff()} 点伤害。若目标在上一个反击阶段中受到过你的反击造成的未被格挡伤害，则额外造成 {BonusDamage:diff()} 点伤害，并施加 {Vulnerable:diff()} 层易伤。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

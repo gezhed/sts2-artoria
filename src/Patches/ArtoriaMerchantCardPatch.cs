@@ -14,7 +14,7 @@ namespace Artoria.Patches;
 /// <summary>
 /// 原版商店为每个角色生成 5 张彩色角色卡：Attack×2、Skill×2、Power×1（MerchantInventory._coloredCardTypes），
 /// 且同一商店内用 blacklist 去掉已经出现过的卡（MerchantCardEntry.Populate → CardFactory.CreateForMerchant）。
-/// Artoria 卡池中「非 Basic、非 Token、可售卖」的 Attack 只有破绽追击（Uncommon）1 张：
+/// Artoria 卡池中「非 Basic、非 Token、可售卖」的 Attack 只有乘胜追击（Uncommon）1 张：
 /// 第 1 个 Attack 条目生成成功并进入 blacklist；第 2 个 Attack 条目按类型/稀有度找不到任何候选 →
 /// 原版 CardFactory.CreateForMerchant 抛 InvalidOperationException（Can't generate valid rarity for merchant card type Attack …）
 /// → MerchantInventory.Setup 中断 → MerchantRoom.EnterInternal 在 SetCurrentRoom 之前中断 →

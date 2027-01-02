@@ -42,7 +42,7 @@ public sealed class StrikeAirCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "风王铁槌"),
-        ("description", "对一名敌人造成相当于当前格挡 {Percent:diff()}% 的伤害（向下取整）。将一张「风王结界」加入抽牌堆。")
+        ("description", "对一名敌人造成相当于当前格挡 {Percent:diff()}% 的伤害（向下取整）。将一张「风王结界」加入抽牌堆底。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

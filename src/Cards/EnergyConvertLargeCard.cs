@@ -27,7 +27,7 @@ public sealed class EnergyConvertLargeCard : GlowConvertCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "大型转换牌"),
-        ("description", "消耗全部辉光。每消耗 {GlowPerEnergy} 点辉光，获得 {GainEnergy} 点能量。")
+        ("description", "消耗全部辉光，每消耗 {GlowPerEnergy} 点辉光获得 {GainEnergy} 点能量（向下取整）。")
     };
 
     protected override async Task GrantRewardAsync(PlayerChoiceContext choiceContext, Player player, int consumedGlow)

@@ -8,102 +8,127 @@
 
 ---
 
-## 最近一次任务汇报：高速多动流·辉光转换体系（龙之炉心 / 先吃饭吧 + 六张转换牌）（2027-01-02）
+## 最近一次任务汇报：卡牌与遗物名称统一、描述文本精简优化（2027-01-02）
 
-**任务**：按 `任务要求.md` 实现「龙之炉心」「先吃饭吧」两张核心牌及其六张衍生牌（小型/中型/大型转换牌、寿司/饭团/茶泡饭）。只实现这八张牌；未修改星之加护/疾风架势/王之恩赐，未提前实现其它高速多动流卡牌，未改游戏本体/BaseLib/反击流/圣杯试炼。完整实现细节与测试记录见 [CHANGELOG.md `## 3.20` / `## 6.21`](CHANGELOG.md)。
+**任务**：按 `任务要求.md` 统一 12 个卡牌/遗物名称，并以实际代码效果为准重写全部卡牌、遗物、状态（Power）描述，统一术语，补全模组机制说明。只改本地化文本（`Localization` 字符串、`LevelNote` / `FullBlockLine` 说明注入）与依赖旧名称的文本引用；**未改任何数值、费用、稀有度、触发条件、效果逻辑、内部 ID、类名或资源路径**。完整细节见 [CHANGELOG.md `## 3.21` / `## 6.22`](CHANGELOG.md)。
 
-### 一、修改了哪些文件
+### 一、名称修改（全部按任务指定）
 
-**新增源码（9 个）**
+| 对象 | 旧名 | 新名 | 本地化位置 |
+|---|---|---|---|
+| 自带遗物 `ExcaliburRelic` | Excalibur · 誓约胜利之剑 | **Excalibur** | `src/Relics/ExcaliburRelic.cs`（title） |
+| 遗物自带卡牌 `ExcaliburCard` | Excalibur · 誓约胜利之剑 | **Excalibur** | `src/Cards/ExcaliburCard.cs`（title） |
+| 遗物 `FarAvalonRelic` | 遥远的理想城 | **湖之祝福** | `src/Relics/FarAvalonRelic.cs`（title） |
+| 卡牌 `KnightsCounterCard` + 状态 `CounterPower` | 骑士王的迎击 | **狮心反击** | `src/Cards/KnightsCounterCard.cs`、`src/Powers/CounterPower.cs` |
+| 卡牌 `KnightsChallengeCard` | 骑士的挑战 | **决斗宣告** | `src/Cards/KnightsChallengeCard.cs` |
+| 卡牌 `UnmovingCard` + 状态 `UnmovingPower` | 不动如山 | **寸步不让** | `src/Cards/UnmovingCard.cs`、`src/Powers/UnmovingPower.cs` |
+| 卡牌 `CounterAftermathCard` | 守势的余波 | **乘势而起** | `src/Cards/CounterAftermathCard.cs` |
+| 卡牌 `OpportunityPursuitCard` | 破绽追击 | **乘胜追击** | `src/Cards/OpportunityPursuitCard.cs` |
+| 卡牌 `GaleStanceCard` + 状态 `GaleStancePower` | 疾风架势 | **剑风** | `src/Cards/GaleStanceCard.cs`、`src/Powers/GaleStancePower.cs` |
+| 卡牌 `KingsGraceCard` | 王之恩赐 | **领袖气质** | `src/Cards/KingsGraceCard.cs` |
+| 基础牌 `StrikeArtoria` | 打击 | **斩击** | `src/Cards/ArtoriaBasicCards.cs` |
+| 基础牌 `DefendArtoria` | 防御 | **招架** | `src/Cards/ArtoriaBasicCards.cs` |
 
-- `src/Cards/GlowConvertCard.cs`：六张转换牌共用抽象基类（0 费技能 / Token / 自带 Exhaust；读取辉光 → 固定扣除或全部清空 → 按原版接口给收益；固定消耗不足时二次防御）。
-- `src/Cards/DragonHeartCard.cs`：龙之炉心（Skill / Uncommon / 0 费 / Self）。
-- `src/Cards/EatFirstCard.cs`：先吃饭吧（Skill / Uncommon / 1 费 / Self）。
-- `src/Cards/EnergyConvertSmallCard.cs`、`EnergyConvertMediumCard.cs`、`EnergyConvertLargeCard.cs`：小型/中型/大型转换牌（0 费 Skill / Token / Exhaust）。
-- `src/Cards/SushiCard.cs`、`OnigiriCard.cs`、`OchazukeCard.cs`：寿司/饭团/茶泡饭（0 费 Skill / Token / Exhaust）。
-- `src/Testing/ArtoriaTestCardSelector.cs`：DebugOnly 测试用原版 `ICardSelector`（仅 `artoria picker on` 时安装，记录候选并自动选择；正常游玩不存在）。
+- Excalibur 遗物与卡牌同名但仍是两个独立对象：ID 分别 `ARTORIA-EXCALIBUR_RELIC`、`ARTORIA-EXCALIBUR_CARD`，类/文件/图标/语言条目/生成逻辑互不覆盖；遗物描述说明辉光来源与用途，卡牌描述说明宝具伤害与最低辉光；运行时两套文本可同时读出（见 `txt_audit`）。
+- 删除名称及说明中「誓约胜利之剑」的额外解释：两处 title 去掉 ` · 誓约胜利之剑`；`ArtoriaCharacter` 角色简介「最终解放誓约胜利之剑」→「最终解放 Excalibur」。
+- 未改：内部 ID、类名、文件名、图标/占位资源键、卡池注册、起始牌组、费用/稀有度/数值/触发条件/效果；其他未列出的名称保留：直感、反击架势、王之守护、魔力放出、风王结界、风王铁槌、星之加护、龙之炉心、先吃饭吧、小型/中型/大型转换牌、寿司/饭团/茶泡饭、阿瓦隆 · 理想乡、辉光、临时力量、直感的预判、永恒的卡美洛、角色的「亚瑟王传奇」。
+- `Artoria.json`、`assets/`、`ArtoriaCardPool.cs`、角色起始牌组未改。
 
-**修改（1 个，全部是 DebugOnly 测试辅助；旧输出字段未删改）**
+### 二、卡牌描述调整（全部卡牌：基础 / 反击流 / 高速多动流 / 宝具 / Token / 转换牌）
 
-- `src/Testing/ArtoriaConsoleCmd.cs`：新增 `artoria picker [on [idx]|set <idx>|off|reset|log]`、`artoria glow [get|set <n>|add <n>]`、`artoria tryplay <handIdx>`、`artoria modelinfo <cardId>`。
+数值占位符全部沿用 `{...:diff()}`（强化数值自动随等级显示，未改数值）；机制性强化只通过 `LevelNote` 补写当前等级新增内容，不再重复整段效果。最终模板以 `src/Cards` 源码为准：
 
-**构建产物**：`Artoria.dll` 重新构建为 **471,552 字节**，SHA-256 `A3FDE77E5D058F97B8569B723AD9F2E3A748AA71E81A4BF47556F50AA9018F15`（0 错误，仅既有 MSB3539）；仅同步隔离测试实例，未动 `ArtoriaStandalone`/真实游戏 mods/settings/存档。仓库只更新 `README.md`、`CHANGELOG.md` 与源码/DLL；`ArtoriaTests\gl_*`（场景/日志/断言脚本）在仓库外不提交。
-
-**未改**：`ArtoriaCard.cs`、`GlowPower.cs`、`ExcaliburRelic.cs`、第九轮三张牌的 Card/Power、`ArtoriaCardPool.cs`、`ArtoriaCharacter.cs`（起始牌组未加新卡，新卡作为 Uncommon 进入 Artoria 卡池）、`Artoria.json`、`assets/`。
-
-### 二、八张牌的实际实现方式
-
-| 卡牌 | 模型 ID | 类型/稀有度/费用 | 效果 | 实现要点 |
-|---|---|---|---|---|
-| 龙之炉心 | `ARTORIA-DRAGON_HEART_CARD` | Skill / Uncommon / 0 | 从三张能量转换牌中选一张加入手牌 | 原版 `CardSelectCmd.FromChooseACardScreen(..., canSkip:false)` → `CardPileCmd.AddGeneratedCardToCombat(chosen, Hand, player)` |
-| 先吃饭吧 | `ARTORIA-EAT_FIRST_CARD` | Skill / Uncommon / 1 | 从寿司/饭团/茶泡饭中选一张加入手牌 | 同上；选中的一张加入手牌，费用走原版 `EnergyCost`（1 费） |
-| 小型转换牌 | `ARTORIA-ENERGY_CONVERT_SMALL_CARD` | Skill / Token / 0 / Exhaust | 消耗 2 辉光，获得 1 能量 | `PowerCmd.Apply<GlowPower>(-2)` → `PlayerCmd.GainEnergy(1, player)` |
-| 中型转换牌 | `ARTORIA-ENERGY_CONVERT_MEDIUM_CARD` | Skill / Token / 0 / Exhaust | 消耗 9 辉光，获得 3 能量 | `PowerCmd.Apply<GlowPower>(-9)` → `PlayerCmd.GainEnergy(3, player)` |
-| 大型转换牌 | `ARTORIA-ENERGY_CONVERT_LARGE_CARD` | Skill / Token / 0 / Exhaust | 消耗全部辉光，每 3 点获 1 能量（向下取整） | `glow=GlowPower.GetAmount` → `PowerCmd.Remove<GlowPower>` 清空 → `PlayerCmd.GainEnergy(glow/3, player)` |
-| 寿司 | `ARTORIA-SUSHI_CARD` | Skill / Token / 0 / Exhaust | 消耗 4 辉光，抽 2 张 | `PowerCmd.Apply<GlowPower>(-4)` → `CardPileCmd.Draw(ctx, 2, player)` |
-| 饭团 | `ARTORIA-ONIGIRI_CARD` | Skill / Token / 0 / Exhaust | 消耗 8 辉光，抽 4 张 | `PowerCmd.Apply<GlowPower>(-8)` → `CardPileCmd.Draw(ctx, 4, player)` |
-| 茶泡饭 | `ARTORIA-OCHAZUKE_CARD` | Skill / Token / 0 / Exhaust | 消耗全部辉光，每 2 点抽 1 张（向下取整） | `glow=GlowPower.GetAmount` → `PowerCmd.Remove<GlowPower>` 清空 → `CardPileCmd.Draw(ctx, glow/2, player)` |
-
-- **三选一复用原版选择牌机制**：是。复用了原版战斗内选牌入口 `CardSelectCmd.FromChooseACardScreen(choiceContext, candidates, player, canSkip:false)`（原版 `Discovery` 同款）：正常游玩打开原版三选一选牌屏 `NChooseACardSelectionScreen`、不可跳过；本地选择经 `PlayerChoiceSynchronizer` 同步、远端玩家走原版等待；测试/AutoSlay 的 `CardSelectorStack`（`ICardSelector`）注入点同样沿用。三张候选固定（龙之炉心：小/中/大；先吃饭吧：寿司/饭团/茶泡饭），不随机、不一次全加。
-- **生成牌复用原版**：候选与选中牌都是 `CombatState.CreateCard<T>(player)` 的战斗内临时实例；只用 `CardPileCmd.AddGeneratedCardToCombat` 加入选中的 1 张（记录 `CardGenerated` 历史、触发 `AfterCardGeneratedForCombat`、`AfterCardEnteredCombat` 等钩子）；未选两张不加入任何牌堆。不写 Run 牌组。
-- **辉光复用现有系统**：读取 `GlowPower.GetAmount`、固定扣除 `PowerCmd.Apply<GlowPower>(负数)`、全部清空 `PowerCmd.Remove<GlowPower>`（与 Excalibur 清空/遗物获得同一 `GlowPower`）；没有新建资源/Power/存档字段。`GlowPower` 默认不允许负值，到 0 时原版自动移除。
-- **能量与抽牌复用原版**：能量 `PlayerCmd.GainEnergy`；抽牌 `CardPileCmd.Draw`（正常抽牌/洗牌/手牌上限/钩子）。消耗属性由 `CardKeyword.Exhaust` 提供，原版结果牌堆规则让牌进入消耗堆。
-- **描述**：小型/中型「消耗 X 点辉光，获得 Y 点能量。」；大型「消耗全部辉光。每消耗 3 点辉光，获得 1 点能量。」；寿司/饭团「消耗 X 点辉光，抽 Y 张牌。」；茶泡饭「消耗全部辉光。每消耗 2 点辉光，抽 1 张牌。」；系统自动追加 `[gold]消耗[/gold]。`。
-
-### 三、辉光不足、手牌上限等特殊情况的处理
-
-- **固定消耗不足（小 2 / 中 9 / 寿司 4 / 饭团 8）**：`IsPlayable` 要求 `GlowPower.GetAmount(Owner.Creature) >= 成本`，`CanPlay()` 为 False；`OnPlay` 再检查一次并直接 return——不支付、不发收益、牌不动。`TryManualPlay` 也被原版拒绝（实测 `canPlay=False tryManualPlay=False`，辉光/能量/手牌/抽牌堆/消耗堆全不变：gl_fixed_insufficient、gl_sushi、gl_onigiri）。恰好足够（2/9/4/8）时可以正常打出并得到完整收益。
-- **全部转换（大型 / 茶泡饭）**：无最低辉光门槛。先读取当前辉光到局部变量 → `PowerCmd.Remove<GlowPower>` 清空 → 按比例向下取整（整数除法）；辉光 0 时可打出、收益为 0、不产生负数（gl_zero）。实测大型：10→+3、11→+3、12→+4、2→+0、0→+0；茶泡饭：11→抽 5、3→抽 1、1→抽 0、0→抽 0。能量/辉光永不为负；收益为 0 时不调用 `GainEnergy`/`Draw`。
-- **手牌上限（10）**：打出核心牌先离手（−1），选中的一张再加入（+1）。手牌 10 张时打出龙之炉心 → 9 → 选一张 → 回到 10 张，无溢出无丢失（gl_limits）。若外部效果在生成牌加入时使手牌已满，则按原版 `CardPileCmd.Add` 规则把生成牌改放弃牌堆并提示 `HAND_FULL`（未绕开原版）；正常从手牌打核心牌的路径不会触达该分支。
-- **抽牌超过剩余可抽牌**：完全交给原版 `CardPileCmd.Draw`（抽干抽牌堆→必要时把弃牌堆洗回→手牌达上限即停）。实测寿司 4 辉光：draw 5→3、手牌 6→7；饭团 8 辉光：draw 5→1、手牌 6→9；茶泡饭 11 辉光：draw 5→0、手牌 6→10。
-- **消耗堆/洗牌**：六张牌自身带 `Exhaust`，打出后在 exhaust，不在 discard/hand/draw；gl_limits 连续两次结束回合发生真实洗牌（弃牌堆洗回、draw 10、手牌 5），普通核心牌龙之炉心回到抽牌堆，转换牌仍只在消耗堆，未参与洗牌。
-- **永久牌组**：`deck=[…]` 始终是原始 10 张（无任何新卡 ID）；战斗结束清空战斗牌堆，新战斗手牌为基础 5 张 + Excalibur（遗物），无转换牌/核心牌泄漏（gl_newbattle）。Token 稀有度不进战斗奖励/商店。
-- **与现有辉光获取机制兼容**：战斗中通过 Excalibur 遗物获得辉光。打出核心牌 / 转换牌后按遗物规则额外 +2（技能牌、无伤害、无 Buff）：核心牌 0→2；小型 2→0→+2=2；中型 11→2→+2=4；大型 12→0→+2=2；抽牌牌同理（测试在打转换牌前用 `artoria glow set` 设值以精确验证；无遗物场景可直接看到纯扣除）。
-- **强化**：任务未指定两张核心牌与六张衍生牌任何强化档位 → 未自造强化数值（`MaxUpgradeLevel` 沿用基类 2，升级只改标题后缀，无新增效果）。如需 +/++ 效果请产品指定。
-- **既有流派**：未改反击流与第九轮三张高速流牌的代码；`StarBlessingPower` 的减费对 0 费转换牌无影响；星之加护在场时转换牌按其既有「魂缚回收」规则可在下回合被放回抽牌堆顶（星之加护既有机制，不是转换牌自身洗回）；王之恩赐升级手牌中的转换牌只改标题无额外效果。
-- **美术**：复用原版铁甲卡图键占位（非专属卡图）；形态/数值/机制为本次实现范围。
-
-### 四、构建与测试结果
-
-- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **471,552 字节** / SHA-256 `A3FDE77E5D058F97B8569B723AD9F2E3A748AA71E81A4BF47556F50AA9018F15`。
-- 新卡实跑（隔离实例，全部 `Scenario completed successfully` + 0 ERROR/Exception）：13 个 headless 场景 `gl_smoke`、`gl_models`、`gl_core`、`gl_eat_select`、`gl_large`、`gl_sushi`、`gl_onigiri`、`gl_ochazuke`、`gl_ochazuke_small`、`gl_limits`、`gl_newbattle`、`gl_zero`、`gl_fixed_insufficient` + 2 个真实窗口场景 `gl_win_ui`、`gl_win_eat`；断言脚本 `ArtoriaTests\gl_verify.ps1` → **`GL_VERIFY_RESULT pass=221 fail=0`**（报告 `gl_verify_report.txt`）。
-- 关键实测数值（初始能量 53，均加 Excalibur 遗物；括号内为打出后辉光，含遗物 +2）：
-
-| 场景 | 操作（设置辉光） | 实测结果 |
+| 卡牌（新名） | 基础描述（最终文本） | 强化（+ / ++） |
 |---|---|---|
-| gl_core | 龙之炉心 0 费 → 选小/中/大 | 三张候选 Skill/Token/cost 0/Exhaust；每次只加入选中 1 张；核心牌 0 费、能量不变；牌组 10 张不变 |
-| gl_core | 小型（2）| 能量 53→54（+1）；辉光 2→0→遗物 +2=2；消耗堆有小型、弃牌堆无 |
-| gl_core | 中型（先设 9，核心牌 +2 → 11）| 能量 54→57（+3）；辉光 11→2→+2=4；消耗堆有中型 |
-| gl_core | 大型（先设 10，核心牌 +2 → 12）| 能量 57→61（+4）；辉光 12→0→+2=2；消耗堆有大型 |
-| gl_eat_select | 先吃饭吧（1 费）→ 选饭团 | 能量 53→52；三候选 Skill/Token/cost 0/Exhaust；只加入饭团；抽牌堆仍 5 |
-| gl_large | 大型：10/11/12/2/0 辉光 | 能量 +3/+3/+4/+0/+0；均清空；2 与 0 不产生负数；5 张均进消耗堆 |
-| gl_sushi | 寿司 3 辉光（不足）→ 4 辉光 | 3：canPlay=False、TryManualPlay=False、全不变；4：抽 2（draw 5→3，手牌 6→7），辉光 4→0→+2=2 |
-| gl_onigiri | 饭团 7 辉光（不足）→ 8 辉光 | 7：拒绝、全不变；8：抽 4（draw 5→1，手牌 6→9），辉光 8→0→+2=2 |
-| gl_ochazuke | 茶泡饭 11 辉光 | 抽 5（draw 5→0，手牌 6→10=上限），全部 11 点清空→遗物 +2=2 |
-| gl_ochazuke_small | 茶泡饭 1 / 3 辉光 | 1：抽 floor(1/2)=0（draw 5 不变）；3：抽 floor(3/2)=1（draw 5→4） |
-| gl_limits | 手牌 10 张打龙之炉心 | 10→9→选 1 →10，无溢出；两次结束回合后洗牌：龙之炉心回 draw，转换牌只在 exhaust |
-| gl_newbattle | 战斗结束→新战斗 | 战斗牌堆清空；新战斗手牌=5 基础+EXCALIBUR，draw 5、exhaust 空、deck 10 无新卡 |
-| gl_zero | 无遗物、0 辉光打大型/茶泡饭 | 均可打出：能量不变、抽 0、辉光保持 0、牌进消耗堆，无负数 |
-| gl_fixed_insufficient | 无遗物：小型 1/2 辉光、中型 8/9 辉光 | 1/8：canPlay=False、TryManualPlay=False、全不变；2：+1 能量、辉光 0；9：+3 能量、辉光 0 |
+| 斩击 | `造成 {Damage:diff()} 点伤害。` | 6 / 9 / 12（原样） |
+| 招架 | `获得 {Block:diff()} 点格挡。` | 5 / 8 / 11（原样） |
+| 直感 | `{LevelNote}` + `- 攻击：获得 {Block:diff()} 点格挡。` / `- 防御或强化：获得 {TempStrength:diff()} 点临时力量，持续至反击阶段结束。` / `- 施加减益：获得 {Artifact:diff()} 层神器。` / `- 添加负面牌：阻止其本次行动添加 {NegateCards:diff()} 张负面牌。` | `LevelNote`：基础/+「选择一名敌人，根据其当前意图获得对应效果：」；++「对所有敌人分别生效，根据各自当前意图获得对应效果：」 |
+| 魔力放出 | `打出时获得 {GainEnergy:diff()} 点能量。\n每次攻击后，获得 {TempStrength:diff()} 点临时力量，持续至反击阶段结束。` | 能量 1/1/2；临时力量 1/2/2（原样） |
+| 狮心反击 | `获得 {Block:diff()} 点格挡。\n本场战斗中，你受到敌人攻击后，会在敌方回合结束时的反击阶段对攻击者造成 {CounterDamage:diff()} 点反击伤害。完全格挡该次攻击时，这组反击的每次攻击伤害额外增加 {FullBlockBonus:diff()} 点。\n每名敌人每回合最多触发 3 组反击。` | 格挡 6/9/12、反击伤害 2/3/3、完全格挡加成 2/2/3（原样） |
+| 王之守护 | `本场战斗中，每次打出使分担比例提高 {SharePerPlay:diff()}%（最多 {ShareCap:diff()}%），盟友受到的攻击伤害按该比例降低，降低的伤害由你承受（经过你的格挡）。\n盟友受到敌人攻击后，会在敌方回合结束后的反击阶段对攻击者触发 1 组反击。` | + 分担 10%→15%；++ 移除消耗（原样） |
+| 风王结界 | `获得 {Dexterity:diff()} 点敏捷和 {Block:diff()} 点格挡。将一张「风王铁槌」加入抽牌堆底。\n本场战斗中，你的每组反击改为造成 {CounterHits:diff()} 次独立攻击伤害。{LevelNote}` | 格挡 6/9/9、敏捷 1/1/2、反击击数 1/3/4（++ 移除消耗）；++ `LevelNote`：`生成的「风王铁槌」获得一次强化。` |
+| 风王铁槌 | `对一名敌人造成相当于当前格挡 {Percent:diff()}% 的伤害（向下取整）。将一张「风王结界」加入抽牌堆底。` | 75% / 90% / 100% 且 ++ 费用 1→0（原样） |
+| Excalibur（卡牌） | `消耗全部辉光，对所有敌人造成每点辉光 {DamagePerGlow:diff()} 点伤害。需要至少 {GlowCost:diff()} 点辉光。\n打出后，将一张新的 Excalibur 加入手牌。\n当前辉光：{GlowNow}` | 费用 2/1/1；每点辉光伤害 2/2/3；最低辉光始终 8（原样） |
+| 反击架势 | `你的每次反击攻击额外造成 {ExtraPerCounter:diff()} 点伤害，持续至下个反击阶段结束。{LevelNote}` | + 每次反击 2→4；++ `LevelNote`：`反击阶段结束时，对所有敌人造成伤害：本回合每触发 1 组反击，造成 2 点伤害。` |
+| 寸步不让 | `获得 {Block:diff()} 点格挡。直到敌方回合结束，敌人下一次攻击未对你造成生命伤害时，会在反击阶段额外触发 1 组反击。{LevelNote}` | 格挡 8/11/11；++ `LevelNote`：`这次额外反击的每次攻击伤害提高 3 点。` |
+| 决斗宣告 | `选择一名敌人。{LevelNote}` | `LevelNote`：基础「接下来的 1 个反击阶段（敌方回合结束后）中，你的反击均攻击该敌人。」；+ 追加「每次反击攻击额外造成 2 点伤害。」；++「接下来的 2 个反击阶段……」 |
+| 乘势而起 | `在敌方回合结束后的反击阶段中，每有 1 组反击造成未被格挡的伤害，获得 1 点敏捷，最多触发 {MaxTriggers:diff()} 次。` | 上限 3 / 3 / 5；+ 获得原版「保留」（原样，自动显示） |
+| 乘胜追击 | `造成 {Damage:diff()} 点伤害。若目标在上一个反击阶段中受到过你的反击造成的未被格挡伤害，则额外造成 {BonusDamage:diff()} 点伤害，并施加 {Vulnerable:diff()} 层易伤。` | 伤害 7/9/9、额外伤害 7/7/9、易伤 1/1/2（原样） |
+| 永恒的卡美洛 | `本场战斗中，你的格挡不会在回合结束时清除。\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。{LevelNote}` | 费用 3/2/2；++ `LevelNote`：`\n打出时，额外获得 9 点格挡。` |
+| 星之加护 | `本场战斗中，你的卡牌费用降低 1 点（最低为 0）。\n每打出 1 张牌，使其获得[gold]魂缚[/gold]；该牌结算后进入消耗堆（能力牌除外）。\n下回合开始时（抽牌前），将消耗堆中所有带有魂缚的牌移至抽牌堆顶，然后移除其魂缚。` | 费用 3/2/1（原样） |
+| 剑风 | `本回合中，此后每打出 1 张牌，获得 {BlockPerPlay:diff()} 点格挡。` | 2 / 3 / 3（原样） |
+| 领袖气质 | `强化本场战斗中当前已存在的所有可升级卡牌（本牌除外），持续至战斗结束。` | 费用 2/1/1，自带消耗（自动显示，原样） |
+| 龙之炉心 | `从 3 张能量转换牌中选择 1 张，加入手牌。` | 无强化数值（原样） |
+| 先吃饭吧 | `从 3 张食物转换牌中选择 1 张，加入手牌。` | 无强化数值（原样） |
+| 小型转换牌 | `消耗 {GlowCost} 点辉光，获得 {GainEnergy} 点能量。`（文本不变，自动追加 `[gold]消耗[/gold]`） | 无强化数值（原样） |
+| 中型转换牌 | `消耗 {GlowCost} 点辉光，获得 {GainEnergy} 点能量。`（文本不变） | 无强化数值（原样） |
+| 大型转换牌 | `消耗全部辉光，每消耗 {GlowPerEnergy} 点辉光获得 {GainEnergy} 点能量（向下取整）。` | 无强化数值（原样） |
+| 寿司 | `消耗 {GlowCost} 点辉光，抽 {DrawCards} 张牌。`（文本不变） | 无强化数值（原样） |
+| 饭团 | `消耗 {GlowCost} 点辉光，抽 {DrawCards} 张牌。`（文本不变） | 无强化数值（原样） |
+| 茶泡饭 | `消耗全部辉光，每消耗 {GlowPerDraw} 点辉光抽 {DrawCards} 张牌（向下取整）。` | 无强化数值（原样） |
 
-- 既有回归（本构建复跑，场景与断言脚本未改）：
-  - nc（第九轮三张高速流牌）9/9 场景 PASS + `nc_verify.ps1` → **`NC_VERIFY_RESULT pass=179 fail=0`**（`nc_run_summary.txt` / `nc_verify_report.txt`）。
-  - r7（反击流 / 圣杯试炼 headless）24/24 场景 PASS + `r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_rerun_summary.txt` / `r7_verify_report_rerun.txt`）。
-  - r8（试炼/宝具真实窗口）9 个场景：`r8_win_normal_battle`、`r8_win_trial_r1`、`r8_win_trial_fail`、`r8_win_ui_popup_killed`、`r8_win_noble_survive`、`r8_win_noble_kill`、`r8_win_trial_full6`、`r8_trial_relic_fault` 8 个首次 PASS；`r8_win_ui_fault_popup` 首次在 Line 14 报 `'artoria trial win' failed: ARTORIA_TRIAL_WIN not in combat`（`artoria trial start` 后 4 秒 `room=null`、未进入战斗——试炼窗口场景偶发，本轮改动不涉及试炼进入路径）；同一构建同参数单独重跑 **PASS**（`Scenario completed successfully`，0 ERROR/Exception，35s），重跑日志 `r8_win_ui_fault_popup.godot.log` 与截图 `r8_shots\r8_ui_fault_card_screen.png`、`r8_ui_fault_after_rewards.png` 已归档，`r8_run_summary.txt` 保留首次 FAIL 行并追加了重跑 PASS 说明；随后 `r8_verify.ps1` → **`R8_VERIFY_RESULT pass=114 fail=0`**（`r8_verify_report.txt`）。
-- 窗口真实 UI（headless 之外）：
-  - `gl_win_ui`（`-Windowed -FastMode Fast -Resolution 1600x900`，27s）：`artoria model` → `fight CULTISTS_NORMAL` → `card` 龙之炉心 → `play`（**未安装**测试选择器）→ wait 3 → 截图。`artoria trial uistate`：`overlays=1 overlayTop=NChooseACardSelectionScreen mapOpen=0 room=CombatRoom testMode=0`；截图 `ArtoriaTests\gl_shots\gl_ui_dragon_choice.png` 可见原版「选择一张牌」屏三张能量转换牌（均 0 费、技能、消耗；「消耗 2 点辉光，获得 1 点能量」/「消耗 9 点辉光，获得 3 点能量」/「消耗全部辉光。每消耗 3 点辉光，获得 1 点能量」）。
-  - `gl_win_eat`（同参数，27s）：同样走真实 UI，`overlays=1 overlayTop=NChooseACardSelectionScreen room=CombatRoom`；截图 `ArtoriaTests\gl_shots\gl_ui_eat_choice.png` 可见寿司/饭团/茶泡饭三张（均 0 费、技能、消耗；「消耗 4 点辉光，抽 2 张牌」/「消耗 8 点辉光，抽 4 张牌」/「消耗全部辉光。每消耗 2 点辉光，抽 1 张牌」），能量 52/3（已付 1 费）。
-  - 两个窗口场景只为截图而停在选择屏（未注入 picker、未点击选牌）；**选择→只加入一张→手牌上限/消耗堆** 的完整流程由 headless 场景经原版 `ICardSelector` 注入实测；真实鼠标点选未自动化。
-- 说明：`gl_models` 的 `artoria modelinfo` 核对八张牌模型：核心牌 Skill/Uncommon（0 费、1 费）；六张派生 Skill/Token/0 费/canonicalKw={Exhaust}；标题、描述模板正确；`artoria pools` all=26（旧 18 + 新 8）。`artoria desc` 核对六张牌卡面实际显示数值与 `[gold]消耗[/gold]`。
+**修正的实际口径（原描述与代码不一致或遗漏）**：乘势而起补「造成未被格挡的伤害」条件；乘胜追击条件补「未被格挡伤害」；王之守护补「降低的伤害由你承受（经过你的格挡）」；寸步不让触发条件按代码写为「攻击未对你造成生命伤害」（不只「完全格挡」）；直感临时力量补持续至反击阶段结束；大型转换牌/茶泡饭/风王铁槌保留「向下取整」；风王结界/风王铁槌生成的牌明确「加入抽牌堆底」；星之加护补「结算后进入消耗堆（能力牌除外）」与「下回合开始时（抽牌前）」；反击架势/寸步不让/魔力放出按实现改正持续时间/时机（不再写模糊的「本回合中」）。
 
-### 五、仍需人工实机验收
+### 三、遗物描述调整
 
-1. 真实游戏以阿尔托莉雅打出「龙之炉心」「先吃饭吧」：原版三选一选牌屏已在隔离窗口下真实出现并截图（`gl_shots\gl_ui_dragon_choice.png` / `gl_ui_eat_choice.png`，`overlayTop=NChooseACardSelectionScreen`）；但**鼠标/手柄点选候选→只加入一张到手牌**的真实 UI 交互未自动化点击（自动化用原版 `ICardSelector` 注入完成选择路径）。请在真实游戏里点选确认三张候选可点、选后只入手一张、无跳过空选路径。
-2. 真实手牌中查看六张转换牌卡面（0 费、消耗关键词、描述数值、占位卡图），打出后确认进入消耗堆的显示/动画（转换牌未加额外动画调用；核心牌有施法姿态）。
-3. 真实对局中与星之加护、王之恩赐、疾风架势同时使用的手感与边界（星之加护的魂缚回收会把带魂缚的消耗牌放回抽牌堆顶，属既有机制；王之恩赐升级转换牌只改标题）。
-4. 以阿尔托莉雅真实新档从奖励/商店获得两张核心牌并实际使用（本轮用 `card` 命令加入手牌战斗内验证，非奖励流获取，未做真实抽卡/奖励界面点击）。
-5. 专属卡图/美术（当前为原版铁甲占位卡图）；多人联机；旧存档兼容（未新增存档字段，无迁移）。
-6. 强化档位（任务未指定，当前无强化数值；如需 +/++ 请产品指定）。
+| 遗物 | 新描述 |
+|---|---|
+| Excalibur（遗物） | `每场战斗开始时，辉光归零，并将一张 Excalibur 加入手牌。\n每打出 1 张牌，获得 1 点辉光；若该牌未对敌人造成生命伤害，额外获得 1 点；若该牌使你获得增益状态，再额外获得 1 点。\n辉光可用于打出 Excalibur。` |
+| 湖之祝福 | `在篝火处锻造时，可连续强化 2 次。\n两次强化可以用于同一张牌，也可以分别用于两张牌。` |
+| 阿瓦隆 · 理想乡 | `获得时拥有 3 点阿瓦隆能量，能量上限为 5 点。每次完成篝火访问后，恢复 1 点阿瓦隆能量。\n\n每场战斗中，受到致命伤害时，若拥有至少 2 点阿瓦隆能量，消耗 2 点阿瓦隆能量并阻止死亡：恢复最大生命值 25% 的生命（至少 1 点），获得 2 点敏捷（每场战斗 1 次）。\n\n每场战斗中，若拥有至少 1 点阿瓦隆能量，首次受到未被格挡的敌方伤害时，消耗 1 点阿瓦隆能量，获得 12 点格挡。致命伤害先结算复活，再结算这条效果。\n\n当前能量：{Energy}/{MaxEnergy}` |
+
+### 四、状态（Power）说明同步（title / description）
+
+- `CounterPower`（title **狮心反击**）：`敌方回合结束后的反击阶段中，你的反击对攻击者造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 3 组反击；一组反击中的多次攻击只计为 1 组。`；`FullBlockLine`（仅完全格挡加成存在时显示）→ `完全格挡一次攻击时，这组反击的每次攻击伤害额外增加 {FullBlockBonus} 点。`
+- `UnmovingPower`（title **寸步不让**）：`直到敌方回合结束，敌人下一次攻击未对你造成生命伤害时，会在反击阶段额外触发 1 组反击。`
+- `GaleStancePower`（title **剑风**）：`本回合中，此后每打出 1 张牌，获得 {Amount} 点格挡。`
+- `CounterStancePower`（反击架势）：`你的每次反击攻击额外造成 {Amount} 点伤害，持续至下个反击阶段结束。`
+- `KingsGuardPower`（王之守护）：`盟友受到的攻击伤害降低 {Amount}%，降低的伤害由你承受（经过你的格挡）。\n盟友受到敌人攻击后，会在敌方回合结束后的反击阶段对攻击者触发 1 组反击。`
+- `InvisibleAirPower`（风王结界）：`本场战斗中，你的每组反击改为造成 {Hits} 次独立攻击伤害。`
+- `ManaBurstAuraPower`（魔力放出）：`每次攻击后，获得 {Amount} 点临时力量，持续至反击阶段结束。`
+- `ManaBurstStrengthPower`（临时力量）：`力量提高 {Amount} 点，持续至反击阶段结束。`
+- `StarBlessingPower`（星之加护）：与卡面同步（降费数值用 `{Amount}`，其余同上）。
+- `GlowPower`（辉光）：`每场战斗开始时为 0，通过 Excalibur 遗物获得。\n可用于 Excalibur 和转换牌的消耗。\n当前拥有 {Amount} 点辉光。`
+- `EternalCamelotPower`（永恒的卡美洛）：`本场战斗中，你的格挡不会在回合结束时清除。\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。`
+- `InsightGuardPower`（直感的预判）：名称与描述保持不变。
+
+### 五、新增/统一的模组机制说明
+
+- **反击阶段**：统一口径为「敌方回合结束后进入反击阶段 / 敌方回合结束后的反击阶段」；出现在狮心反击、寸步不让、决斗宣告、乘势而起、CounterPower、王之守护、反击架势、魔力放出与临时力量的描述中，明确反击不是立即发生，而是在敌方行动结束后结算。
+- **反击组**：`CounterPower` 状态说明写明「每名敌人每回合最多触发 3 组反击；一组反击中的多次攻击只计为 1 组」；风王结界写「每组反击改为造成 X 次独立攻击伤害」；反击架势 ++ 按「本回合每触发 1 组反击」结算；乘势而起按「每 1 组反击造成未被格挡的伤害」触发 1 点敏捷——避免把一组内的多次攻击误读为多个独立反击请求。
+- **辉光**：遗物 Excalibur 描述给出获得方式（每场战斗开始归零；每打出 1 张牌 +1，未造成生命伤害再 +1，给予增益状态再 +1）与用途（可用于打出 Excalibur）；`GlowPower` 悬浮说明给出定义、来源、用途与当前数量；Excalibur 卡给出消耗方式与最低 8 点要求；六张转换牌与 Excalibur 卡只写「消耗 X 点辉光」，不在每张牌重复解释。
+- **原版词条**：魂缚（`[gold]魂缚[/gold]`）、消耗/保留（关键字系统自动显示）、格挡、敏捷、易伤、神器等沿用原版文本与显示方式，不另造同义解释或关键词。
+- **术语统一**：统一「打出」（不再用「使用」）、「获得 X 点能量」（不再用「恢复」）、「每打出 1 张牌」（不再「每当你…」）、「抽 X 张牌」、「选择一名敌人」、「移至抽牌堆顶」、「持续至战斗结束 / 反击阶段结束」、「格挡」（不出现「护盾」）、「辉光」（不写成魔力/光辉）。
+
+### 六、旧名称残留核查
+
+- 改前源码检索旧名称/「誓约胜利之剑」命中 80 处（本地化、说明注入、注释）；改后 `src/**/*.cs` 对 `誓约胜利之剑|遥远的理想城|骑士王的迎击|骑士的挑战|不动如山|守势的余波|破绽追击|疾风架势|王之恩赐|"打击"|"防御"` 为 **0 命中**；「防御」仅作为意图名（直感「防御或强化」）、流派名（防御反击流）与角色简介（「坚固的防御」）保留，不是卡牌名。
+- 角色简介、遗物、卡牌、Power、`LevelNote`/`FullBlockLine` 文本全部更新；源码注释同步；历史 CHANGELOG 旧记录不改写（历史事实），本 README 与 CHANGELOG 新章节使用新名。
+- 测试断言同步：`ArtoriaTests\gl_verify.ps1`（龙之炉心/先吃饭吧/大型转换牌/茶泡饭的模板与卡面文本）、`nc_verify.ps1`（星之加护、领袖气质、剑风标题/描述/预览）更新，并保持 UTF-8 BOM；其余回归脚本不含卡牌文本断言。
+
+### 七、仍需你确认（过长 / 歧义 / 需决定）
+
+1. **阿瓦隆 · 理想乡**仍有 4 段（约 200 字）：为不丢「复活先于护盾 / 每场战斗 1 次 / 至少 1 点生命 / 复活后再结算首次护盾」而加长；若可接受简化，可删去最后一句「致命伤害先结算复活，再结算这条效果。」（但会失去顺序说明）。
+2. **狮心反击 / 王之守护 / 星之加护**为 2–3 行；反击阶段/反击组的完整机制集中在状态（Power）说明与首次出现的卡面上，其他涉及反击的牌只写时机或术语，未逐张完整重复解释——若希望每张牌都自带完整说明，会更长。
+3. **Excalibur（卡牌）**保留动态行「当前辉光：{GlowNow}」（已删除「（可用：是/否）」）；是否连当前辉光也去掉？
+4. **「向下取整」**保留在大型转换牌/茶泡饭/风王铁槌；可改为「不足 X 点不计」等更玩家化的表达。
+5. **直感**的意图类别沿用游戏意图名（攻击 / 防御或强化 / 施加减益 / 添加负面牌）；如原版中文意图名称不同请指出。
+6. **反击架势 / 寸步不让 / 魔力放出**的时限按实现写成「持续至下个反击阶段结束 / 直到敌方回合结束 / 持续至反击阶段结束」，而非原描述的「本回合中」；若你偏好「本回合中」的口吻可回退，但可能让人误解触发时机。
+
+### 八、构建与测试结果
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **472,576 字节** / SHA-256 `340CECAC9A9D2F559449F909DDD1D58D1E4805BC2A0DF7FF76D37D3646E821EA`（仅字符串长度变化）。
+- 本轮文本相关回归（新构建、隔离实例；全部 `Scenario completed successfully` + 0 ERROR/Exception）：
+  - **nc 全套** `run_nc_all.ps1`：9/9 场景 PASS，`nc_verify.ps1` → **`NC_VERIFY_RESULT pass=179 fail=0`**（`ArtoriaTests\nc_run_summary.txt` / `nc_verify_report.txt`）。
+  - **gl 全套** `run_gl_all.ps1`（本轮新增，仓库外）：15/15 场景 PASS（13 headless + 2 个 `-Windowed -FastMode Fast -Resolution 1600x900` 窗口场景 `gl_win_ui`、`gl_win_eat`），`gl_verify.ps1` → **`GL_VERIFY_RESULT pass=221 fail=0`**（`gl_run_summary.txt` / `gl_verify_report.txt`）；窗口截图重新生成到 `ArtoriaTests\gl_shots\gl_ui_dragon_choice.png`、`gl_ui_eat_choice.png`。
+  - 初始 nc 失败的说明：隔离实例因 Steam 未运行弹出 `NGenericPopup` 占屏（`artoria trial uistate` 显示 `modal=NGenericPopup room=CombatRoom`），导致 `endturn` 报 `something else owns the screen`；用模组已有测试辅助 `artoria dismiss` 清除后，同构建同场景全部通过（**不是产品回归**）。仓库外 22 个 nc/gl 场景开头已补 `artoria dismiss`（`gl_win_*`、r7/r8/r9 原本已有），不影响任何断言。
+- **运行时文本审计**（`ArtoriaTests\txt_audit.txt`，仓库外新增）：`artoria texts`（角色/遗物/全部 Power 的格式化文本）+ `artoria pools` + 26 张卡的 `artoria modelinfo` + `artoria state`；核对每张卡新 title、新描述关键句、遗物/Power/角色新名、`ARTORIA-EXCALIBUR_RELIC` 与 `ARTORIA-EXCALIBUR_CARD` 两套文本同时正确、输出中无旧名称残留。结果：**`TXT_AUDIT_RESULT pass=82 fail=0`**（场景 `Scenario completed successfully` + 0 ERROR/Exception；报告 `ArtoriaTests\txt_audit_report.txt`；详见 CHANGELOG 6.22.4）。
+- **既有回归（本构建重跑）**：r7 24/24 场景 PASS、`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_rerun_summary.txt` / `r7_verify_report_rerun.txt`）；r8 首轮 8/9 场景 PASS（`r8_win_trial_r1` 在最后一张截图时窗口 10 秒无新帧，属窗口渲染偶发——此前全部状态/弹窗/选牌步骤正常；同参数重跑 **PASS** 并重新归档 7 张截图），`r8_verify.ps1` → **`R8_VERIFY_RESULT pass=114 fail=0`**（`r8_run_summary.txt` / `r8_verify_report.txt`）；r9 5/5 场景 PASS（2 headless + 3 窗口），`r9_verify.ps1` → **`R9_VERIFY_RESULT pass=47 fail=0`**（首跑唯一失败为 r9 脚本中过时的卡池数量断言 18——第十一轮新增 8 张后已为 26 张，更新该断言后全过；`r9_run_summary.txt` / `r9_verify_report.txt`）。
+
+### 九、未改 / 限制
+
+- 只改本地化文本与文本说明注入；未改数值、费用、稀有度、卡池、机制、存档、圣杯试炼、动画、语音、资源；未改 `Artoria.json`/`assets/`；未同步真实游戏 mods / `ArtoriaStandalone`；仅隔离测试实例。
+- 未做真实游戏人工逐屏验收（卡牌选择/图鉴/预览由 `modelinfo`、卡面 `cur=[…]`、窗口选择屏截图与 `txt_audit` 覆盖）；真实鼠标点选卡牌/图鉴界面仍建议人工确认一次。
 
 ---
 
@@ -111,9 +136,10 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.20` / `## 6.21` — 2027-01-02 高速多动流·辉光转换体系：龙之炉心 / 先吃饭吧 + 六张转换牌（本轮）
+- `## 3.21` / `## 6.22` — 2027-01-02 卡牌与遗物名称统一、描述文本精简优化（本轮）
+- `## 3.20` / `## 6.21` — 2027-01-02 高速多动流·辉光转换体系：龙之炉心 / 先吃饭吧 + 六张转换牌
 - `## 3.19` / `## 6.20` — 2027-01-02 商店黑屏根因修复（卡池 Attack 不足兜底）+ 宝具舞台释放计数修复 + UI 树诊断
-- `## 3.18` / `## 6.19` — 2027-01-02 高速多动流三张核心卡牌：星之加护 / 疾风架势 / 王之恩赐
+- `## 3.18` / `## 6.19` — 2027-01-02 高速多动流三张核心卡牌：星之加护 / 疾风架势 / 王之恩赐（现名：星之加护 / 剑风 / 领袖气质）
 - `## 3.17` / `## 6.18` — 2027-01-02 黑屏专项修复（UI 异步等待 / 奖励与失败兜底 / 宝具舞台生命周期）
 - `## 3.16` / `## 6.17` — 2027-01-01 圣杯试炼改版第二阶段（即时奖励 / 独立奖励记录与失败回滚 / 完整台词 / 读档恢复）
 - `## 3.15` / `## 6.16` — 2027-01-01 圣杯试炼改版第一阶段（篝火外观 / 六轮遭遇 / 基础+额外奖励）

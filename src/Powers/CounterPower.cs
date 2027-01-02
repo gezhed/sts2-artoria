@@ -15,11 +15,11 @@ namespace Artoria.Powers;
 
 /// <summary>
 /// 反击核心（常驻战斗内 Buff）。
-/// Amount = 每次反击攻击的基础伤害（由「骑士王的迎击」叠加；只有王之守护 / 不动如山 / 骑士的挑战时默认为 2）。
+/// Amount = 每次反击攻击的基础伤害（由「狮心反击」叠加；只有王之守护 / 寸步不让 / 决斗宣告时默认为 2）。
 ///
 /// 从 2027-01-01 起，本 Power 不再在 AfterDamageReceived / AfterDamageGiven 中即时反击：
 ///  · 敌方每个 AttackCommand 结束后，由 CounterPhase.CollectFromAttackAsync 依据完整攻击结果生成「反击请求」（一组）；
-///  · 每名敌人每回合最多入队 3 组（_used 按敌人计数；同一 AttackCommand 的多个来源合并为一组，不动如山的额外请求单独成组）；
+///  · 每名敌人每回合最多入队 3 组（_used 按敌人计数；同一 AttackCommand 的多个来源合并为一组，寸步不让的额外请求单独成组）；
 ///  · 所有请求进入统一的反击阶段（CounterPhase.RunIfNeededAsync，在敌方回合结束、玩家回合开始之前执行），
 ///    按队列顺序逐组播放剑击动画并在每一击的命中时点结算独立伤害。
 /// 反击伤害通过 CreatureCmd.Damage + ValueProp.Move 结算：吃力量、易伤等常规攻击修正（临时力量可以强化反击），
@@ -37,36 +37,36 @@ public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescrip
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "骑士王的迎击"),
-        ("description", "你的每次反击攻击造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 3 组反击。")
+        ("title", "狮心反击"),
+        ("description", "敌方回合结束后的反击阶段中，你的反击对攻击者造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 3 组反击；一组反击中的多次攻击只计为 1 组。")
     };
 
     /// <summary>
     /// 把「完全格挡额外伤害」注入 Power 悬浮说明（游戏默认只注入 Amount）。
-    /// 只有拥有「骑士王的迎击」时 FullBlockBonus 才大于 0；仅由王之守护 / 骑士的挑战 / 不动如山建立的共享反击核心
+    /// 只有拥有「狮心反击」时 FullBlockBonus 才大于 0；仅由王之守护 / 决斗宣告 / 寸步不让建立的共享反击核心
     /// 不启用完全格挡加成（值为 0），这时不显示该句，避免出现「额外增加 0 点」。
     /// </summary>
     public void AddDumbVariablesToPowerDescription(LocString description)
     {
-        description.Add("FullBlockLine", FullBlockBonus > 0 ? $"完全格挡时，反击伤害额外增加 {FullBlockBonus} 点。" : "");
+        description.Add("FullBlockLine", FullBlockBonus > 0 ? $"完全格挡一次攻击时，这组反击的每次攻击伤害额外增加 {FullBlockBonus} 点。" : "");
     }
 
-    /// <summary>「骑士王的迎击」是否已打出（决定阿尔托莉雅自己受击时是否产生反击请求）。</summary>
+    /// <summary>「狮心反击」是否已打出（决定阿尔托莉雅自己受击时是否产生反击请求）。</summary>
     public bool SelfRetaliateEnabled;
 
     /// <summary>完全格挡一次敌人攻击时，每次反击攻击额外增加的反击伤害。</summary>
     public int FullBlockBonus;
 
-    /// <summary>「骑士的挑战」指定的集火目标；null 表示当前没有集火。</summary>
+    /// <summary>「决斗宣告」指定的集火目标；null 表示当前没有集火。</summary>
     public Creature? FocusTarget;
 
     /// <summary>集火效果剩余的敌人回合数（= 反击阶段数）：基础 1、++ 2；0 表示没有集火。</summary>
     public int FocusStagesRemaining;
 
-    /// <summary>集火期间每次反击攻击额外增加的伤害（「骑士的挑战+ / ++」）。</summary>
+    /// <summary>集火期间每次反击攻击额外增加的伤害（「决斗宣告+ / ++」）。</summary>
     public int FocusDamageBonus;
 
-    /// <summary>指定集火目标与持续的反击阶段数（由「骑士的挑战」调用）。</summary>
+    /// <summary>指定集火目标与持续的反击阶段数（由「决斗宣告」调用）。</summary>
     public void SetFocus(Creature target, int stages, int bonusDamage)
     {
         FocusTarget = target;

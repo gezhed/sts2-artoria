@@ -20,7 +20,7 @@ public sealed class GlowPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "辉光"),
-        ("description", "当前拥有 {Amount} 点辉光。")
+        ("description", "每场战斗开始时为 0，通过 Excalibur 遗物获得。\n可用于 Excalibur 和转换牌的消耗。\n当前拥有 {Amount} 点辉光。")
     };
 
     /// <summary>读取某个生物身上当前的辉光；没有则 0。</summary>

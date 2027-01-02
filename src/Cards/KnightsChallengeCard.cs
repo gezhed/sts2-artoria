@@ -12,9 +12,9 @@ using MegaCrit.Sts2.Core.Localization.DynamicVars;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 骑士的挑战（技能牌，1 费，罕见，选择一名敌人）。
+/// 决斗宣告（技能牌，1 费，罕见，选择一名敌人）。
 /// 指定一名敌人为集火目标：在接下来的反击阶段（到下一个敌方回合结束）中，
-/// 阿尔托莉雅造成的所有反击伤害（迎击 / 王之守护 / 不动如山）都集中攻击该目标，而不再攻击触发反击的敌人。
+/// 阿尔托莉雅造成的所有反击伤害（狮心反击 / 王之守护 / 寸步不让）都集中攻击该目标，而不再攻击触发反击的敌人。
 /// 集火状态保存在共享的 CounterPower 上，不增加或改变反击触发次数上限（仍由 CounterPower 统一判定 3 次）。
 /// 强化（+）：集火期间每次反击额外造成 2 点伤害。
 /// 强化（++）：保持 +2 的额外伤害，集火效果延续至下一次反击阶段（共 2 个敌方回合；基础 / + 仅 1 个）。
@@ -34,7 +34,7 @@ public sealed class KnightsChallengeCard : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "骑士的挑战"),
+        ("title", "决斗宣告"),
         ("description", "选择一名敌人。{LevelNote}")
     };
 
@@ -42,12 +42,12 @@ public sealed class KnightsChallengeCard : ArtoriaCard
     {
         get
         {
-            string stages = CurrentUpgradeLevel >= 2 ? "两次" : "一次";
-            string text = $"接下来{stages}反击阶段中，你的反击均攻击该敌人。";
+            string stages = CurrentUpgradeLevel >= 2 ? "2" : "1";
+            string text = $"接下来的 {stages} 个反击阶段（敌方回合结束后）中，你的反击均攻击该敌人。";
             if (CurrentUpgradeLevel >= 1)
             {
                 int bonus = (int)DynamicVars["FocusBonus"].BaseValue;
-                text += $"每次反击额外造成 {bonus} 点伤害。";
+                text += $"每次反击攻击额外造成 {bonus} 点伤害。";
             }
             return text;
         }

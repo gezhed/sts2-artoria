@@ -197,7 +197,7 @@ public static class ArtoriaAnim
 
     // ---- 供卡牌/反击阶段调用的表现层入口 ----
 
-    /// <summary>魔力放出 / 直感 / 骑士的挑战 / 反击架势 / 骑士王的迎击：举剑、蓄力、应战（spell）。</summary>
+    /// <summary>魔力放出 / 直感 / 决斗宣告 / 反击架势 / 狮心反击：举剑、蓄力、应战（spell）。</summary>
     public static void PlaySpell(Creature? creature)
     {
         CancelLunge(creature);
@@ -208,7 +208,7 @@ public static class ArtoriaAnim
         Play(creature, TriggerSpell);
     }
 
-    /// <summary>风王结界 / 王之守护 / 不动如山 / 防御：守护与格挡姿态（spell02）。</summary>
+    /// <summary>风王结界 / 王之守护 / 寸步不让 / 招架：守护与格挡姿态（spell02）。</summary>
     public static void PlaySpell02(Creature? creature)
     {
         CancelLunge(creature);

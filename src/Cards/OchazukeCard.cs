@@ -27,7 +27,7 @@ public sealed class OchazukeCard : GlowConvertCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "茶泡饭"),
-        ("description", "消耗全部辉光。每消耗 {GlowPerDraw} 点辉光，抽 {DrawCards} 张牌。")
+        ("description", "消耗全部辉光，每消耗 {GlowPerDraw} 点辉光抽 {DrawCards} 张牌（向下取整）。")
     };
 
     protected override async Task GrantRewardAsync(PlayerChoiceContext choiceContext, Player player, int consumedGlow)

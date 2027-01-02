@@ -9,7 +9,7 @@ using MegaCrit.Sts2.Core.Models;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 王之恩赐（技能牌，2 费，稀有；目标自己；附带消耗）。
+/// 领袖气质（技能牌，2 费，稀有；目标自己；附带消耗）。
 ///  · 强化当前战斗中所有已存在的卡牌，持续至战斗结束。
 ///    直接参照原版「神化」Apotheosis 的实现：遍历 Owner.PlayerCombatState.AllCards
 ///    （手牌 / 抽牌堆 / 弃牌堆 / 消耗堆 / 出牌堆），对除自身外所有可升级的牌调用 CardCmd.Upgrade(card)。
@@ -32,8 +32,8 @@ public sealed class KingsGraceCard : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "王之恩赐"),
-        ("description", "强化当前战斗中所有已存在的卡牌，持续至本场战斗结束。")
+        ("title", "领袖气质"),
+        ("description", "强化本场战斗中当前已存在的所有可升级卡牌（本牌除外），持续至战斗结束。")
     };
 
     protected override Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

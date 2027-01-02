@@ -39,8 +39,8 @@ public sealed class ExcaliburRelic : ArtoriaRelic
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "Excalibur · 誓约胜利之剑"),
-        ("description", "战斗开始时，将一张 Excalibur 加入手牌。\n每当你打出一张牌，获得 1 点辉光；若该牌未造成生命伤害，额外获得 1 点；若该牌给予你增益，再额外获得 1 点。")
+        ("title", "Excalibur"),
+        ("description", "每场战斗开始时，辉光归零，并将一张 Excalibur 加入手牌。\n每打出 1 张牌，获得 1 点辉光；若该牌未对敌人造成生命伤害，额外获得 1 点；若该牌使你获得增益状态，再额外获得 1 点。\n辉光可用于打出 Excalibur。")
     };
 
     private CardStats StatFor(CardModel card)

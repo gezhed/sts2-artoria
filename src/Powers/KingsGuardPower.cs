@@ -21,7 +21,7 @@ namespace Artoria.Powers;
 ///  · 转移的伤害以 ValueProp.Unpowered 直接对阿尔托莉雅结算：正常经过她自己的格挡判定，
 ///    不再算作一次新的敌人攻击（不会重复触发减伤/反击），也不会被重复计算；
 ///  · 盟友承担剩余伤害（由游戏原生伤害结算施加给盟友）；
-///  · 同时对攻击者触发一次反击，计数走 CounterPower（与骑士王的迎击共享每敌人每回合 3 次上限）。
+///  · 同时对攻击者触发一次反击，计数走 CounterPower（与狮心反击共享每敌人每回合 3 组上限）。
 /// </summary>
 public sealed class KingsGuardPower : ArtoriaPower
 {
@@ -34,7 +34,7 @@ public sealed class KingsGuardPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "王之守护"),
-        ("description", "盟友受到的攻击伤害降低 {Amount}%，被分担的伤害由你承担。盟友受到敌人攻击时，对攻击者触发一次反击。")
+        ("description", "盟友受到的攻击伤害降低 {Amount}%，降低的伤害由你承受（经过你的格挡）。\n盟友受到敌人攻击后，会在敌方回合结束后的反击阶段对攻击者触发 1 组反击。")
     };
 
     private readonly Dictionary<Creature, int> _pendingTransfer = new Dictionary<Creature, int>();

@@ -38,7 +38,7 @@ public sealed class ManaBurstCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "魔力放出"),
-        ("description", "打出时恢复 {GainEnergy:diff()} 点能量。\n本回合中，每当你攻击后，获得 {TempStrength:diff()} 点临时力量，持续至反击阶段结束。")
+        ("description", "打出时获得 {GainEnergy:diff()} 点能量。\n每次攻击后，获得 {TempStrength:diff()} 点临时力量，持续至反击阶段结束。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

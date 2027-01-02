@@ -43,7 +43,7 @@ public sealed class StarBlessingPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "星之加护"),
-        ("description", "本场战斗中，你的卡牌费用降低 {Amount} 点（最低为 0）。每当你打出一张牌，使其获得[gold]魂缚[/gold]；在你的下个回合开始时，将消耗堆中所有带有魂缚的牌放回抽牌堆顶，然后移除这些牌的魂缚。")
+        ("description", "本场战斗中，你的卡牌费用降低 {Amount} 点（最低为 0）。\n每打出 1 张牌，使其获得[gold]魂缚[/gold]；该牌结算后进入消耗堆（能力牌除外）。\n下回合开始时（抽牌前），将消耗堆中所有带有魂缚的牌移至抽牌堆顶，然后移除其魂缚。")
     };
 
     /// <summary>由本 Power 成功施加过魂缚的卡牌（辅助标记，防原版魂缚锁链在回合结束清除 Bound 后无法识别）。</summary>

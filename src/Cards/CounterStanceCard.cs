@@ -35,7 +35,7 @@ public sealed class CounterStanceCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "反击架势"),
-        ("description", "本回合中，每次反击额外造成 {ExtraPerCounter:diff()} 点伤害。{LevelNote}")
+        ("description", "你的每次反击攻击额外造成 {ExtraPerCounter:diff()} 点伤害，持续至下个反击阶段结束。{LevelNote}")
     };
 
     protected override string LevelNote
@@ -47,7 +47,7 @@ public sealed class CounterStanceCard : ArtoriaCard
                 return "";
             }
             int perTrigger = (int)DynamicVars["FinishPerTrigger"].BaseValue;
-            return $"反击阶段结束时，对所有敌人造成伤害，每次反击触发造成 {perTrigger} 点伤害。";
+            return $"反击阶段结束时，对所有敌人造成伤害：本回合每触发 1 组反击，造成 {perTrigger} 点伤害。";
         }
     }
 

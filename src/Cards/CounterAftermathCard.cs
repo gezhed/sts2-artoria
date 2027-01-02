@@ -9,7 +9,7 @@ using MegaCrit.Sts2.Core.Localization.DynamicVars;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 守势的余波（技能牌，1 费，稀有；不消耗）。
+/// 乘势而起（技能牌，1 费，稀有；不消耗）。
 /// 在本回合结束后的统一反击阶段中，每完成一组有效反击获得 1 点永久敏捷，最多触发 MaxTriggers 次。
 ///  · 基础：最多 3 次；
 ///  · +：获得原版「保留」关键词（不写进描述正文，由游戏自动显示），触发上限仍为 3 次；
@@ -32,8 +32,8 @@ public sealed class CounterAftermathCard : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "守势的余波"),
-        ("description", "在本回合结束后的反击阶段中，每完成一组反击，获得 1 点敏捷，最多触发 {MaxTriggers:diff()} 次。")
+        ("title", "乘势而起"),
+        ("description", "在敌方回合结束后的反击阶段中，每有 1 组反击造成未被格挡的伤害，获得 1 点敏捷，最多触发 {MaxTriggers:diff()} 次。")
     };
 
     protected override Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

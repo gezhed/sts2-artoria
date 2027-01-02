@@ -9,7 +9,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 
 namespace Artoria.Cards;
 
-/// <summary>阿尔托莉雅的基础攻击牌「打击」：6 伤害；+ 为 9；++ 为 12。</summary>
+/// <summary>阿尔托莉雅的基础攻击牌「斩击」：6 伤害；+ 为 9；++ 为 12。</summary>
 public sealed class StrikeArtoria : ArtoriaCard
 {
     protected override string ArtKey => "strike_ironclad";
@@ -23,7 +23,7 @@ public sealed class StrikeArtoria : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "打击"),
+        ("title", "斩击"),
         ("description", "造成 {Damage:diff()} 点伤害。")
     };
 
@@ -61,7 +61,7 @@ public sealed class StrikeArtoria : ArtoriaCard
     }
 }
 
-/// <summary>阿尔托莉雅的基础防御牌「防御」：5 格挡；+ 为 8；++ 为 11。</summary>
+/// <summary>阿尔托莉雅的基础防御牌「招架」：5 格挡；+ 为 8；++ 为 11。</summary>
 public sealed class DefendArtoria : ArtoriaCard
 {
     protected override string ArtKey => "defend_ironclad";
@@ -75,7 +75,7 @@ public sealed class DefendArtoria : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "防御"),
+        ("title", "招架"),
         ("description", "获得 {Block:diff()} 点格挡。")
     };
 

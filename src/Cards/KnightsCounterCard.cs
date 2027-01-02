@@ -13,9 +13,9 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Cards;
 
 /// <summary>
-/// 骑士王的迎击（能力牌，1 费，罕见）。
+/// 狮心反击（能力牌，1 费，罕见）。
 /// 获得格挡；本场战斗中每当阿尔托莉雅受到敌人攻击，在该次攻击结算后对攻击者进行反击。
-/// 每个敌人每回合最多触发 3 次反击（与王之守护共享上限，由 CounterPower 统一计数）。
+/// 每个敌人每回合最多触发 3 组反击（与王之守护共享上限，由 CounterPower 统一计数）。
 /// 完全格挡该次攻击伤害时反击伤害额外提高。
 /// </summary>
 public sealed class KnightsCounterCard : ArtoriaCard
@@ -35,8 +35,8 @@ public sealed class KnightsCounterCard : ArtoriaCard
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "骑士王的迎击"),
-        ("description", "获得 {Block:diff()} 点格挡。\n本场战斗中，受到敌人攻击后，对攻击者造成 {CounterDamage:diff()} 点反击伤害。完全格挡时，反击伤害额外增加 {FullBlockBonus:diff()} 点。\n每名敌人每回合最多触发 3 次。")
+        ("title", "狮心反击"),
+        ("description", "获得 {Block:diff()} 点格挡。\n本场战斗中，你受到敌人攻击后，会在敌方回合结束时的反击阶段对攻击者造成 {CounterDamage:diff()} 点反击伤害。完全格挡该次攻击时，这组反击的每次攻击伤害额外增加 {FullBlockBonus:diff()} 点。\n每名敌人每回合最多触发 3 组反击。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)

@@ -36,12 +36,12 @@ public sealed class EternalCamelotCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "永恒的卡美洛"),
-        ("description", "本场战斗中，你的格挡不会在回合结束时清除。\n\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。{LevelNote}")
+        ("description", "本场战斗中，你的格挡不会在回合结束时清除。\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。{LevelNote}")
     };
 
     /// <summary>只有 ++ 阶段才显示「打出时，额外获得 9 点格挡」。</summary>
     protected override string LevelNote =>
-        CurrentUpgradeLevel >= 2 ? $"\n\n打出时，额外获得 {(int)DynamicVars["ExtraBlock"].BaseValue} 点格挡。" : "";
+        CurrentUpgradeLevel >= 2 ? $"\n打出时，额外获得 {(int)DynamicVars["ExtraBlock"].BaseValue} 点格挡。" : "";
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {

@@ -28,7 +28,7 @@ public sealed class CounterStancePower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "反击架势"),
-        ("description", "本回合中，每次反击额外造成 {Amount} 点伤害。")
+        ("description", "你的每次反击攻击额外造成 {Amount} 点伤害，持续至下个反击阶段结束。")
     };
 
     /// <summary>++ 的终结倍率：本回合每累计触发 1 次反击，结束时对每名敌人造成的伤害；0 = 没有终结效果。</summary>

@@ -15,7 +15,7 @@ namespace Artoria.Cards;
 /// 王之守护（能力牌，1 费，罕见）。
 /// 本场战斗中，阿尔托莉雅的盟友受到的攻击伤害按分担比例降低，被减免的部分转移给阿尔托莉雅
 /// （转移的伤害照常经过阿尔托莉雅自己的格挡判定）；盟友受到敌人攻击时对攻击者反击一次，
-/// 与骑士王的迎击共享“每个敌人每回合 3 次”的反击上限。
+/// 与狮心反击共享“每个敌人每回合 3 组”的反击上限。
 /// 基础版：每次打出分担比例 +10%（上限 40%），消耗。
 /// 强化（+）：每次打出分担比例 +15%，仍消耗。
 /// 强化（++）：移除消耗，可在战斗中再次打出并继续叠加分担比例（上限 40%）。
@@ -40,7 +40,7 @@ public sealed class KingsGuardCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "王之守护"),
-        ("description", "本场战斗中，盟友受到的攻击伤害降低，每次打出使分担比例提高 {SharePerPlay:diff()}%，最多 {ShareCap:diff()}%。盟友受到敌人攻击时，对攻击者触发一次反击。")
+        ("description", "本场战斗中，每次打出使分担比例提高 {SharePerPlay:diff()}%（最多 {ShareCap:diff()}%），盟友受到的攻击伤害按该比例降低，降低的伤害由你承受（经过你的格挡）。\n盟友受到敌人攻击后，会在敌方回合结束后的反击阶段对攻击者触发 1 组反击。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
@@ -60,7 +60,7 @@ public sealed class KingsGuardCard : ArtoriaCard
             await PowerCmd.Apply<KingsGuardPower>(choiceContext, Owner.Creature, delta, Owner.Creature, this);
         }
 
-        // 反击是共享系统：没有骑士王的迎击时，王之守护也要保证反击核心存在（基础反击伤害 2 点）。
+        // 反击是共享系统：没有狮心反击时，王之守护也要保证反击核心存在（基础反击伤害 2 点）。
         if (!Owner.Creature.Powers.OfType<CounterPower>().Any())
         {
             await PowerCmd.Apply<CounterPower>(choiceContext, Owner.Creature, 2m, Owner.Creature, this);

@@ -15,7 +15,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 
 namespace Artoria.Powers;
 
-/// <summary>一组反击请求：一次敌方 AttackCommand 最多产生一组基础请求 + 一组不动如山额外请求。</summary>
+/// <summary>一组反击请求：一次敌方 AttackCommand 最多产生一组基础请求 + 一组寸步不让额外请求。</summary>
 public sealed class CounterRequest
 {
     /// <summary>触发这次请求的敌人（AttackCommand 的 Attacker）。</summary>
@@ -24,13 +24,13 @@ public sealed class CounterRequest
     /// <summary>整次 AttackCommand 对阿尔托莉雅本人的每一段都被格挡（WasFullyBlocked）→ 迎击的完全格挡加伤。</summary>
     public bool FullyBlocked;
 
-    /// <summary>整次 AttackCommand 对阿尔托莉雅本人没有造成任何实际生命伤害（且至少有一段命中）→ 不动如山判定。</summary>
+    /// <summary>整次 AttackCommand 对阿尔托莉雅本人没有造成任何实际生命伤害（且至少有一段命中）→ 寸步不让判定。</summary>
     public bool NoLifeDamage;
 
-    /// <summary>不动如山 ++ 的额外伤害（仅 FromUnmoving 请求非 0）。</summary>
+    /// <summary>寸步不让 ++ 的额外伤害（仅 FromUnmoving 请求非 0）。</summary>
     public int ExtraDamage;
 
-    /// <summary>是否由不动如山额外产生。</summary>
+    /// <summary>是否由寸步不让额外产生。</summary>
     public bool FromUnmoving;
 
     /// <summary>本敌方回合第几组请求（入队序号）。</summary>
@@ -42,7 +42,7 @@ public sealed class CounterRequest
 ///
 /// 概念严格区分：
 ///  · 反击请求次数（组）：一次敌方 AttackCommand 依据完整结果产生的反击事件；每名敌人每回合最多 3 组（CounterPower.TryReserve 计数）。
-///    王之守护 / 骑士王的迎击对同一次敌方攻击合并为一组；不动如山的额外反击单独成一组。
+///    王之守护 / 狮心反击对同一次敌方攻击合并为一组；寸步不让的额外反击单独成一组。
 ///  · 独立攻击次数（击）：一组请求按当前风王结界反击模式造成 1 / 3 / 4 次独立伤害（InvisibleAirPower.CounterHits），
 ///    每一击都单独走 CreatureCmd.Damage，各自吃力量（含本组前面各击触发的临时力量）/易伤等修正。
 ///  · 动画次数（剑）：每击对应一段剑击动画与一个命中时点（attack_b → spell02 → spell → fsm_attack_ex），由 ArtoriaAnim 串行播放、等待命中。
@@ -53,7 +53,7 @@ public sealed class CounterRequest
 ///  3. 每组播放对应剑击动画（ArtoriaAnim.PerformCounterAsync）；
 ///  4. 每次剑击命中时结算该击的独立伤害，随后触发魔力放出（每击一次）——反击不是 AttackCommand，不会产生新请求；
 ///  5. 所有请求完成后，结算反击架势 ++ 的全体追加伤害（fsm_attack_ex 命中时点结算）；
-///  6. 统一清理：反击架势、剩余不动如山、集火阶段 -1、魔力放出光环、临时力量（扣回力量）；
+///  6. 统一清理：反击架势、剩余寸步不让、集火阶段 -1、魔力放出光环、临时力量（扣回力量）；
 ///  7. 返回后游戏原流程继续：CheckWinCondition → SwitchSides → 正常玩家回合开始。
 ///  整个阶段不抽牌、不恢复能量、不触发任何玩家回合开始效果（这些仍只由游戏正常 StartTurn 执行）。
 /// </summary>
@@ -155,9 +155,9 @@ public static class CounterPhase
 
     /// <summary>
     /// 依据整次 AttackCommand 的完整结果收集反击请求（同一 command 幂等，只收集一次）：
-    ///  · 阿尔托莉雅本人受到该攻击 → 骑士王的迎击（若已启用）产生一组基础请求，保存整次攻击的完全格挡状态；
+    ///  · 阿尔托莉雅本人受到该攻击 → 狮心反击（若已启用）产生一组基础请求，保存整次攻击的完全格挡状态；
     ///  · 盟友受到该攻击（powered）且王之守护生效 → 与迎击合并为同一组基础请求（同一次攻击不重复记录）；
-    ///  · 不动如山：整次攻击对阿尔托莉雅至少有一段且无任何实际生命伤害 → 消耗 1 层并额外产生一组请求（extraDamage = BonusDamage）；
+    ///  · 寸步不让：整次攻击对阿尔托莉雅至少有一段且无任何实际生命伤害 → 消耗 1 层并额外产生一组请求（extraDamage = BonusDamage）；
     ///  · 每组请求入队前都经 CounterPower.TryReserve 按敌人计数（每名敌人每回合最多 3 组；满则不入队）。
     /// </summary>
     public static async Task CollectFromAttackAsync(PlayerChoiceContext? choiceContext, Creature? owner, AttackCommand? command)
@@ -244,7 +244,7 @@ public static class CounterPhase
                 }
             }
 
-            // 不动如山：整次攻击对阿尔托莉雅至少有一段且没有造成任何实际生命伤害才算完全格挡；触发后消耗一层（满 3 组上限也消耗）。
+            // 寸步不让：整次攻击对阿尔托莉雅至少有一段且没有造成任何实际生命伤害才算完全格挡；触发后消耗一层（满 3 组上限也消耗）。
             UnmovingPower? unmoving = owner.Powers.OfType<UnmovingPower>().FirstOrDefault();
             if (unmoving != null && unmoving.Amount > 0 && noLifeDamage)
             {
@@ -390,7 +390,7 @@ public static class CounterPhase
                 Trace(owner, $"CLEANUP-ERROR {ex.GetType().Name}: {ex.Message}");
             }
             // 阶段结束：本次阶段的实际受击目标整体替换旧记录（本次没有有效反击 → 替换为空集）；
-            // 守势的余波未用完的触发额度在本阶段结束时清除，不延续到下一轮。
+            // 乘势而起未用完的触发额度在本阶段结束时清除，不延续到下一轮。
             try
             {
                 st.LastCounterTargets = currentTargets;
@@ -482,7 +482,7 @@ public static class CounterPhase
             {
                 return false;
             }
-            // 每击独立伤害 = 基础 + 完全格挡加成 + 集火加成 + 架势加成 + 不动如山额外加成。
+            // 每击独立伤害 = 基础 + 完全格挡加成 + 集火加成 + 架势加成 + 寸步不让额外加成。
             // ValueProp.Move → 原版 powered 攻击伤害：吃力量（含本组前面各击通过魔力放出新获得的临时力量）、易伤等修正。
             // dealer = 阿尔托莉雅本人、无 CardSource → 不算打出攻击牌；且不是 AttackCommand → 不会产生新的反击请求。
             int amount = perHitBase;
@@ -516,7 +516,7 @@ public static class CounterPhase
             return target.IsAlive && owner.IsAlive;
         });
 
-        // 守势的余波 / 破绽追击历史：只有整组请求的全部独立攻击都结算完成之后，才统一判定这组是否「实际造成过伤害」。
+        // 乘势而起 / 乘胜追击历史：只有整组请求的全部独立攻击都结算完成之后，才统一判定这组是否「实际造成过伤害」。
         // 直接伤害结算的返回结果里 UnblockedDamage 之和 > 0 才算有效组：被格挡完全吸收、无目标、无核心、非正伤害都不会计入；
         // 多连击（3/4 击）只在这里通知一次；集火后的实际目标 target 才被记录（不是触发反击的攻击者）；架势 ++ 的终结伤害不经过这里。
         if (groupUnblocked > 0)
@@ -658,7 +658,7 @@ public static class CounterPhase
         {
             await PowerCmd.Remove(stance);
         }
-        // 不动如山：未触发的剩余层数在本回合结束时过期清除（已触发的层数在收集时已消耗）。
+        // 寸步不让：未触发的剩余层数在本回合结束时过期清除（已触发的层数在收集时已消耗）。
         foreach (UnmovingPower unmoving in owner.Powers.OfType<UnmovingPower>().ToList())
         {
             await PowerCmd.Remove(unmoving);
@@ -715,7 +715,7 @@ public static class CounterPhase
         }
     }
 
-    /// <summary>破绽追击：目标是否在「上一个反击阶段」里实际受到过未被格挡的反击生命伤害。</summary>
+    /// <summary>乘胜追击：目标是否在「上一个反击阶段」里实际受到过未被格挡的反击生命伤害。</summary>
     public static bool WasTargetHitInLastCounterPhase(Creature? owner, Creature? target)
     {
         if (owner == null || target == null)

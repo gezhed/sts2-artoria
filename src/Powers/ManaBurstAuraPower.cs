@@ -29,7 +29,7 @@ public sealed class ManaBurstAuraPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "魔力放出"),
-        ("description", "本回合中，每次攻击后获得 {Amount} 点临时力量，持续至反击阶段结束。")
+        ("description", "每次攻击后，获得 {Amount} 点临时力量，持续至反击阶段结束。")
     };
 
     public override async Task AfterAttack(PlayerChoiceContext choiceContext, AttackCommand command)

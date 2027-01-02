@@ -31,7 +31,7 @@ public sealed class EternalCamelotPower : ArtoriaPower
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "永恒的卡美洛"),
-        ("description", "本场战斗中，你的格挡不会在回合结束时清除。\n\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。")
+        ("description", "本场战斗中，你的格挡不会在回合结束时清除。\n敌方回合结束时，若你仍有至少 1 点格挡，获得 1 点敏捷。")
     };
 
     /// <summary>本敌方回合是否还允许执行检查（每个敌方回合最多一次）。</summary>

@@ -13,7 +13,7 @@ namespace Artoria.Audio;
 /// 阿尔托莉雅语音播放器（纯表现层，2027-01-01 第三轮新增）。
 ///
 /// 资源：模组目录 assets/saber/voice/*.mp3（用户收集的语音原文件）+ voice.json（可编辑的事件 → 语音映射）。
-///  · 事件键：attack（普通攻击 / 风王铁槌等主动剑击）、counter（反击连击）、hit（受击）、skill（技能 / 防御等卡牌表现）、
+///  · 事件键：attack（普通攻击 / 风王铁槌等主动剑击）、counter（反击连击）、hit（受击）、skill（技能 / 招架等卡牌表现）、
 ///    noble（Excalibur 宝具）、death（死亡）、battle_start（战斗开始）、victory（战斗胜利）。
 ///  · 每次播放从该类别的候选列表里随机抽一条，并避开上一次抽到的那条（不连续重复）；同类别 300ms 内的重复调用去抖。
 ///  · 同一时刻只保留一条语音：新语音默认打断并替换旧语音（voice.json 的 interrupt=false 可改为不打断）。
