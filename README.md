@@ -28,7 +28,7 @@
 ### 三、文件与提交
 
 - 源码（仅新增）：`src/Cards/RoyalMajestyCard.cs`、`src/Cards/KnightKingsBlessingCard.cs`、`src/Cards/GlowForgeCard.cs`、`src/Powers/RoyalMajestyPower.cs`、`src/Powers/KnightKingsBlessingPower.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
-- 未提交/未推送（用户未要求；本轮工作区保留上述改动）。
+- 提交：`de26e11`（feat(round17)：第三流派三张核心牌 王者威仪 / 骑士王的加护 / 辉光铸王 + 构建产物与文档）与随后一条 docs 提交（记录提交号）；已推送到 `origin/main`。
 
 ---
 

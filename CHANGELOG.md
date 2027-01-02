@@ -2760,4 +2760,4 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 ## 6.29 3.28 测试记录（2027-01-02）
 
 - 本轮未做实机场景测试；只做一次 Release 构建（0 错误，仅既有 MSB3539）与源码/产物静态核对（3 张卡 + 2 个 Power 类型、中文文案、费用、稀有度、升级分支）。
-- 未提交、未推送；工作区改动：`Artoria.dll` 更新 + 5 个新增源码文件（及 README/CHANGELOG/交接文档）。
+- 提交：`de26e11`（feat(round17)：三张核心牌 + 构建产物与文档）+ 随后一条 docs 提交（记录提交号）；已推送到 `origin/main`。
