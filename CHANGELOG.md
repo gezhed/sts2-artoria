@@ -2739,3 +2739,25 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 报告：`gl_verify_report.txt`（221/0）、`txt_audit_report.txt`（112/0）。
 - 更新的测试资产：`gl_verify.ps1`、`txt_audit_verify.ps1`；相关 `.log` 为本次重跑新日志。
 - 未改真实游戏存档/真实游戏安装目录；只改 `ArtoriaTests\isolated` 测试实例与仓库源码/文档 + `Artoria.dll`。
+
+## 3.28 第三流派三张核心牌：王者威仪 / 骑士王的加护 / 辉光铸王（2027-01-02）
+
+> 对应 `任务要求.md`（《阿尔托莉雅第三流派的三张核心牌》）：只新增三张稀有核心牌与必要的最小自定义 Power，不改「人理的守护者」辉光规则、不改 Excalibur、不影响前两个流派；按任务要求控制 token，不做完整回归与大量自动化测试。
+
+### 修改（仅新增文件）
+
+- **王者威仪**（`src/Cards/RoyalMajestyCard.cs`、`src/Powers/RoyalMajestyPower.cs`；ID `ARTORIA-ROYAL_MAJESTY_CARD`）：能力牌 / 稀有 / 2 费 / `TargetType.Self` / 不消耗；`Threshold` 基础 8。`+` 阈值 -1（7）；`++` 阈值再 -1（6），且 `LevelNote` 与 OnPlay 给出「打出时额外获得 1 点力量」。`RoyalMajestyPower`（Buff、Single、Amount=阈值、`IAddDumbVariablesToPowerDescription` 注入 `{Threshold}`）：`AfterPowerAmountChanged` 仅当 `power is GlowPower && power.Owner == Owner && amount > 0` 时把增量累计到 `_progress`；`while (_progress >= Threshold)` 扣阈值并按倍数 `PowerCmd.Apply<StrengthPower>`（cardSource=null）；消耗辉光的负增量与 `PowerCmd.Remove<GlowPower>` 不影响进度。卡牌 OnPlay：已有同名 Power 时不重复施加、不重置进度；`++` 额外施加 1 点 `StrengthPower`（cardSource=this）。
+- **骑士王的加护**（`src/Cards/KnightKingsBlessingCard.cs`、`src/Powers/KnightKingsBlessingPower.cs`；ID `ARTORIA-KNIGHT_KINGS_BLESSING_CARD`）：能力牌 / 稀有 / 1 费 / `TargetType.Self` / 不消耗；`StrengthGain` 基础 1。`+` 费用 -1（0）；`++` StrengthGain +1（2）。`KnightKingsBlessingPower`（Buff、Counter、Amount=每次触发力量值，多张叠加）：`AfterPowerAmountChanged` 对 `power.Owner == Owner && power.Type == PowerType.Buff && amount > 0 && cardSource.Owner == Owner.Player` 的牌记录进 `HashSet<CardModel>`（ReferenceEqualityComparer）；`BeforeCardPlayed` 先移除该牌残留记录；`AfterCardPlayed` 只对本玩家实际打出的牌 `Remove` 成功后触发一次 `PowerCmd.Apply<StrengthPower>(..., (decimal)Amount, ..., cardSource:null)`。复用遗物「人理的守护者」的「按牌记录增益」口径：一张牌多增益只触发一次；格挡/抽牌/能量不是 Power 不计入；敌人/独立效果施加的增益不落到实际打出的牌上。
+- **辉光铸王**（`src/Cards/GlowForgeCard.cs`；ID `ARTORIA-GLOW_FORGE_CARD`）：技能牌 / 稀有 / 1 费 / `TargetType.Self` / 不消耗；`Threshold` 基础 12。`+` 阈值 -2（10）；`++` 阈值再 -2（8）。OnPlay 用 `GlowPower.GetAmount(me) / Threshold`（整数除法向下取整）并以 `PowerCmd.Apply<StrengthPower>(..., me, this)` 施加；只读当前辉光，不修改 `GlowPower`；无自定义 Power/持续效果。
+- 三张牌均通过 `ArtoriaCard` 基类 `[Pool(typeof(ArtoriaCardPool))]` 自动进入卡池，未加入初始牌组；未改既有卡牌/遗物/机制/数值。
+
+### 构建与静态核对
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539 警告）；`Artoria.dll` 500,224 字节 / SHA-256 `D83E77A219CB08DB38006B48892F5A319F3ABF03409F7648CC4D8C97D10458E7`。
+- 静态核对：UTF-8 读取源码 + `ilspycmd -t` 反编译产物，确认 5 个新类型均存在、中文 title/description 无乱码；费用 2/1/1、稀有度 Rare、类型 Power/Power/Skill、目标 Self；升级分支与 `{LevelNote}`（仅 ++ 显示「打出时，额外获得 1 点力量。」）。
+- 未运行 GL Verify、TXT Audit、完整历史回归、长流程场景；未新增测试框架/测试场景（按 `任务要求.md` 第五节控制 token）。
+
+## 6.29 3.28 测试记录（2027-01-02）
+
+- 本轮未做实机场景测试；只做一次 Release 构建（0 错误，仅既有 MSB3539）与源码/产物静态核对（3 张卡 + 2 个 Power 类型、中文文案、费用、稀有度、升级分支）。
+- 未提交、未推送；工作区改动：`Artoria.dll` 更新 + 5 个新增源码文件（及 README/CHANGELOG/交接文档）。

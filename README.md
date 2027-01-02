@@ -8,31 +8,27 @@
 
 ---
 
-## 最近一次任务汇报：龙之炉心三张能量转换牌改名（微燃 / 炽燃 / 炉心过载）（2027-01-02）
+## 最近一次任务汇报：第三流派三张核心牌（王者威仪 / 骑士王的加护 / 辉光铸王）（2027-01-02）
 
-**任务**：按用户要求将「龙之炉心」卡牌提供的三种能量转换牌分别改名为「微燃」「炽燃」「炉心过载」，并提交 GitHub。本轮只改显示名称（title），不改内部 ID、类名、文件名、效果、数值、稀有度、描述、卡池或存档标识。上一轮为 3.26（`## 3.26` / `## 6.27`）。
+**任务**：按 `任务要求.md` 实现「力量成长 + 增益联动 + 辉光积累」三张稀有核心牌；只新增卡牌与对应最小 Power，不改起始遗物「人理的守护者」的辉光规则、Excalibur 与前两个流派。上一轮为 3.27（`## 3.27` / `## 6.28`）。
 
-### 一、本轮修改
+### 一、本轮新增
 
-- **微燃**（`src/Cards/EnergyConvertSmallCard.cs`；ID `ARTORIA-ENERGY_CONVERT_SMALL_CARD`）：Localization title `小型转换牌` → `微燃`。能量转换牌 · 小；0 费技能 / Token / 消耗；消耗 2 点辉光，获得 1 点能量。由「龙之炉心」三选一生成，不进入永久牌组。
-- **炽燃**（`src/Cards/EnergyConvertMediumCard.cs`；ID `ARTORIA-ENERGY_CONVERT_MEDIUM_CARD`）：Localization title `中型转换牌` → `炽燃`。0 费技能 / Token / 消耗；消耗 9 点辉光，获得 3 点能量。
-- **炉心过载**（`src/Cards/EnergyConvertLargeCard.cs`；ID `ARTORIA-ENERGY_CONVERT_LARGE_CARD`）：Localization title `大型转换牌` → `炉心过载`。0 费技能 / Token / 消耗；消耗全部辉光，每消耗 3 点辉光获得 1 点能量（向下取整）。
-- `src/Cards/DragonHeartCard.cs`：仅更新注释中的候选牌名称（`微燃 / 炽燃 / 炉心过载`）；候选顺序、卡牌引用、选择逻辑与描述不变。
-- 未改：内部模型 ID / 类名 / 文件名 / 卡图 key / 稀有度（Token）/ 0 费 / 消耗属性 / 效果数值 / 描述模板 / 卡池 / 存档标识；也未改「先吃饭吧」的寿司 / 饭团 / 茶泡饭。
+- **王者威仪**（`src/Cards/RoyalMajestyCard.cs` + `src/Powers/RoyalMajestyPower.cs`；ID `ARTORIA-ROYAL_MAJESTY_CARD`）：能力牌 / 稀有 / 2 费 / 目标自己 / 不消耗。本场战斗中，此后每累计获得 8 点辉光获得 1 点力量（`+` 阈值 7；`++` 阈值 6，且打出时额外获得 1 点力量）。`RoyalMajestyPower`（Single，Amount=阈值）监听原版 `AfterPowerAmountChanged` 中 `GlowPower` 的正增量：只统计打出后新获得的辉光（不读当前持有量），消耗辉光（负增量）不扣进度；`_progress` 保留余数，单次获得超过阈值时按倍数结算；力量走原版 `StrengthPower`。能力已存在时重复打出不重复施加、不重置进度。
+- **骑士王的加护**（`src/Cards/KnightKingsBlessingCard.cs` + `src/Powers/KnightKingsBlessingPower.cs`；ID `ARTORIA-KNIGHT_KINGS_BLESSING_CARD`）：能力牌 / 稀有 / 1 费 / 目标自己 / 不消耗。本场战斗中，每打出一张使自己获得增益状态的牌，获得 1 点力量（`+` 费用 0；`++` 每次触发 2 点力量）。`KnightKingsBlessingPower`（Counter，Amount=每次触发力量值）复用遗物口径：`AfterPowerAmountChanged` 只记录「本玩家牌给玩家实际增加 Buff 类型 Power（amount > 0）」，`AfterCardPlayed` 只对本玩家实际打出的那张牌结算一次（HashSet 去重，多增益只触发一次）；`BeforeCardPlayed` 清除残留记录；格挡/抽牌/能量不是 Power，不计入；敌人/独立效果施加的增益不触发；力量走原版 `StrengthPower`（cardSource=null）。
+- **辉光铸王**（`src/Cards/GlowForgeCard.cs`；ID `ARTORIA-GLOW_FORGE_CARD`）：技能牌 / 稀有 / 1 费 / 目标自己 / 不消耗。按打出时当前持有辉光每 12 点获得 1 点力量（`+` 阈值 10；`++` 阈值 8），向下取整，不消耗辉光；无自定义 Power/计数；力量走原版 `StrengthPower`。
+- 三张牌均自动进入 `ArtoriaCardPool`（基类 `[Pool]`），未加入初始牌组；未改动既有卡牌/遗物/机制/数值。
 
-### 二、构建与测试结果
+### 二、构建与静态核对
 
-- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539 警告）；`Artoria.dll` **493,568 字节** / SHA-256 `357DB47A12A765871BD1D97972D8396CE6B9CFF80AF39A1E58AB6EC2B10E32AB`。
-- 重跑受影响的 3 个场景（隔离实例，全部 `Scenario completed successfully` + `ERROR/Exception lines: 0`，`r16_rename_run_summary.txt`）：`gl_models`（17s）、`gl_core`（35s）、`txt_audit`（18s）。
-- 同步更新并运行验证脚本：`gl_verify.ps1`（三张卡标题映射、`pickOptions` 选项串、三张卡 `ARTORIA_DESC` 标题断言）→ **`GL_VERIFY_RESULT pass=221 fail=0`**；`txt_audit_verify.ps1`（三张卡 title 期望）→ **`TXT_AUDIT_RESULT pass=112 fail=0`**。
-- 实测确认：`artoria modelinfo` 标题为 `微燃` / `炽燃` / `炉心过载`；`gl_core` 选牌屏选项与 `artoria desc`、`state` 中标题为新名；三张卡描述、类型（Skill/Token/0 费/Exhaust）、消耗/获得数值与内部 ID 不变；`gl_models` 中龙之炉心及寿司/饭团/茶泡饭名称、`txt_audit` 其余 32 张卡断言均通过。
-- 未重跑其余场景（本轮仅改显示名称，未改逻辑；`gl_verify` 其余场景读旧日志）：`r15_*`、`r14_*`、`r9_*`、`r13_*`、`nc_*`、`r7_*`、`r8_*`、`gl_smoke`/`gl_newbattle`/`gl_limits`/`gl_zero` 等沿用历史结果。
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539 警告）；`Artoria.dll` **500,224 字节** / SHA-256 `D83E77A219CB08DB38006B48892F5A319F3ABF03409F7648CC4D8C97D10458E7`。
+- 静态核对：源码与构建产物（`ilspycmd -t` 反编译）均确认 3 张卡 + 2 个 Power 类型存在、标题/描述中文正确；费用 2/1/1、稀有度 Rare、类型 Power/Power/Skill、目标 Self；`+`/`++` 升级分支（阈值 8→7→6、费用 1→0 与力量 1→2、阈值 12→10→8）与 `{LevelNote}` 仅 ++ 显示。
+- 按任务要求（控制 token）未新增测试框架/测试场景，未运行 GL Verify、TXT Audit、完整历史回归与长流程场景；未做长时间战斗/数值平衡测试——实际强度与实机联动留待后续统一实战测试。
 
 ### 三、文件与提交
 
-- 源码：`src/Cards/EnergyConvertSmallCard.cs`、`src/Cards/EnergyConvertMediumCard.cs`、`src/Cards/EnergyConvertLargeCard.cs`（title）；`src/Cards/DragonHeartCard.cs`（注释）；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
-- 仓库外测试资产：`gl_verify.ps1`、`txt_audit_verify.ps1`、重跑日志（`gl_models.log`、`gl_core.log`、`txt_audit.log`）、`r16_rename_run_summary.txt`。
-- 提交：`4c0d116`（feat(cards)：龙之炉心三张能量转换牌改名 微燃/炽燃/炉心过载 + 构建产物与文档）与随后一条 docs 提交（记录提交号）；已推送到 `origin/main`。
+- 源码（仅新增）：`src/Cards/RoyalMajestyCard.cs`、`src/Cards/KnightKingsBlessingCard.cs`、`src/Cards/GlowForgeCard.cs`、`src/Powers/RoyalMajestyPower.cs`、`src/Powers/KnightKingsBlessingPower.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
+- 未提交/未推送（用户未要求；本轮工作区保留上述改动）。
 
 ---
 
@@ -40,7 +36,9 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.26` / `## 6.27` — 2027-01-02 高速多动流第二批三张新卡（风王连舞 / 破阵突击 / 骑士的从容）、共用出牌统计 `PlayedEarlierThisTurn`、`artoria hist`（上一轮）
+- `## 3.28` / `## 6.29` — 2027-01-02 第三流派三张核心牌（王者威仪 / 骑士王的加护 / 辉光铸王；新增 3 卡 + 2 Power，构建与静态核对通过）（上一轮）
+- `## 3.27` / `## 6.28` — 2027-01-02 龙之炉心三张能量转换牌改名（微燃 / 炽燃 / 炉心过载）
+- `## 3.26` / `## 6.27` — 2027-01-02 高速多动流第二批三张新卡（风王连舞 / 破阵突击 / 骑士的从容）、共用出牌统计 `PlayedEarlierThisTurn`、`artoria hist`
 - `## 3.25` / `## 6.26` — 2027-01-02 高速多动流三张新卡（王之步调/星之引导/辉光回响）、Excalibur 强化修复、初始牌组与遗物「人理的守护者」
 - ## 3.24 / ## 6.25 — 2027-01-02 微调：CounterPower 状态说明动态显示当前上限、决斗宣告卡面改为「打出时场上存活的敌人数」
 - `## 3.23` / `## 6.24` — 2027-01-02 反击次数按敌方攻击次数计算、决斗宣告临时上限、狮心反击卡面补伤害数值
