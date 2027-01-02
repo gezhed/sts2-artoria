@@ -40,7 +40,7 @@
 
 - 源码新增：`src/Cards/WindKingDanceCard.cs`、`src/Cards/BreakthroughAssaultCard.cs`、`src/Cards/KnightsComposureCard.cs`；修改：`src/Cards/ArtoriaCard.cs`（新增 `PlayedEarlierThisTurn`）、`src/Cards/StarGuidanceCard.cs`（改为复用 helper，逻辑等价）、`src/Testing/ArtoriaConsoleCmd.cs`（`artoria hist`）；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
 - 仓库外测试资产：`ArtoriaTests\r15_*.txt`（20 场景）、`r15_verify.ps1`、`r15_verify_report.txt`、`r15_run_summary.txt`、`r15_rerun_existing_summary.txt`；更新的 `txt_audit.txt`、`txt_audit_verify.ps1`、`gl_verify.ps1`、`r9_verify.ps1`。
-- 提交：本轮 `feat(round15)` 提交（三张新卡 + 共用本回合此前出牌统计 + `artoria hist` + 文档与构建产物；提交号见 `git log`，随后有一条 docs 提交记录该提交号）；本地 `main`，**未推送 `origin/main`**（用户要求时推送）。
+- 提交：`b34d954`（feat(round15)：三张新卡 + 共用本回合此前出牌统计 + `artoria hist` + 文档与构建产物）与随后一条 docs 提交（记录提交号）；本地 `main`，**未推送 `origin/main`**（用户要求时推送）。
 
 ---
 
