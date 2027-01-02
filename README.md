@@ -45,7 +45,7 @@
 
 - 源码：`src/Cards/RoyalCadenceCard.cs`、`src/Cards/StarGuidanceCard.cs`、`src/Cards/GlowEchoCard.cs`、`src/Powers/RoyalCadencePower.cs`、`src/Powers/GlowEchoPower.cs`（新增）；`src/Cards/ExcaliburCard.cs`、`src/Relics/ExcaliburRelic.cs`、`src/Character/ArtoriaCharacter.cs`、`src/Testing/ArtoriaConsoleCmd.cs`（修改）；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
 - 仓库外测试资产：`ArtoriaTests\r14_*.txt`、`r14_verify.ps1`、`r14_verify_report.txt`；更新的 `txt_audit.txt`、`txt_audit_verify.ps1`、`gl_verify.ps1`、`r9_verify.ps1`、相关重跑日志/报告。
-- 本地提交见 `git log`（本轮完成后本地提交，未推送；推送需明确要求）。
+- 本地提交：`e556a35`（feat(round14)：三张新卡 + Excalibur 强化继承修复 + 初始牌组/遗物调整；含构建产物 DLL 与文档）；已本地提交、未推送（推送需明确要求）。
 
 ---
 
