@@ -71,8 +71,11 @@ public sealed class ArtoriaCharacter : PlaceholderCharacterModel
         {
             yield return ModelDb.Card<DefendArtoria>();
         }
-        yield return ModelDb.Card<KnightsCounterCard>();
-        yield return ModelDb.Card<InstinctCard>();
+        // 初始牌组：4 斩击 + 4 招架 + 1 Excalibur + 1 魔力放出（共 10 张）。
+        // 狮心反击与直感仍在卡池中可通过正常途径获取，只是不再放入初始牌组。
+        // Excalibur 使用现有 ExcaliburCard（保持 Token 稀有度，不新建重复的宝具卡模型）。
+        yield return ModelDb.Card<ExcaliburCard>();
+        yield return ModelDb.Card<ManaBurstCard>();
     }
 
     public override List<(string, string)>? Localization => new List<(string, string)>

@@ -55,7 +55,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | picker [on [idx]|set <idx>|off|reset|log] | glow [get|set <n>|add <n>] | tryplay <handIdx> | modelinfo <cardId> | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
+    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | startdeck | deckadd <cardId> | smith <cardId> | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | picker [on [idx]|set <idx>|off|reset|log] | glow [get|set <n>|add <n>] | tryplay <handIdx> | modelinfo <cardId> | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -566,7 +566,9 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                         ModelDb.Power<UnmovingPower>(),
                         ModelDb.Power<EternalCamelotPower>(),
                         ModelDb.Power<StarBlessingPower>(),
-                        ModelDb.Power<GaleStancePower>()
+                        ModelDb.Power<GaleStancePower>(),
+                        ModelDb.Power<RoyalCadencePower>(),
+                        ModelDb.Power<GlowEchoPower>()
                     })
                     {
                         sb.Append(Safe(() =>
@@ -730,6 +732,84 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
                 case "trial":
                 {
                     return TrialCommand(me, args);
+                }
+
+                case "startdeck":
+                {
+                    // 测试/诊断用（只读）：直接读取阿尔托莉雅角色的初始牌组与初始遗物显示文本，
+                    // 不依赖 ScenarioRunner 固定铁甲战士开局；不修改任何状态。
+                    Artoria.Character.ArtoriaCharacter ch = ModelDb.Character<Artoria.Character.ArtoriaCharacter>();
+                    List<CardModel> sd = ch.StartingDeck.ToList();
+                    string sdCounts = string.Join(",", sd.GroupBy(c => c.Id.Entry).Select(g => g.Key + ":" + g.Count()));
+                    StringBuilder sdb = new StringBuilder("ARTORIA_STARTDECK total=" + sd.Count + " deck=[" + sdCounts + "] ");
+                    foreach (CardModel c in sd)
+                    {
+                        sdb.Append($"card={c.Id.Entry}|lvl={c.CurrentUpgradeLevel}|maxUpgrade={c.MaxUpgradeLevel}|upgradable={c.IsUpgradable}|rarity={c.Rarity} ");
+                    }
+                    foreach (RelicModel relic in ch.StartingRelics)
+                    {
+                        sdb.Append($"relic={relic.Id.Entry}|title=[{OneLine(relic.Title.GetFormattedText())}]|desc=[{OneLine(relic.DynamicDescription.GetFormattedText())}] ");
+                    }
+                    return new CmdResult(true, sdb.ToString());
+                }
+
+                case "deckadd":
+                {
+                    // 测试用：把一张指定 ID 的卡加入当前玩家的永久牌组（Run 牌组，PileType.Deck）。
+                    // 仅供自动化测试构造"牌组中已有 Excalibur/强化版"的场景；不写真实存档。
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria deckadd <cardId>");
+                    }
+                    string wantAdd = args[1].ToUpperInvariant();
+                    if (!wantAdd.Contains("-"))
+                    {
+                        wantAdd = "ARTORIA-" + wantAdd;
+                    }
+                    CardModel? canonicalAdd = ModelDb.AllCards.FirstOrDefault(c => c.Id.Entry == wantAdd);
+                    if (canonicalAdd == null)
+                    {
+                        return new CmdResult(false, "ARTORIA_DECKADD not found " + wantAdd);
+                    }
+                    CardModel added = me.RunState.CreateCard(canonicalAdd, me);
+                    Task addTask = CardPileCmd.Add(added, PileType.Deck);
+                    return new CmdResult(addTask, true, $"ARTORIA_DECKADD id={wantAdd} before={me.Deck.Cards.Count - 1} after={me.Deck.Cards.Count} lvl={added.CurrentUpgradeLevel}");
+                }
+
+                case "smith":
+                {
+                    // 测试用：直接走原版营火锻造入口 SmithRestSiteOption.OnSelect（Deck 可升级牌筛选 →
+                    // CardSelectCmd.FromDeckForUpgrade → CardCmd.Upgrade）。用测试选择器按 cardId 选中候选，
+                    // 与真实营火升级使用同一代码路径；不修改真实存档。
+                    if (args.Length < 2)
+                    {
+                        return new CmdResult(false, "usage: artoria smith <cardId>");
+                    }
+                    string wantSmith = args[1].ToUpperInvariant();
+                    if (!wantSmith.Contains("-"))
+                    {
+                        wantSmith = "ARTORIA-" + wantSmith;
+                    }
+                    if (!ArtoriaTestCardSelector.IsInstalled)
+                    {
+                        ArtoriaTestCardSelector.Install(me);
+                    }
+                    List<CardModel> candidates = PileType.Deck.GetPile(me).Cards.Where(c => c.IsUpgradable).ToList();
+                    int smithIdx = candidates.FindIndex(c => c.Id.Entry == wantSmith);
+                    string candText = string.Join(";", candidates.Select(c => c.Id.Entry + ":lvl=" + c.CurrentUpgradeLevel + ":cost=" + c.EnergyCost.GetResolved()));
+                    if (smithIdx < 0)
+                    {
+                        // 候选里没有该牌（例如已升到 ++、IsUpgradable=false）属于预期的测试结果之一：
+                        // 仍以成功返回输出候选清单与 candidate-not-found，由验证脚本按输出断言，不让场景中断。
+                        return new CmdResult(true, $"ARTORIA_SMITH candidate-not-found id={wantSmith} candidates=[{candText}]");
+                    }
+                    ArtoriaTestCardSelector.ResetLog();
+                    ArtoriaTestCardSelector.SelectIndex = smithIdx;
+                    SmithRestSiteOption option = new SmithRestSiteOption(me);
+                    bool enabled = option.IsEnabled;
+                    int upgradableCount = me.Deck.UpgradableCardCount;
+                    Task<bool> smithTask = option.OnSelect();
+                    return new CmdResult(smithTask, true, $"ARTORIA_SMITH id={wantSmith} idx={smithIdx} enabled={enabled} upgradableCount={upgradableCount} candidates=[{candText}]");
                 }
 
                 case "restenter":
@@ -1099,10 +1179,11 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             sb.Append("] ");
             sb.Append("piles{hand=[" + DumpPile(me, PileType.Hand) + "] draw=[" + DumpPile(me, PileType.Draw)
                 + "] discard=[" + DumpPile(me, PileType.Discard) + "] exhaust=[" + DumpPile(me, PileType.Exhaust) + "]} ");
-            // Run 牌组（永久牌组）的升级/基础费用：验证战斗内临时强化/减费不会写回牌组。
-            sb.Append("deck=[" + string.Join(";", me.Deck.Cards.Select(card =>
-                $"{card.Id.Entry}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetWithModifiers(CostModifiers.None)}")) + "] ");
         }
+        // Run 牌组（永久牌组）的升级/基础费用：战斗内与战斗外都可查看（验证战斗内临时强化/减费不会写回牌组，
+        // 以及营火/牌组入口对牌组实例的强化；场景测试常在进入战斗前做营火升级）。
+        sb.Append("deck=[" + string.Join(";", me.Deck.Cards.Select(card =>
+            $"{card.Id.Entry}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetWithModifiers(CostModifiers.None)}")) + "] ");
         return sb.ToString();
     }
 
@@ -1114,6 +1195,8 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")
             + (p is StarBlessingPower sb ? $"{{marked={sb.BoundMarkerCount}}}" : "")
             + (p is GaleStancePower gs ? $"{{pending={gs.PendingCount}}}" : "")
+            + (p is RoyalCadencePower rc ? $"{{interval={rc.Interval},played={rc.PlayedAfterActivation}}}" : "")
+            + (p is GlowEchoPower ge ? $"{{interval={ge.Interval},played={ge.PlayedAfterActivation}}}" : "")
             + (p is EternalCamelotPower ec ? $"{{checked={ec.CheckedThisEnemyTurn}}}" : "")));
 
     /// <summary>测试用：非敌方来源的自伤（dealer=自己），验证阿瓦隆不会因此触发护盾。</summary>

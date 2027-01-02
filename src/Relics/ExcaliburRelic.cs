@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Artoria.Cards;
 using Artoria.Powers;
@@ -16,11 +17,15 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Relics;
 
 /// <summary>
-/// 阿尔托莉雅的固有遗物 Excalibur。
+/// 阿尔托莉雅的固有遗物「人理的守护者」（内部类名/模型 ID 仍为 ExcaliburRelic，不改动以保持旧存档兼容）。
 ///  · 每场战斗开始时：重置辉光，固定将一张 Excalibur 加入手牌（宝具卡自带保留）。
+///    这张牌继承玩家牌组中 Excalibur 已有的最高强化等级（初始牌组自带 1 张 Excalibur 后，每场战斗会有
+///    牌组里战斗副本 + 遗物额外生成的两张 Excalibur，两张都保留强化等级）。
 ///  · 每当玩家打出一张卡牌：获得 1 点辉光；若该牌没有对敌人造成实际生命伤害，额外 +1；
 ///    若该牌给予玩家正面状态增益（Buff 类型的 Power），再额外 +1。
 ///  · 奖励按“打出的卡牌”结算一次（多段攻击不会重复）；Excalibur 自身不触发辉光获取。
+///  · 显示名称为「人理的守护者」；描述只保留辉光获取规则（不再写辉光归零/加入 Excalibur/辉光用途）。
+///  · 辉光获取规则、每场战斗重置与实际生成 Excalibur 的逻辑均未改变。
 /// </summary>
 public sealed class ExcaliburRelic : ArtoriaRelic
 {
@@ -39,8 +44,8 @@ public sealed class ExcaliburRelic : ArtoriaRelic
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "Excalibur"),
-        ("description", "每场战斗开始时，辉光归零，并将一张 Excalibur 加入手牌。\n每打出 1 张牌，获得 1 点辉光；若该牌未对敌人造成生命伤害，额外获得 1 点；若该牌使你获得增益状态，再额外获得 1 点。\n辉光可用于打出 Excalibur。")
+        ("title", "人理的守护者"),
+        ("description", "每打出 1 张牌，获得 1 点辉光；若该牌未对敌人造成生命伤害，额外获得 1 点；若该牌使你获得增益状态，再额外获得 1 点。")
     };
 
     private CardStats StatFor(CardModel card)
@@ -74,8 +79,14 @@ public sealed class ExcaliburRelic : ArtoriaRelic
             await PowerCmd.Remove<GlowPower>(creature);
         }
 
-        // 固定将一张 Excalibur 加入手牌。
+        // 固定将一张 Excalibur 加入手牌；继承玩家牌组中 Excalibur 已有的最高强化等级
+        // （初始牌组自带一张 Excalibur 时，牌组战斗副本与遗物额外生成的这一张都保留强化等级）。
+        int deckLevel = player.Deck.Cards.OfType<ExcaliburCard>()
+            .Select(c => c.CurrentUpgradeLevel)
+            .DefaultIfEmpty(0)
+            .Max();
         CardModel card = combatState.CreateCard<ExcaliburCard>(player);
+        ExcaliburCard.ApplyUpgradeLevel(card, deckLevel);
         await CardPileCmd.AddGeneratedCardToCombat(card, PileType.Hand, player, CardPilePosition.Top);
     }
 
