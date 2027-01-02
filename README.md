@@ -50,7 +50,7 @@
 ### 三、文件与提交
 
 - 源码：`src/Powers/CounterPhase.cs`、`src/Powers/CounterPower.cs`、`src/Cards/KnightsChallengeCard.cs`、`src/Cards/KnightsCounterCard.cs`、`src/Testing/ArtoriaConsoleCmd.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`；仓库外测试资产 `ArtoriaTests\r13_*.txt`、`r13_verify.ps1`、`txt_audit_verify.ps1`。
-- 本地提交与推送结果见文末「提交」行（本次完成后追加）。
+- 本地提交：`aca549e`（`fix(counters): count per enemy hit, add Duel Declaration cap, show Lionheart damage`），**已推送 `origin/main`**（`git ls-remote` 远端 main 与本地 HEAD 一致）；本次文档更新由后续 docs 提交记录。
 
 ---
 
