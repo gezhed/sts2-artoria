@@ -55,10 +55,7 @@ public sealed class StarGuidanceCard : ArtoriaCard
         int threshold = (int)DynamicVars["Threshold"].BaseValue;
         // 原版出牌历史在 OnPlay 之前已记录当前 CardPlay，因此排除「这一次」；
         // 同一张卡牌模型在本回合更早的实际打出仍会被计入。
-        int playedBefore = CombatManager.Instance.History.CardPlaysStarted.Count(
-            e => e.HappenedThisTurn(combatState)
-                 && e.CardPlay.Player == Owner
-                 && !ReferenceEquals(e.CardPlay, cardPlay));
+        int playedBefore = PlayedEarlierThisTurn(combatState, cardPlay);
         if (playedBefore >= threshold)
         {
             draw += 1;

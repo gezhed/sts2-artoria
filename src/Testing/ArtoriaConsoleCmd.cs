@@ -10,6 +10,8 @@ using Artoria.Powers;
 using Artoria.Relics;
 using Artoria.Trial;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Combat.History;
+using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Context;
@@ -49,13 +51,14 @@ namespace Artoria.Testing;
 ///  · artoria kill &lt;enemyIdx&gt;            直接击杀一名存活敌人（验证集火目标在反击阶段前死亡）
 ///  · artoria model                      测试专用：把本地玩家角色模型替换为阿尔托莉雅（ScenarioRunner 固定铁甲战士开局，仅用于验证阿尔托莉雅视觉/动画）
 ///  · artoria texts                      打印角色/遗物/自定义 Power 的最终显示文本（含当前战斗中的 Power 实例）
+///  · artoria hist                       打印当前回合的原版战斗历史摘要（出牌条目 / 每次 AttackCommand 的伤害段 / 逐次受伤 / 格挡）
 /// 只是测试辅助，不改变任何游戏规则。
 /// </summary>
 public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 {
     public override string CmdName => "artoria";
 
-    public override string Args => "state | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | startdeck | deckadd <cardId> | smith <cardId> | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | picker [on [idx]|set <idx>|off|reset|log] | glow [get|set <n>|add <n>] | tryplay <handIdx> | modelinfo <cardId> | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
+    public override string Args => "state | hist | phase | phaserun | phaserunbg | phasereset | nextturn | clearblock | enemyblock <enemyIdx> <amount> | hit <dmg> <enemyIdx> <hits> | selfhit <dmg> | sideend <enemy|player> | sidestart <enemy|player> | enemyattack <dmg> <enemyIdx> <hits> | enemyattackall <dmg> <enemyIdx> <hits> | allyattack <dmg> <enemyIdx> <allyIdx> <hits> | trigger <name> | kill <enemyIdx> | model | uidump | canplay <handIdx> | desc <handIdx> | texts | rarity | pools | startdeck | deckadd <cardId> | smith <cardId> | avalon [set <n>|save] | revive | restenter | restleave | restsite | restsmith | restheal | voice [category] | dismiss | uiscene | shopenter | chains [apply <n>|clear|state] | picker [on [idx]|set <idx>|off|reset|log] | glow [get|set <n>|add <n>] | tryplay <handIdx> | modelinfo <cardId> | trial [state|options|start|continue|claim|ok|pick <idx>|testselector <on|off>|resumeclaim|candidates|desc|uistate|uiscene|uifault <none|popup-create|popup-add-reject|relic-create|card-create|noble-render>|uikill-popup [direct]|uikill-overlay]";
 
     public override string Description => "Artoria prototype test helper (state dump + simulated enemy attack).";
 
@@ -77,6 +80,11 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
             {
                 case "state":
                     return new CmdResult(true, StateLine(me));
+
+                case "hist":
+                    // 测试用（DebugOnly，只读）：当前回合的原版战斗历史摘要，用于验证多段攻击的独立伤害段数
+                    // 与实际出牌次数（不改变战斗规则）。
+                    return new CmdResult(true, HistoryLine(me));
 
                 case "picker":
                 {
@@ -1185,6 +1193,44 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
         sb.Append("deck=[" + string.Join(";", me.Deck.Cards.Select(card =>
             $"{card.Id.Entry}|lvl={card.CurrentUpgradeLevel}|cost={card.EnergyCost.GetWithModifiers(CostModifiers.None)}")) + "] ");
         return sb.ToString();
+    }
+
+    /// <summary>测试用（DebugOnly，只读）：当前回合的原版战斗历史摘要。</summary>
+    private static string HistoryLine(Player me)
+    {
+        ICombatState? cs = me.Creature.CombatState;
+        if (cs == null)
+        {
+            return "ARTORIA_HIST combat=none";
+        }
+        CombatHistory hist = CombatManager.Instance.History;
+        var plays = hist.CardPlaysStarted.Where(e => e.HappenedThisTurn(cs)).ToList();
+        var attacks = hist.Entries.OfType<CreatureAttackedEntry>().Where(e => e.HappenedThisTurn(cs)).ToList();
+        var damages = hist.Entries.OfType<DamageReceivedEntry>().Where(e => e.HappenedThisTurn(cs)).ToList();
+        var blocks = hist.Entries.OfType<BlockGainedEntry>().Where(e => e.HappenedThisTurn(cs)).ToList();
+        StringBuilder sb = new StringBuilder("ARTORIA_HIST ");
+        sb.Append("plays=" + plays.Count + "[" + string.Join(",", plays.Select(e => e.CardPlay.Card.Id.Entry)) + "] ");
+        sb.Append("attacks=" + attacks.Count + "["
+            + string.Join(";", attacks.Select(a => $"{ActorId(a.Actor)}:results={a.DamageResults.Count}:unblocked=["
+                + string.Join(",", a.DamageResults.Select(r => r.UnblockedDamage)) + "]")) + "] ");
+        sb.Append("damages=" + damages.Count + "["
+            + string.Join(";", damages.Select(d => $"to={ActorId(d.Receiver)}:unblocked={d.Result.UnblockedDamage}:blocked={d.Result.BlockedDamage}:src={(d.CardSource?.Id.Entry ?? "-")}")) + "] ");
+        sb.Append("blocks=" + blocks.Count + "["
+            + string.Join(";", blocks.Select(b => $"{ActorId(b.Receiver)}:{b.Amount}")) + "]");
+        return sb.ToString();
+    }
+
+    private static string ActorId(Creature? c)
+    {
+        if (c == null)
+        {
+            return "-";
+        }
+        if (c.Monster != null)
+        {
+            return c.Monster.Id.Entry;
+        }
+        return c.Player != null ? c.Player.Character.Id.Entry : "?";
     }
 
     private static string DumpPowers(Creature c)

@@ -2658,3 +2658,58 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 报告：`r14_verify_report.txt`（132/0）、`txt_audit_report.txt`（103/0）、`gl_verify_report.txt`（221/0）、`r9_verify_report.txt`（47/0）、`r13_verify_report.txt`（65/0）。
 - 说明：`r14_cadence`/`r14_echo` 初版场景因起手 3 点能量在多次 1 费出牌后耗尽（`play ... cannot be played right now`）与手牌数计算需补 `energy 50` / 补第 9 张防御 / 第 3 次抽牌先空出 2 格后重跑；`r14_echo` 新回合 `++` 测试段补 `energy 50`（辉光回响不回能量）；`r14_guidance_base` 第 3 次抽牌前先打掉 2 张打击避免手牌 10 上限截断；`r14_guidance_pp` 同样补 `energy 50`。均为测试场景设计问题，修正后通过。
 - 未改真实游戏存档/真实游戏安装目录；只改 `D:\AI\work\ArtoriaTests\isolated` 测试实例与仓库源码/文档 + `Artoria.dll`；`D:\AI\work\ArtoriaStandalone\...` 未触碰。
+
+## 3.26 高速多动流第二批三张新卡：风王连舞 / 破阵突击 / 骑士的从容（2027-01-02）
+
+> 对应 `D:\AI\work\任务要求.md`（《阿尔托莉雅高速多动流第二批三张卡牌》）。只新增三张牌及必要配套逻辑、测试与文档；未改王之步调、星之引导（仅计数改走共用 helper，行为不变）、辉光回响、Excalibur、初始牌组、遗物，也不改反击 / 辉光转换 / 圣杯试炼等既有系统的数值与生命周期。
+
+### 新卡
+
+- 新增 `src/Cards/WindKingDanceCard.cs`（风王连舞，`ARTORIA-WIND_KING_DANCE_CARD`）
+  - 攻击 / 罕见（Uncommon）/ 1 费 / `TargetType.AnyEnemy` / 不消耗；继承 `ArtoriaCard`（`[Pool(typeof(ArtoriaCardPool))]` 自动进卡池，`MaxUpgradeLevel=2`）。
+  - DynamicVars：`DamageVar(3, ValueProp.Move)`、`HitCountVar(3)`；`+` `Damage` +1（每次 4 点），`++` 不变（保持每次 4 点、不追加效果）。
+  - description：`对一名敌人造成 {HitCount:diff()} 次 {Damage:diff()} 点伤害。`
+  - `OnPlay`：`ArtoriaAnim.PerformAttackAsync(me, target, heavy:false, onHit)` 的命中回调中执行**一个** `DamageCmd.Attack(baseDamage).WithHitCount(hits).FromCard(this, cardPlay).WithNoAttackerAnim().Targeting(target).Execute(choiceContext)`。三次伤害来自原版 `AttackCommand.ExecuteInternal` 的逐击独立 `CreatureCmd.Damage`（每击一个 `DamageResult`、一条 `DamageReceivedEntry`），正常受力量/易伤修正；目标死亡/无有效目标时原版循环 break，后续段不再结算。动画复用现有普通剑击（attack_b）。
+  - 只产生一次 CardPlay（多段不额外计数）；`AfterAttack` 只在整次 AttackCommand 结束后触发一次（`ManaBurstAuraPower` 一次只 +1 临时力量；本卡不手动触发）；不生成牌、不消耗/不获得辉光。
+- 新增 `src/Cards/BreakthroughAssaultCard.cs`（破阵突击，`ARTORIA-BREAKTHROUGH_ASSAULT_CARD`）
+  - 攻击 / 罕见 / 1 费 / `TargetType.AnyEnemy` / 不消耗。
+  - DynamicVars：`DamageVar(7, ValueProp.Move)`、`PowerVar<WeakPower>(2)`（原版 WeakPower；变量键 `WeakPower`，模板写 `{WeakPower:diff()}`）、`DynamicVar("Threshold", 4)`；`+` Damage +3（10）；`++` Weak +1（3，伤害保持 10）。
+  - description：`造成 {Damage:diff()} 点伤害。若本回合此前已打出至少 {Threshold:diff()} 张牌，对目标施加 {WeakPower:diff()} 层虚弱。`
+  - `OnPlay`：先读 `PlayedEarlierThisTurn(combatState, cardPlay) >= Threshold`；`PerformAttackAsync` 命中回调先 `DamageCmd.Attack` 一次，再对 `target.IsAlive` 的目标 `PowerCmd.Apply<WeakPower>(choiceContext, target, weakAmount, me, this)`（先伤害后虚弱；使用原版 WeakPower 减伤）。不消耗/不获得辉光、不生成牌。
+- 新增 `src/Cards/KnightsComposureCard.cs`（骑士的从容，`ARTORIA-KNIGHTS_COMPOSURE_CARD`）
+  - 技能 / 罕见 / 1 费 / `TargetType.Self` / 不消耗。
+  - DynamicVars：`BlockVar(6, ValueProp.Move)`、`DynamicVar("Threshold", 3)`；`+` Block +3（9）；`++` Threshold -1（2，格挡保持 9）。
+  - description：`获得 {Block:diff()} 点格挡。若本回合此前已打出至少 {Threshold:diff()} 张牌，抽 1 张牌。`
+  - `OnPlay`：`ArtoriaAnim.PlaySpell02` → 先读 `PlayedEarlierThisTurn` → `CreatureCmd.GainBlock(me, DynamicVars.Block, cardPlay, false)`（原版，受敏捷/虚弱修正） → 条件满足 `CardPileCmd.Draw(choiceContext, 1m, Owner)`（原版洗牌/手牌上限）。
+- 共用计数 helper（`src/Cards/ArtoriaCard.cs`）：`protected int PlayedEarlierThisTurn(ICombatState combatState, CardPlay currentPlay)` = `CombatManager.Instance.History.CardPlaysStarted.Count(e => e.HappenedThisTurn(combatState) && e.CardPlay.Player == Owner && !ReferenceEquals(e.CardPlay, currentPlay))`。星之引导（`StarGuidanceCard`）改为调用它（原表达式逐字等价，行为不变）。只数本回合、本玩家、实际开始的 CardPlay；攻击/技能/能力/0 费/生成牌均计数；当前牌自身排除；不跨回合、不因多段/钩子重复。
+- 注册/获取：三张牌均通过基类 `[Pool(typeof(ArtoriaCardPool))]` 自动进入卡池；`ARTORIA_POOLS all=32 unlocked=32`（原 29 + 3，均 Uncommon），正常卡牌奖励可获取；不进初始牌组；无 Exhaust/Retain 等额外关键词；未改其他牌的稀有度/数值/获取方式。卡图占位键：`twin_strike`（风王连舞）、`uppercut`（破阵突击）、`impervious`（骑士的从容）。
+- 调试辅助（`src/Testing/ArtoriaConsoleCmd.cs`，DebugOnly，只读）：新增 `artoria hist`（`HistoryLine`/`ActorId`）输出当前回合原版战斗历史：`plays=N[...]`（`CardPlaysStarted`）、`attacks=N[ATTACKER:results=段数:unblocked=[...];...]`（`CreatureAttackedEntry`）、`damages=N[to=...:unblocked=...:blocked=...:src=...]`（`DamageReceivedEntry`）、`blocks=N[...]`（`BlockGainedEntry`），全部按 `HappenedThisTurn` 过滤。用于直接验证「一次出牌 = 一个 AttackCommand = 3 个独立 DamageResult」。
+
+### 构建与测试（新构建；隔离实例；全部 `Scenario completed successfully` + 0 ERROR/Exception）
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539 警告）；`Artoria.dll` **493,568 字节** / SHA-256 `C888FDE711A28D95C09B6238A162A27889791418592E3E0C2BA35E685FB34AEA`；隔离测试实例 DLL 哈希一致；测试只操作隔离实例 `ArtoriaTests\isolated`，未改真实游戏存档/安装目录。
+- 新增场景（`D:\AI\work\ArtoriaTests\`，`r15_run_summary.txt`）：`r15_smoke`（18s）、`r15_text`（36s）、`r15_wind_dance_base`（20s）、`r15_wind_dance_upgrade`（24s）、`r15_wind_dance_death`（27s）、`r15_wind_dance_strength`（21s）、`r15_wind_dance_vulnerable`（21s）、`r15_wind_dance_manaburst`（23s）、`r15_breakthrough_base`（30s）、`r15_breakthrough_plus`（29s）、`r15_breakthrough_pp`（30s）、`r15_breakthrough_turn`（33s）、`r15_breakthrough_count`（26s）、`r15_composure_base`（32s）、`r15_composure_edges`（33s）、`r15_composure_plus`（29s）、`r15_composure_pp`（36s）、`r15_combo_cadence_echo`（29s）、`r15_combo_star_gale`（33s）、`r15_combo_manaburst_all`（26s）；`r15_verify.ps1` → **`R15_VERIFY_RESULT pass=172 fail=0`**（`r15_verify_report.txt`）。
+- 关键实测数据：
+  - 文本/模型（`r15_smoke`、`r15_text`）：三张卡 `ARTORIA_MODEL` 均 `type=Attack/Attack/Skill, rarity=Uncommon, baseCost=1, maxUpgrade=2, canonicalKw={}`；三档 `desc` 精确断言：风王连舞「3 次 3 点」→「3 次 4 点」→「3 次 4 点」；破阵突击「7 伤害/2 虚弱」→「10 伤害/2 虚弱」→「10 伤害/3 虚弱」；骑士的从容「6 格挡/阈值 3」→「9 格挡/阈值 3」→「9 格挡/阈值 2」；三张 `++` 仍 `cost=1|kw={}` 无关键词。卡池 `ARTORIA_POOLS all=32 unlocked=32`。
+  - 风王连舞（`r15_wind_dance_base/upgrade`）：基础一次出牌 `plays=1[ARTORIA-WIND_KING_DANCE_CARD]`、`attacks=1[IRONCLAD:results=3:unblocked=[3,3,3]]`、`damages=3`（三条各自 `src=ARTORIA-WIND_KING_DANCE_CARD`）、`blocks=0`，40→31；`+` / `++` 均 `results=3:unblocked=[4,4,4]`（40→28→16，每张 1 费，`discard` 各 1 张 `lvl=1`/`lvl=2`，不抽牌不生成）。
+  - 风王连舞死亡（`r15_wind_dance_death`）：40→（3 张斩击 18）22→（两张风王连舞各 9）4；第三张对 4 血目标 `IRONCLAD:results=2:unblocked=[3,1]`——前两段结算、第二段击杀后第三段不再结算；目标移除、`DAMP_CULTIST` 仍 51/51、`damages=11`、无异常。
+  - 风王连舞修正（`r15_wind_dance_strength/vulnerable/manaburst`）：原版 Inflame +2 力量 → `[5,5,5]`（40→25）；Bash 施加易伤 2 → `[4,4,4]`（32→20）；魔力放出后首张 `[3,3,3]` 且 `STRENGTH_POWER:1`/`ARTORIA-MANA_BURST_STRENGTH_POWER:1`，第二张 `[4,4,4]` 后为 2 —— 一次 AttackCommand 只触发一次 `AfterAttack`，不手动触发。
+  - 破阵突击（`r15_breakthrough_base/plus/pp/turn/count`）：此前 0 → 7 伤无虚弱（40→33）；此前 3 → 7 伤无虚弱（33→26，自身不计）；此前 4 → 7 伤 + `WEAK_POWER:2`（26→19）；此前 5 → 7 伤 + `WEAK_POWER:4`（19→12）；`+` 此前 4 → 10 伤（40→30）+ 虚弱 2；`++` 此前 4 → 10 伤（40→30）+ 虚弱 3；跨回合：上回合 4 张防御、下回合破阵突击 7 伤无虚弱（第二回合 `plays=1[ARTORIA-BREAKTHROUGH_ASSAULT_CARD]`）；混合计数：0 费技能（魔力放出）+ 攻击（斩击）+ 技能（招架）+ 能力（Inflame）4 张 → 破阵突击施加虚弱 2（`attacks=2`：斩击 6、破阵突击 10）。
+  - 骑士的从容（`r15_composure_base/edges/plus/pp`）：此前 0/2 不抽（此前 2 时若计入自身会抽，实际 hand 9→7、draw 5 不变）；此前 4/5/6 各抽 1（draw 5→4→3→2、对应 hand 6/7/8，格挡序列 6/11/17/22/28/34/40）；抽牌堆空：5 张原版 Shrug It Off 把 draw 抽到 0（discard 5）→ 骑士的从容触发洗 6 张弃牌堆并抽 1（draw 5）；手牌满 10 时打出并抽 1 后回到 10（draw 5→4），未超上限；`+` 格挡 9 且阈值仍 3（此前 2 不抽、此前 4 抽 1）；`++` 格挡 9、此前 0/1 不抽、此前 2/4 抽 1（draw 5→4→3）。
+  - 组合（`r15_combo_cadence_echo`）：三张新牌各只算 1 次出牌——王之步调 `played` 0→1→2→3→4（第 3 张后 +1 能量）、辉光回响 `played` 0→1→2→3（第 3 张后额外 +1 辉光）；人理的守护者按既有规则给辉光（王之步调 +3〔未造成伤害+获得增益〕、辉光回响 +3、风王连舞 +1、破阵突击 +1、骑士的从容 +2），累计 `0→3→6→7→8→11`；`plays=5[...]`、`attacks=2[IRONCLAD:results=3:unblocked=[3,3,3];IRONCLAD:results=1:unblocked=[7]]`。
+  - 组合（`r15_combo_star_gale`）：星之加护下三张新牌费用 0，各获得魂缚并进入消耗堆（`aff=BOUND:1`，剑风同理）；剑风对风王连舞三段只触发一次格挡（`blocks=1[IRONCLAD:2]`；破阵突击后 `blocks=2[IRONCLAD:2;IRONCLAD:2]`；骑士的从容后 `blocks=4[IRONCLAD:2;IRONCLAD:2;IRONCLAD:6;IRONCLAD:2]`）；下回合抽牌前 4 张（剑风 + 三张新牌）回抽牌堆顶并清魂缚（hand 5、draw 3、exhaust 0、`aff=-`、`cost=0`）。
+  - 组合（`r15_combo_manaburst_all`）：魔力放出下风王连舞 `[3,3,3]` 只触发一次临时力量（STRENGTH 1）；骑士的从容（非攻击）不触发（STRENGTH 仍 1，且此前 2 < 3 不抽牌）；破阵突击 `[8]`（7+1 力量）后再触发一次（STRENGTH 2），此前 3 < 4 不施加虚弱；`attacks=2[IRONCLAD:results=3:unblocked=[3,3,3];IRONCLAD:results=1:unblocked=[8]]`。
+- 重跑并更新的旧测试（新构建）：
+  - `txt_audit`（18s）+ 更新后的 `txt_audit_verify.ps1` → **`TXT_AUDIT_RESULT pass=112 fail=0`**（32 张卡 modelinfo；新增三张新卡标题/原始模板断言；卡池数量断言更新）。
+  - `gl_models`（17s）+ `gl_verify.ps1`（卡池断言 `all=29`→`all=32`）→ **`GL_VERIFY_RESULT pass=221 fail=0`**（其余 gl 场景读旧日志）。
+  - `r9_pools_diag`（15s）+ `r9_verify.ps1`（`all=29`→`all=32`）→ **`R9_VERIFY_RESULT pass=47 fail=0`**。
+  - `r14_smoke`（17s）、`r14_text`（42s）、`r14_guidance_base`（27s）、`r14_guidance_plus`（21s）、`r14_guidance_pp`（30s）、`r14_guidance_edges`（23s）重跑成功（星之引导改为复用 `PlayedEarlierThisTurn` 的行为回归）；`r14_verify.ps1` → **`R14_VERIFY_RESULT pass=132 fail=0`**（其余 r14 场景读旧日志）。
+  - 首次重跑 `r14_text` 在 `card ARTORIA-ROYAL_CADENCE_CARD` 处报 `NullReferenceException`（日志显示 `Added card ... to 'Hand'` 之后立即抛出，属于原版 ScenarioRunner 内置 `card` 命令的偶发失败，与被测卡牌无关）；原样重跑一次成功、0 ERROR，`r14_verify` 132/0。首次运行 `r15_verify.ps1` 报 45 条失败，是校验脚本本身的问题（`piles{...}` 正则被卡牌字段 `kw={}` 的 `}` 提前截断、两处状态索引写错），修正校验脚本后 172/0；场景日志本身全部成功。
+  - 未重跑：`nc_verify`（9 场景）、`r7`（24 场景）、`r8`（9 场景）、`r13_counter_*`、`t2/t3/t4/t5/t7/r4_*`、`gl_core`、`r14_cadence/echo/echo_relic/excalibur_*` 等——本轮未改其系统逻辑，沿用历史结果。
+
+## 6.27 3.26 测试记录（2027-01-02）
+
+- 新场景清单与耗时见 `3.26`；全部在隔离实例 `ArtoriaTests\isolated` 运行，`Scenario completed successfully` + `ERROR/Exception lines: 0`（`r15_run_summary.txt` 20/20）。`r14_text` 首次重跑偶发 NRE、原样重跑成功（见 `3.26`）。
+- 报告：`r15_verify_report.txt`（172/0）、`txt_audit_report.txt`（112/0）、`gl_verify_report.txt`（221/0）、`r9_verify_report.txt`（47/0）、`r14_verify_report.txt`（132/0）。
+- 仓库外测试资产：`r15_*.txt`（20 场景）、`r15_verify.ps1`、`r15_verify_report.txt`、`r15_run_summary.txt`、`r15_rerun_existing_summary.txt`；更新的 `txt_audit.txt`、`txt_audit_verify.ps1`、`gl_verify.ps1`、`r9_verify.ps1`。
+- 未改真实游戏存档/真实游戏安装目录；只改 `D:\AI\work\ArtoriaTests\isolated` 测试实例与仓库源码/文档 + `Artoria.dll`；`D:\AI\work\ArtoriaStandalone\...` 未触碰。

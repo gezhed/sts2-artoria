@@ -1,7 +1,10 @@
 using System.Collections.Generic;
+using System.Linq;
 using Artoria.Character;
 using BaseLib.Abstracts;
 using BaseLib.Utils;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Localization;
@@ -67,4 +70,19 @@ public abstract class ArtoriaCard : CustomCardModel
     /// 升级预览时游戏会克隆卡牌并 UpgradeInternal 到下一档再取描述，因此预览卡读到的是下一等级的 LevelNote。
     /// </summary>
     protected virtual string LevelNote => "";
+
+    /// <summary>
+    /// 本回合此前已由当前玩家实际开始的 CardPlay 次数（不含当前这一次）。
+    /// 统一口径（星之引导 / 破阵突击 / 骑士的从容共用）：直接读原版出牌历史
+    /// CombatManager.Instance.History.CardPlaysStarted，只数本回合、本玩家、实际开始的 CardPlay。
+    /// 原版在 OnPlay 之前已把当前 CardPlay 记入历史，所以必须排除当前这次；同一张牌模型
+    /// 在本回合更早的实际打出仍会计入。卡牌类型（攻击/技能/能力）、费用、是否生成牌都不筛选。
+    /// </summary>
+    protected int PlayedEarlierThisTurn(ICombatState combatState, CardPlay currentPlay)
+    {
+        return CombatManager.Instance.History.CardPlaysStarted.Count(
+            e => e.HappenedThisTurn(combatState)
+                 && e.CardPlay.Player == Owner
+                 && !ReferenceEquals(e.CardPlay, currentPlay));
+    }
 }
