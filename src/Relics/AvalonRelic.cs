@@ -18,7 +18,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Artoria.Relics;
 
 /// <summary>
-/// 特殊遗物 阿瓦隆 · 理想乡（2027-01-01 第四轮重做，Rare）。
+/// 特殊遗物 阿瓦隆（2027-01-01 第四轮重做，Rare）。
 ///
 /// 阿瓦隆能量（跨战斗 / 跨房间 / 随存档持久化的整数资源，SavedSpireField）：
 ///  · 获得遗物时拥有 3 点（默认值；旧存档没有该字段时读到的也是默认值 3），上限 5；
@@ -80,8 +80,8 @@ public sealed class AvalonRelic : ArtoriaRelic
 
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
-        ("title", "阿瓦隆 · 理想乡"),
-        ("description", "获得时拥有 3 点阿瓦隆能量，能量上限为 5 点。每次完成篝火访问后，恢复 1 点阿瓦隆能量。\n\n每场战斗中，受到致命伤害时，若拥有至少 2 点阿瓦隆能量，消耗 2 点阿瓦隆能量并阻止死亡：恢复最大生命值 25% 的生命（至少 1 点），获得 2 点敏捷（每场战斗 1 次）。\n\n每场战斗中，若拥有至少 1 点阿瓦隆能量，首次受到未被格挡的敌方伤害时，消耗 1 点阿瓦隆能量，获得 12 点格挡。致命伤害先结算复活，再结算这条效果。\n\n当前能量：{Energy}/{MaxEnergy}")
+        ("title", "阿瓦隆"),
+        ("description", "获得时拥有 3 点阿瓦隆能量，上限 5 点。\n每次完成篝火访问，恢复 1 点能量。\n每场战斗首次受到未被格挡的敌方伤害时，消耗 1 点能量，获得 12 点格挡。\n每场战斗中，受到致命伤害时，若拥有至少 2 点能量，消耗 2 点能量，阻止死亡，恢复 25% 最大生命值（至少 1 点），并获得 2 点敏捷。")
     };
 
     protected override IEnumerable<DynamicVar> CanonicalVars => new DynamicVar[]

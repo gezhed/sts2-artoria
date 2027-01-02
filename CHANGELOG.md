@@ -2498,3 +2498,27 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 ### 6.22.6 未做 / 限制
 - 真实游戏/真实鼠标逐屏验收（图鉴、卡牌收藏、选牌界面实际点击）未做；隔离实例的 `modelinfo` / 卡面 `cur=[…]` / 窗口选择屏截图 / `txt_audit` 作为替代证据。
 - 其他未列出名称、机制、数值、内部 ID、资源未改；未做旧存档迁移（本轮未改存档字段）。
+
+---
+
+## 3.22 用户反馈微调：「阿瓦隆」改名与说明、狮心反击说明（2027-01-02）
+
+> 仅改两处本地化文本；未改数值/效果/条件/内部 ID/类名/资源。沿革：3.21 名称统一与描述优化（提交 `b540f6c`）。
+
+- `src/Relics/AvalonRelic.cs`：title `阿瓦隆 · 理想乡` → **`阿瓦隆`**；description → 四条（单条字符串内 `\n` 换行）：
+  - `获得时拥有 3 点阿瓦隆能量，上限 5 点。`
+  - `每次完成篝火访问，恢复 1 点能量。`
+  - `每场战斗首次受到未被格挡的敌方伤害时，消耗 1 点能量，获得 12 点格挡。`
+  - `每场战斗中，受到致命伤害时，若拥有至少 2 点能量，消耗 2 点能量，阻止死亡，恢复 25% 最大生命值（至少 1 点），并获得 2 点敏捷。`
+  移除了原描述里的动态行 `当前能量：{Energy}/{MaxEnergy}` 与「致命伤害先结算复活，再结算这条效果。」句；**功能/显示未改**：遗物栏计数 `ArtoriaRelicCounterPatch` 仍显示 `当前能量/5`，`ArtoriaRelicDescriptionPatch` 仍向动态描述追加 `{Energy}`（模板不再引用该变量，无报错）。
+- `src/Cards/KnightsCounterCard.cs`：title 仍 `狮心反击`；description → **`你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击。`**。仅改卡牌说明；数值（格挡 6/9/12、反击伤害 2/3/3、完全格挡加成 2/2/3、每敌每回合 3 组）与 `CounterPower` 的详细状态说明未改、未删。
+- 其它名称/描述沿用 3.21（Excalibur 遗物/卡牌、湖之祝福、决斗宣告、寸步不让、乘势而起、乘胜追击、剑风、领袖气质、斩击、招架等未动）。
+- 文档：README 最近一次汇报更新为本轮（上一轮完整表格保留在 3.21/6.22）；交接文档同步；仓库外新增 `ArtoriaTests\txt_audit_verify.ps1`（固化上一轮内联校验并更新本次断言）。
+
+## 6.23 微调复测记录（2027-01-02）
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **472,064 字节** / SHA-256 `5651483A91AC6708B9E780D16468F724C775A802576629035576F73073FC9FF0`；成品与隔离实例哈希一致（`txt_audit` 场景运行后同步）。
+- 运行时文本审计：`txt_audit` 场景 `Scenario completed successfully` + 0 ERROR/Exception；`txt_audit_verify.ps1` → **`TXT_AUDIT_RESULT pass=89 fail=0`**（报告 `txt_audit_report.txt`）。断言覆盖：`RELIC[ARTORIA-AVALON_RELIC] title=[阿瓦隆]` 与四条精确文本（以 ` / ` 连接）；运行时无 `阿瓦隆 · 理想乡` / `阿瓦隆·理想乡`、无 `当前能量` / `致命伤害先结算复活` 旧描述句；`ARTORIA-KNIGHTS_COUNTER_CARD` 的 modelinfo `loc=[title=狮心反击 desc=你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击。]`；`POWER_CANON[ARTORIA-COUNTER_POWER]` 仍含「每名敌人每回合最多触发 3 组反击」；其余 26 张卡 title 与关键描述、Excalibur/湖之祝福、角色简介与上一轮一致。
+- 阿瓦隆机制回归：`r7_avalon_priority` PASS（53s）、`r7_avalon_noenergy_fail` PASS（28s）（新构建、隔离实例）；`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_verify_report_rerun.txt`；这两个场景为本构建重跑，其余 r7 场景日志来自 `b540f6c` 全量通过，本轮未改机制）。
+- 未重跑 nc/gl/r8/r9：仅两处描述字符串变化，不涉及这些套件的数值/流程/断言；上一提交 `b540f6c` 的完整结果见 6.22（nc 9/9 + 179/0、gl 15/15 + 221/0、r7 24/24 + 324/0、r8 9/9 + 114/0、r9 5/5 + 47/0）。
+- 测试资产（仓库外）：新增 `txt_audit_verify.ps1`（UTF-8 BOM）；重跑 `txt_audit.txt`、`r7_avalon_priority.txt`、`r7_avalon_noenergy_fail.txt`；报告 `txt_audit_report.txt`、`r7_verify_report_rerun.txt`。
