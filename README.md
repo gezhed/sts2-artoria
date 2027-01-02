@@ -29,7 +29,7 @@
 - 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **501,248 字节** / SHA-256 `75F6E4C345681244E3BD22BB3578852EFC46B77C82B333B6805DFB6CCEA2E86A`。
 - 按任务要求只做一次 Release 构建与静态核对；未运行完整 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架。
 - 源码：`src/Powers/RoyalMajestyPower.cs`、`src/Cards/RoyalMajestyCard.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
-- 提交：见下方随后的 docs 提交记录（本轮修复提交号由 docs 提交回填）；已推送 `origin/main`。
+- 提交：`ff4f831`（fix(round18)：王者威仪重复打出阈值更新）+ 随后一条 docs 提交（记录提交号）；已推送 `origin/main`。
 
 ---
 
