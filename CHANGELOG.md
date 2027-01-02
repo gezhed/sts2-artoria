@@ -2522,3 +2522,43 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 阿瓦隆机制回归：`r7_avalon_priority` PASS（53s）、`r7_avalon_noenergy_fail` PASS（28s）（新构建、隔离实例）；`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（`r7_verify_report_rerun.txt`；这两个场景为本构建重跑，其余 r7 场景日志来自 `b540f6c` 全量通过，本轮未改机制）。
 - 未重跑 nc/gl/r8/r9：仅两处描述字符串变化，不涉及这些套件的数值/流程/断言；上一提交 `b540f6c` 的完整结果见 6.22（nc 9/9 + 179/0、gl 15/15 + 221/0、r7 24/24 + 324/0、r8 9/9 + 114/0、r9 5/5 + 47/0）。
 - 测试资产（仓库外）：新增 `txt_audit_verify.ps1`（UTF-8 BOM）；重跑 `txt_audit.txt`、`r7_avalon_priority.txt`、`r7_avalon_noenergy_fail.txt`；报告 `txt_audit_report.txt`、`r7_verify_report_rerun.txt`。
+
+---
+
+## 3.23 反击次数按敌方攻击次数计算 + 决斗宣告临时上限 + 狮心反击卡面补伤害数值（2027-01-02）
+
+> 依据用户本次反馈（对话）实现。上接 3.22「阿瓦隆改名/四条说明、狮心反击说明单句化」。
+
+### 需求核对结论
+1. **反击次数是否随敌方攻击次数增加**：旧实现以「整次 `AttackCommand`」为粒度，`AfterAttack` 只在整条命令结束时触发一次，`CounterPhase.CollectFromAttackAsync` 把 `command.Results` 的所有命中段汇总成至多 1 组基础请求。因此多段攻击（如 5 连击）只触发 1 组反击，不满足「敌方攻击次数越多，造成伤害次数越多」。**已修改为按每个命中段收集**。
+2. **狮心反击卡面是否写伤害数值**：没有（3.22 定稿单句只写触发时机）。**已按用户给定句式补上 `{CounterDamage:diff()}`**。
+3. **决斗宣告上限**：旧实现完全没有「提高反击次数上限」的逻辑（`MaxPerEnemyPerTurn=3` 固定；`KnightsChallengeCard` 只调用 `SetFocus`）。**已新增本回合临时上限**。
+
+### 实现
+- `src/Powers/CounterPhase.cs`：`CollectFromAttackAsync` 改为遍历 `command.Results` 的每个命中段（`List<DamageResult>`），每段单独判断 `hitOwner` / `allyHit` / `FullyBlocked` / `NoLifeDamage`；每个命中段在 `selfTrigger || guardTrigger` 时经 `counter.TryReserve(attacker)` 入队一组基础请求（同一命中段命中自己与盟友仍只一组）。整次 `AttackCommand` 仍以 `LastCollectedCommand` 幂等。`UnmovingPower`（寸步不让）的判定仍按整次命令汇总：任意一段命中阿尔托莉雅且全部命中段 `UnblockedDamage` 之和为 0 → 消耗 1 层并额外入队一组（`ExtraDamage=BonusDamage`），同样受每敌上限限制。`CleanupAsync` 在阶段结束调用 `counter.ClearTempMaxPerEnemyPerTurn()`；`DescribePowers` 摘要加 `limit=`。
+- `src/Powers/CounterPower.cs`：新增 `TempMaxPerEnemyPerTurn`（0 = 未启用）、`CurrentMaxPerEnemyPerTurn`（`Math.Max(TempMax, MaxPerEnemyPerTurn)`）、`SetTempMaxPerEnemyPerTurn(int)`（不低于 3）、`ClearTempMaxPerEnemyPerTurn()`；`TryReserve` 改用 `CurrentMaxPerEnemyPerTurn`。`MaxPerEnemyPerTurn = 3`、`_used` 按攻击者、`AfterSideTurnStart(Enemy)` 清零均未改。
+- `src/Cards/KnightsChallengeCard.cs`：`OnPlay` 在 `SetFocus` 后统计 `me.CombatState.Enemies.Count(e => e != null && e.IsAlive)`，调用 `counter.SetTempMaxPerEnemyPerTurn(3 × Math.Max(1, attackerCount))`。注释/`LevelNote` 追加「本回合中，每名敌人每回合的反击次数上限临时提高至 3×敌方攻击者数量。」。集火（目标/1 或 2 阶段/`+` 每击 +2）、无 `CounterPower` 时按伤害 2 建立核心等逻辑未改。
+- `src/Cards/KnightsCounterCard.cs`：description 改为 `你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击，每次反击造成 {CounterDamage:diff()} 点伤害。`；`CanonicalVars`/`OnPlay`/`OnUpgrade` 数值未改（基础 2、`+` 3、`++` 仍 3；格挡 6/9/12；完全格挡加成 2/2/3）。
+- `src/Testing/ArtoriaConsoleCmd.cs`：`DumpPowers` 的 `CounterPower` 摘要追加 `limit={cp.CurrentMaxPerEnemyPerTurn}`。
+- 未改：伤害公式、完全格挡、集火加成、风王结界击数、逐击 `CreatureCmd.Damage`、反击阶段顺序、动画/语音、其他卡牌与系统。
+
+### 口径说明
+- **「敌方攻击次数」= `AttackCommand.Results` 的命中段数**：敌人一次多段攻击（如 5 连击）算 5 次攻击，逐段收集；每名敌人每回合最多 3 组（基础）。单次命令内超过上限的命中段仍造成伤害但不再入队。
+- **「敌方攻击者数量」= 打出决斗宣告那一刻场上存活的敌人数**（实现口径）。决斗宣告后本回合每名敌人的上限临时 = `3 × max(1, 存活敌人数)`；持续到该回合反击阶段结束，随后恢复 3。`+`/`++` 的集火阶段数（1/2）不改变临时上限只持续本回合这一事实。
+- 一组反击内的多次攻击（风王结界 1/3/4 击）仍只计 1 组（`CounterStancePower.RetaliateCount`、乘势而起、乘胜追击历史、集火等按组计数的语义不变，但组数会因逐段收集而增加）。
+
+### 测试（ArtoriaTests，仓库外；均隔离实例 `Scenario completed successfully` + 0 ERROR/Exception）
+- 新增场景 `r13_counter_basic`：一次 5 段攻击 → `collected=3, queue=3, used=DAMP_CULTIST=3`，阶段后 `resolved=3, hits=3`、DAMP 51→45、玩家 80→75；`nextturn` 后 4 次独立攻击 → 只入 3 组（DAMP 45→39，`collected` 累计 6）；再 `nextturn` 后两敌各一次多段（#0 4 段、#1 2 段）→ `used=CALCIFIED_CULTIST=3/DAMP_CULTIST=2`、`queue=5`、阶段后 #0 40→34、#1 39→35（`resolved=11, hits=11`）。
+- 新增场景 `r13_counter_challenge`：2 敌人时决斗宣告 → `limit=6`（`focus=DAMP_CULTIST:51, focusStages=1`）；同一敌人一次 8 段攻击 → `collected=6, queue=6, used=DAMP_CULTIST=6`，阶段后 DAMP 51→39、`limit=3`、`focus=-`；`nextturn` 后 5 段攻击 → 只入 3 组（`queue=3, used=3, limit=3`），阶段后 DAMP 39→33（`resolved=9, hits=9`）。
+- 新增场景 `r13_counter_text`：`artoria desc` 三档狮心反击 `每次反击造成 2 / 3 / 3 点伤害。`（`+` 预览 `[green]3[/green]`）；决斗宣告基础/`+` 预览含临时上限说明与 `+2` 句。
+- `r13_verify.ps1` → `R13_VERIFY_RESULT pass=56 fail=0`（`r13_verify_report.txt`）。
+- `txt_audit` 重跑 + `txt_audit_verify.ps1`（`$lionDesc` 改为含 `{CounterDamage:diff()}` 的原始模板）→ `TXT_AUDIT_RESULT pass=89 fail=0`（`txt_audit_report.txt`）。
+- 回归（新构建）：`t3_guard_unmoving`、`t4_focus`、`t5_wind`、`t7_stance`、`r4_aftermath_basic` 全部成功、0 ERROR。关键数值：t3 B 段 `enemyattackall 2` 命中两者 → 2 段各一组（+寸步额外 1 组，C 段共 3 组）；t4 集火阶段后 `limit=6→3`、focusStages 2→1；t5 风王 1/3/4 击与每敌 3 组上限（第 4 组被拒、`collected=7` 不变）；t7 架势 2 组各 1 击（+4/击）+ 终结 2×2；r4_aftermath_basic 4 组（12 击）→ DEX 1→4（额度 3）。
+- 构建：0 错误（仅既有 MSB3539）；`Artoria.dll` 473,088 字节 / SHA-256 `52CDD106080B8E742CEED59AB0621BBCD266051D3DBBE4CADFAB14179025BB29`；成品与隔离实例哈希一致。
+
+## 6.24 本轮复测记录（2027-01-02）
+
+- 场景耗时：`r13_counter_basic` 39s、`r13_counter_challenge` 33s、`r13_counter_text` 26s、`txt_audit` 18s、`t3_guard_unmoving` 44s、`t4_focus` 36s、`t5_wind` 65s、`t7_stance` 29s、`r4_aftermath_basic` 36s。
+- 报告：`r13_verify_report.txt`（56/0）、`txt_audit_report.txt`（89/0）。
+- 已知：旧 `t2_phase_basic`/`t3_guard_unmoving` 场景内「多段攻击=1 组」的注释/预期已被本轮新规则取代（未改仓库外旧场景文件）；2026-12-31 的 `challenge_b`/`stance_c`/`unmoving_e` 等场景用 `artoria hit`（直伤不走 `AttackCommand`），2027-01-01 重做后就不产生反击请求，属历史场景。nc/gl/r7/r8/r9 未重跑（本轮未涉及）。
+

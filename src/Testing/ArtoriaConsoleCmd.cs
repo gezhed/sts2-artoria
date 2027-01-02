@@ -1108,7 +1108,7 @@ public sealed class ArtoriaConsoleCmd : AbstractConsoleCmd
 
     private static string DumpPowers(Creature c)
         => string.Join(",", c.Powers.Select(p => $"{p.Id.Entry}:{p.Amount}"
-            + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled},focus={(cp.FocusTarget == null ? "-" : cp.FocusTarget.Monster?.Id.Entry + ":" + cp.FocusTarget.CurrentHp)},focusStages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus},used={cp.UsedCountText()}}}" : "")
+            + (p is CounterPower cp ? $"{{fullBlockBonus={cp.FullBlockBonus},self={cp.SelfRetaliateEnabled},focus={(cp.FocusTarget == null ? "-" : cp.FocusTarget.Monster?.Id.Entry + ":" + cp.FocusTarget.CurrentHp)},focusStages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus},used={cp.UsedCountText()},limit={cp.CurrentMaxPerEnemyPerTurn}}}" : "")
             + (p is CounterStancePower sp ? $"{{retaliates={sp.RetaliateCount},finish={sp.FinishPerTrigger}}}" : "")
             + (p is InvisibleAirPower ip ? $"{{level={ip.BestLevel},hits={ip.Hits}}}" : "")
             + (p is UnmovingPower up ? $"{{bonus={up.BonusDamage}}}" : "")

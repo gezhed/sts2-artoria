@@ -15,7 +15,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 
 namespace Artoria.Powers;
 
-/// <summary>一组反击请求：一次敌方 AttackCommand 最多产生一组基础请求 + 一组寸步不让额外请求。</summary>
+/// <summary>一组反击请求：敌方一次攻击（AttackCommand.Results 的一个命中段）最多产生一组基础请求 + 一组寸步不让额外请求。</summary>
 public sealed class CounterRequest
 {
     /// <summary>触发这次请求的敌人（AttackCommand 的 Attacker）。</summary>
@@ -41,14 +41,15 @@ public sealed class CounterRequest
 /// 统一的反击阶段管理器（2027-01-01 重做）。
 ///
 /// 概念严格区分：
-///  · 反击请求次数（组）：一次敌方 AttackCommand 依据完整结果产生的反击事件；每名敌人每回合最多 3 组（CounterPower.TryReserve 计数）。
-///    王之守护 / 狮心反击对同一次敌方攻击合并为一组；寸步不让的额外反击单独成一组。
+///  · 反击请求次数（组）：敌方每次攻击（AttackCommand.Results 的每个命中段，多段攻击逐段计算）依据该段结果产生的反击事件；
+///    每名敌人每回合最多 3 组（CounterPower.TryReserve 计数），打出「决斗宣告」后本回合临时为 3 × 敌方攻击者数量。
+///    王之守护 / 狮心反击对同一命中段合并为一组；寸步不让的额外反击（按整次 AttackCommand 判定）单独成一组。
 ///  · 独立攻击次数（击）：一组请求按当前风王结界反击模式造成 1 / 3 / 4 次独立伤害（InvisibleAirPower.CounterHits），
 ///    每一击都单独走 CreatureCmd.Damage，各自吃力量（含本组前面各击触发的临时力量）/易伤等修正。
 ///  · 动画次数（剑）：每击对应一段剑击动画与一个命中时点（attack_b → spell02 → spell → fsm_attack_ex），由 ArtoriaAnim 串行播放、等待命中。
 ///
 /// 阶段流程（在 Hook.AfterSideTurnEnd(side == Enemy) 内完成，位于敌方所有行动之后、SwitchSides 进入玩家回合之前）：
-///  1. 敌人完成全部行动（During每个 AttackCommand 结束时由 CollectFromAttackAsync 收集请求并占用组数上限）；
+///  1. 敌人完成全部行动（每个 AttackCommand 结束时由 CollectFromAttackAsync 按命中段收集请求并占用组数上限）；
 ///  2. RunIfNeededAsync 取走队列，按入队顺序依次处理所有请求；
 ///  3. 每组播放对应剑击动画（ArtoriaAnim.PerformCounterAsync）；
 ///  4. 每次剑击命中时结算该击的独立伤害，随后触发魔力放出（每击一次）——反击不是 AttackCommand，不会产生新请求；
@@ -154,11 +155,13 @@ public static class CounterPhase
     // ---- 1) 请求收集：每次敌方 AttackCommand 结束后（AfterAttack 只触发一次） ----
 
     /// <summary>
-    /// 依据整次 AttackCommand 的完整结果收集反击请求（同一 command 幂等，只收集一次）：
-    ///  · 阿尔托莉雅本人受到该攻击 → 狮心反击（若已启用）产生一组基础请求，保存整次攻击的完全格挡状态；
-    ///  · 盟友受到该攻击（powered）且王之守护生效 → 与迎击合并为同一组基础请求（同一次攻击不重复记录）；
-    ///  · 寸步不让：整次攻击对阿尔托莉雅至少有一段且无任何实际生命伤害 → 消耗 1 层并额外产生一组请求（extraDamage = BonusDamage）；
-    ///  · 每组请求入队前都经 CounterPower.TryReserve 按敌人计数（每名敌人每回合最多 3 组；满则不入队）。
+    /// 依据整次 AttackCommand 的完整结果收集反击请求（同一 command 幂等，只收集一次）。
+    /// 敌方 "1 次攻击" = AttackCommand.Results 的一个命中段（多段攻击逐段计算）：
+    ///  · 该段命中阿尔托莉雅本人 → 狮心反击（若已启用）产生一组基础请求，保存该段的完全格挡状态；
+    ///  · 该段命中盟友（powered）且王之守护生效 → 与迎击合并为同一组基础请求（同一命中段不重复记录）；
+    ///  · 寸步不让：仍按整次攻击判定——阿尔托莉雅至少有一段命中且全部命中段无任何实际生命伤害 → 消耗 1 层并额外产生一组请求（extraDamage = BonusDamage）；
+    ///  · 每组请求入队前都经 CounterPower.TryReserve 按敌人计数（每名敌人每回合上限：基础 3 组，
+    ///    「决斗宣告」后本回合临时为 3 × 敌方攻击者数量；满则不入队）。
     /// </summary>
     public static async Task CollectFromAttackAsync(PlayerChoiceContext? choiceContext, Creature? owner, AttackCommand? command)
     {
@@ -184,22 +187,29 @@ public static class CounterPhase
             CounterPower? counter = owner.Powers.OfType<CounterPower>().FirstOrDefault();
             KingsGuardPower? guard = owner.Powers.OfType<KingsGuardPower>().FirstOrDefault();
 
-            bool hitOwner = false;
-            bool ownerAllFullyBlocked = true;
-            int ownerUnblocked = 0;
-            bool allyHit = false;
+            // 整次 AttackCommand 的汇总（寸步不让仍按整次攻击判定：多段之中只要有一段破防就不触发）。
+            bool anyHitOwner = false;
+            int ownerUnblockedTotal = 0;
+            int hitIndex = 0;
             foreach (List<DamageResult> hitList in command.Results)
             {
                 if (hitList == null)
                 {
                     continue;
                 }
+                hitIndex++;
+                bool hitOwner = false;
+                bool ownerAllFullyBlocked = true;
+                int ownerUnblocked = 0;
+                bool allyHit = false;
+                bool anyResult = false;
                 foreach (DamageResult r in hitList)
                 {
                     if (r == null || r.Receiver == null)
                     {
                         continue;
                     }
+                    anyResult = true;
                     if (r.Receiver == owner)
                     {
                         hitOwner = true;
@@ -217,36 +227,45 @@ public static class CounterPhase
                         }
                     }
                 }
-            }
-
-            bool selfTrigger = hitOwner && counter != null && counter.SelfRetaliateEnabled;
-            bool guardTrigger = allyHit && guard != null && guard.Amount > 0;
-            bool fullyBlocked = hitOwner && ownerAllFullyBlocked;
-            bool noLifeDamage = hitOwner && ownerUnblocked == 0;
-
-            if ((selfTrigger || guardTrigger) && counter != null)
-            {
-                if (counter.TryReserve(attacker))
+                if (!anyResult)
                 {
-                    var req = new CounterRequest
-                    {
-                        Attacker = attacker,
-                        FullyBlocked = fullyBlocked,
-                        NoLifeDamage = noLifeDamage,
-                        Sequence = ++st.RequestsCollected
-                    };
-                    st.Queue.Add(req);
-                    Trace(owner, $"COLLECT-BASE seq={req.Sequence} attacker={Name(attacker)} self={selfTrigger} guard={guardTrigger} hitOwner={hitOwner} allFullyBlocked={fullyBlocked} ownerUnblocked={ownerUnblocked} allyHit={allyHit} queue={st.Queue.Count} used={counter.UsedCountText()}");
+                    continue;
                 }
-                else
+                if (hitOwner)
                 {
-                    Trace(owner, $"COLLECT-REJECT attacker={Name(attacker)} reason=max3-used={counter.UsedCountText()}");
+                    anyHitOwner = true;
+                    ownerUnblockedTotal += ownerUnblocked;
+                }
+
+                bool selfTrigger = hitOwner && counter != null && counter.SelfRetaliateEnabled;
+                bool guardTrigger = allyHit && guard != null && guard.Amount > 0;
+                bool fullyBlocked = hitOwner && ownerAllFullyBlocked;
+                bool noLifeDamage = hitOwner && ownerUnblocked == 0;
+
+                if ((selfTrigger || guardTrigger) && counter != null)
+                {
+                    if (counter.TryReserve(attacker))
+                    {
+                        var req = new CounterRequest
+                        {
+                            Attacker = attacker,
+                            FullyBlocked = fullyBlocked,
+                            NoLifeDamage = noLifeDamage,
+                            Sequence = ++st.RequestsCollected
+                        };
+                        st.Queue.Add(req);
+                        Trace(owner, $"COLLECT-BASE seq={req.Sequence} hit={hitIndex} attacker={Name(attacker)} self={selfTrigger} guard={guardTrigger} hitOwner={hitOwner} allFullyBlocked={fullyBlocked} ownerUnblocked={ownerUnblocked} allyHit={allyHit} queue={st.Queue.Count} used={counter.UsedCountText()} limit={counter.CurrentMaxPerEnemyPerTurn}");
+                    }
+                    else
+                    {
+                        Trace(owner, $"COLLECT-REJECT hit={hitIndex} attacker={Name(attacker)} reason=max-used={counter.UsedCountText()} limit={counter.CurrentMaxPerEnemyPerTurn}");
+                    }
                 }
             }
 
             // 寸步不让：整次攻击对阿尔托莉雅至少有一段且没有造成任何实际生命伤害才算完全格挡；触发后消耗一层（满 3 组上限也消耗）。
             UnmovingPower? unmoving = owner.Powers.OfType<UnmovingPower>().FirstOrDefault();
-            if (unmoving != null && unmoving.Amount > 0 && noLifeDamage)
+            if (unmoving != null && unmoving.Amount > 0 && anyHitOwner && ownerUnblockedTotal == 0)
             {
                 int bonus = unmoving.BonusDamage;
                 if (unmoving.Amount <= 1)
@@ -277,11 +296,11 @@ public static class CounterPhase
                             Sequence = ++st.RequestsCollected
                         };
                         st.Queue.Add(extra);
-                        Trace(owner, $"COLLECT-UNMOVING seq={extra.Sequence} attacker={Name(attacker)} bonus={bonus} queue={st.Queue.Count} used={counter.UsedCountText()}");
+                        Trace(owner, $"COLLECT-UNMOVING seq={extra.Sequence} attacker={Name(attacker)} bonus={bonus} queue={st.Queue.Count} used={counter.UsedCountText()} limit={counter.CurrentMaxPerEnemyPerTurn}");
                     }
                     else
                     {
-                        Trace(owner, $"COLLECT-UNMOVING-REJECT attacker={Name(attacker)} reason=max3-used={counter.UsedCountText()}");
+                        Trace(owner, $"COLLECT-UNMOVING-REJECT attacker={Name(attacker)} reason=max-used={counter.UsedCountText()} limit={counter.CurrentMaxPerEnemyPerTurn}");
                     }
                 }
             }
@@ -421,7 +440,7 @@ public static class CounterPhase
             {
                 string extra = p switch
                 {
-                    CounterPower cp => $"{{amt={cp.Amount},self={cp.SelfRetaliateEnabled},fbb={cp.FullBlockBonus},used={cp.UsedCountText()},focus={(cp.FocusTarget == null ? "-" : Name(cp.FocusTarget))},stages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus}}}",
+                    CounterPower cp => $"{{amt={cp.Amount},self={cp.SelfRetaliateEnabled},fbb={cp.FullBlockBonus},used={cp.UsedCountText()},limit={cp.CurrentMaxPerEnemyPerTurn},focus={(cp.FocusTarget == null ? "-" : Name(cp.FocusTarget))},stages={cp.FocusStagesRemaining},focusBonus={cp.FocusDamageBonus}}}",
                     CounterStancePower sp => $"{{retaliates={sp.RetaliateCount},finish={sp.FinishPerTrigger}}}",
                     UnmovingPower up => $"{{bonus={up.BonusDamage}}}",
                     InvisibleAirPower ip => $"{{level={ip.BestLevel},hits={ip.Hits}}}",
@@ -665,12 +684,17 @@ public static class CounterPhase
         }
         // 集火：必须等本轮全部反击完成之后才扣减剩余阶段；用尽后清除。
         CounterPower? counter = owner.Powers.OfType<CounterPower>().FirstOrDefault();
-        if (counter != null && counter.FocusStagesRemaining > 0)
+        if (counter != null)
         {
-            counter.FocusStagesRemaining--;
-            if (counter.FocusStagesRemaining <= 0)
+            // 「决斗宣告」的临时上限只在本回合（本次反击阶段）有效，阶段结束即恢复基础 3 组。
+            counter.ClearTempMaxPerEnemyPerTurn();
+            if (counter.FocusStagesRemaining > 0)
             {
-                counter.ClearFocus();
+                counter.FocusStagesRemaining--;
+                if (counter.FocusStagesRemaining <= 0)
+                {
+                    counter.ClearFocus();
+                }
             }
         }
         // 魔力放出的攻击监听持续到反击阶段结束，阶段结束后移除。

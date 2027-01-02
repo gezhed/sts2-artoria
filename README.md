@@ -8,35 +8,49 @@
 
 ---
 
-## 最近一次任务汇报：用户反馈微调——「阿瓦隆」改名与说明、狮心反击说明（2027-01-02）
+## 最近一次任务汇报：反击次数按敌方攻击次数计算 + 决斗宣告临时上限 + 狮心反击卡面补伤害数值（2027-01-02）
 
-**任务**：在第十二轮（名称统一 + 描述优化，提交 `b540f6c`；完整名称/描述表格见 [CHANGELOG.md `## 3.21` / `## 6.22`](CHANGELOG.md)）基础上，按用户反馈做两处文案调整。**只改本地化文本**，未改任何机制、数值、费用、稀有度、内部 ID/类名或资源文件。
+**任务**：按用户反馈检查并修复两点：(1) 反击次数是否随敌方攻击次数增加——原实现按「整次 `AttackCommand` 只算 1 次敌方攻击」，多段攻击只触发 1 组反击，不满足「敌方攻击次数越多，造成伤害次数越多」；(2) 「狮心反击」卡面未写伤害数值。并要求：单个敌人每回合至多 3 次；使用「决斗宣告」后上限在本回合临时增加至 3×敌方攻击者数量。上一轮为 3.22（`## 3.22` / `## 6.23`）。
 
 ### 一、本轮修改
 
-| 对象 | 修改前 | 修改后 |
-|---|---|---|
-| 遗物 `AvalonRelic`（`src/Relics/AvalonRelic.cs`） | title `阿瓦隆 · 理想乡`；4 段描述（含「致命伤害先结算复活，再结算这条效果。」与动态行「当前能量：{Energy}/{MaxEnergy}」） | title **`阿瓦隆`**；`description` 为指定四条（逐字采用，换行分隔）：<br>`获得时拥有 3 点阿瓦隆能量，上限 5 点。`<br>`每次完成篝火访问，恢复 1 点能量。`<br>`每场战斗首次受到未被格挡的敌方伤害时，消耗 1 点能量，获得 12 点格挡。`<br>`每场战斗中，受到致命伤害时，若拥有至少 2 点能量，消耗 2 点能量，阻止死亡，恢复 25% 最大生命值（至少 1 点），并获得 2 点敏捷。` |
-| 卡牌 `KnightsCounterCard`（`src/Cards/KnightsCounterCard.cs`，title 仍为「狮心反击」） | `获得 {Block:diff()} 点格挡。\n本场战斗中，你受到敌人攻击后，会在敌方回合结束时的反击阶段对攻击者造成 {CounterDamage:diff()} 点反击伤害。完全格挡该次攻击时，这组反击的每次攻击伤害额外增加 {FullBlockBonus:diff()} 点。\n每名敌人每回合最多触发 3 组反击。` | **`你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击。`** |
+#### 1) 反击次数按敌方攻击次数（每次命中一段）计算 — `src/Powers/CounterPhase.cs`
+- 之前：每次敌方 `AttackCommand` 结束后只收集 1 组基础请求（把 `AttackCommand.Results` 全部命中段汇总），一次 5 段攻击也只反击 1 次。
+- 现在：`CollectFromAttackAsync` 遍历 `AttackCommand.Results` 的每个命中段；**每个命中段（= 一次敌方攻击）只要命中阿尔托莉雅本人（狮心反击启用）或盟友（王之守护生效），就产生一组基础请求**。同一命中段同时命中两者仍只合并为一组。多段攻击逐段计数（5 段 → 5 次攻击 → 前 3 段各 1 组，后 2 段因上限被拒）。
+- 每名敌人每回合仍至多 3 组（`CounterPower.MaxPerEnemyPerTurn = 3`，`_used` 按攻击者计数，敌方回合开始清零）；不同敌人分别计数。一组反击内的多次攻击（风王结界 1/3/4 击）仍只计 1 组（`InvisibleAirPower.CounterHits` 不变）。
+- 寸步不让仍按整次 `AttackCommand` 判定（至少一段命中阿尔托莉雅且全部命中段无实际生命伤害），额外产生 1 组请求；同样消耗每敌上限。
+- 反击伤害公式、完全格挡加成、集火、风王结界、逐击 `CreatureCmd.Damage`、`AfterSideTurnEnd` 反击阶段、动画与清理均未改。
 
-说明：
+#### 2) 「决斗宣告」临时提高本回合上限 — `src/Powers/CounterPower.cs`、`src/Cards/KnightsChallengeCard.cs`
+- `CounterPower` 新增 `TempMaxPerEnemyPerTurn` / `CurrentMaxPerEnemyPerTurn`：基础上限仍是 3；`TryReserve` 改用当前上限。
+- 打出「决斗宣告」时：`attackerCount = 场上存活敌人数`，`SetTempMaxPerEnemyPerTurn(3 × max(1, attackerCount))`，即本回合每名敌人的反击次数上限临时 = 3 × 敌方攻击者数量（2 个敌人 → 6 组/敌/回合）。
+- 该临时上限持续到本回合的反击阶段结束（`CounterPhase.CleanupAsync` 清除 `TempMaxPerEnemyPerTurn`，恢复 3），不跨回合保留。
+- 集火目标/阶段（基础 1、`++` 2）、`+` 的每次反击 +2 伤害、目标死亡回退等既有行为不变。
+- 「决斗宣告」卡面 `LevelNote` 追加说明：「本回合中，每名敌人每回合的反击次数上限临时提高至 3×敌方攻击者数量。」
 
-- **阿瓦隆说明**：按新文本移除了描述里的动态行「当前能量：{Energy}/{MaxEnergy}」；**当前能量/上限仍由遗物栏计数实时显示（`ArtoriaRelicCounterPatch` → `x/5`）**，`DynamicVars` 的 `Energy`/`MaxEnergy` 与 `ArtoriaRelicDescriptionPatch`（向动态描述追加 `{Energy}` 变量）保留，仅不再在描述模板中引用，功能不受影响。四项实际效果与限制（初始 3/上限 5、篝火访问 +1、首伤 -1 得 12 格挡、致命伤 ≥2 点复活回 25% 至少 1 点并 +2 敏捷）均未改。
-- **狮心反击**：仅改**卡牌说明**（新句只描述触发时机）；具体反击伤害、完全格挡加成与每敌每回合 3 组上限仍保留在同名的状态（`CounterPower`）悬浮说明中，未改：`敌方回合结束后的反击阶段中，你的反击对攻击者造成 {Amount} 点伤害。{FullBlockLine}\n每名敌人每回合最多触发 3 组反击；一组反击中的多次攻击只计为 1 组。`；卡牌的数值/效果/升级/获得格挡逻辑均未改。
-- 其它名称与描述沿用上一轮结果（见 CHANGELOG `## 3.21`）：Excalibur 遗物/卡牌、湖之祝福、决斗宣告、寸步不让、乘势而起、乘胜追击、剑风、领袖气质、斩击、招架等均未动。
+#### 3) 「狮心反击」卡面补伤害数值 — `src/Cards/KnightsCounterCard.cs`
+- description：`你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击。` → **`你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击，每次反击造成 {CounterDamage:diff()} 点伤害。`**
+- 运行期三档卡面：基础 `每次反击造成 2 点伤害。`；`+` / `++` `每次反击造成 3 点伤害。`（`CounterDamage` 的既有强化数值 2→3→3 未改）。
 
-### 二、构建与测试结果（本次微调）
+#### 4) 状态输出 — `src/Testing/ArtoriaConsoleCmd.cs` / `CounterPhase.DescribePowers`
+- `artoria state` / `artoria phase` 的 `ARTORIA-COUNTER_POWER` 摘要追加 `limit=<当前每敌上限>`，便于验证（基础 3，决斗宣告后 6 等）。
 
-- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **472,064 字节** / SHA-256 `5651483A91AC6708B9E780D16468F724C775A802576629035576F73073FC9FF0`；成品与隔离测试实例哈希一致；未动真实游戏/独立实例。
-- 运行时文本审计（`ArtoriaTests\txt_audit.txt` 场景 + 本轮把上一轮内联校验固化成的 `txt_audit_verify.ps1`）：场景 `Scenario completed successfully` + 0 ERROR/Exception；**`TXT_AUDIT_RESULT pass=89 fail=0`**（`txt_audit_report.txt`）。核对要点：`RELIC[ARTORIA-AVALON_RELIC] title=[阿瓦隆]` 且四条说明逐字匹配；运行时输出不再含 `阿瓦隆 · 理想乡`/`阿瓦隆·理想乡` 与已删除的旧句；`ARTORIA-KNIGHTS_COUNTER_CARD` 卡面 `desc` 精确等于指定句；`POWER_CANON[ARTORIA-COUNTER_POWER]`（狮心反击）仍显示伤害与 3 组说明；26 张卡 title 与关键描述、Excalibur 遗物/卡牌两套文本、角色简介等仍与上一轮一致。
-- 阿瓦隆机制回归（新构建、隔离实例）：`r7_avalon_priority` **PASS**（53s）、`r7_avalon_noenergy_fail` **PASS**（28s）；`r7_verify.ps1` → **`R7_VERIFY_RESULT pass=324 fail=0`**（报告 `r7_verify_report_rerun.txt`；这两个场景为本构建重跑，其余 r7 场景日志来自上一提交 `b540f6c` 的全量通过，本轮未改机制）。
-- 未重跑 nc/gl/r8/r9 全套：本次只改两处描述字符串，不触及这些测试覆盖的数值/流程/断言；上一提交的完整结果保留：nc 9/9 + 179/0、gl 15/15 + 221/0、r7 24/24 + 324/0、r8 9/9 + 114/0、r9 5/5 + 47/0（`CHANGELOG.md ## 6.22`、`6.23`）。
-- 测试资产（仓库外）：新增 `ArtoriaTests\txt_audit_verify.ps1`（含本次新名称/新句断言，UTF-8 BOM）；`txt_audit.log`、`txt_audit_report.txt`、`r7_avalon_*.log`、`r7_verify_report_rerun.txt` 为本轮重跑产物。
+### 二、构建与测试结果
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539 警告）；`Artoria.dll` **473,088 字节** / SHA-256 `52CDD106080B8E742CEED59AB0621BBCD266051D3DBBE4CADFAB14179025BB29`；隔离测试实例加载的 DLL 哈希一致。
+- 新机制场景（均 `Scenario completed successfully` + 0 ERROR/Exception，隔离实例）：
+  - `r13_counter_basic`（39s）：一次 5 段攻击 → `collected=3、queue=3、used=DAMP_CULTIST=3`，阶段后 3 组 × 2 伤害 → DAMP 51→45（`hits=3`）；下一回合 4 次独立攻击 → 仍只入 3 组（DAMP 45→39，第 4 次被拒）；两敌各一次多段（#0 4 段、#1 2 段）→ 分别 3 组 / 2 组（#0 40→34、#1 39→35）。
+  - `r13_counter_challenge`（33s）：场上 2 敌人时打出决斗宣告 → `limit=6`；同一敌人一次 8 段攻击 → 6 组入队（`used=DAMP_CULTIST=6`，DAMP 51→39）；阶段结束 `limit` 恢复 3、集火清除；下回合 5 段攻击 → 只入 3 组（DAMP 39→33）。
+  - `r13_counter_text`（26s）：三档卡面 `2 / 3 / 3` 点伤害与升级预览（`+` 预览显示绿色 `[green]3[/green]`）；决斗宣告卡面含临时上限说明与 `+` 的 2 点额外伤害句。
+  - `r13_verify.ps1` → **`R13_VERIFY_RESULT pass=56 fail=0`**（`r13_verify_report.txt`）。
+- 文本审计：`txt_audit` 场景重跑 + 更新后的 `txt_audit_verify.ps1` → **`TXT_AUDIT_RESULT pass=89 fail=0`**（狮心反击 modelinfo 原始模板断言更新为含 `{CounterDamage:diff()}`）。
+- 回归（新构建、隔离实例）：`t3_guard_unmoving`（44s）、`t4_focus`（36s）、`t5_wind`（65s）、`t7_stance`（29s）、`r4_aftermath_basic`（36s）全部 **Scenario completed successfully + 0 ERROR**。数据核对：王之守护/寸步不让在按段计数下正常（2 段攻击→2 基础组 + 1 额外组）；集火 +2 与阶段递减正常（决斗宣告后 `limit=6`、阶段后回 3）；风王结界 1/3/4 击与每敌 3 组上限正常（第 4 组被拒）；乘势而起 4 组 12 击 DEX 1→4（额度 3）正常。旧 `t2_phase_basic` / `t3_guard_unmoving` 场景注释中「多段=1组」的预期已被本规则取代；旧 `challenge_b`/`stance_c`/`unmoving_e` 等用 `artoria hit` 直伤的 2026-12-31 场景本就不走 `AfterAttack` 反击，属历史场景。
+- 未重跑 nc/gl/r7/r8/r9 全套（本轮未触及这些系统；上一提交结果见 `6.22`/`6.23`）。
 
 ### 三、文件与提交
 
-- 源码：`src/Relics/AvalonRelic.cs`、`src/Cards/KnightsCounterCard.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`；仓库外 `ArtoriaTests\txt_audit_verify.ps1` 等测试资产。
-- 本地提交：`d460429`（`feat(localization): rename Avalon relic and simplify Lionheart counter description`），**已推送 origin/main**（本地/远端一致；本行随后由文档提交更新）。
+- 源码：`src/Powers/CounterPhase.cs`、`src/Powers/CounterPower.cs`、`src/Cards/KnightsChallengeCard.cs`、`src/Cards/KnightsCounterCard.cs`、`src/Testing/ArtoriaConsoleCmd.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`；仓库外测试资产 `ArtoriaTests\r13_*.txt`、`r13_verify.ps1`、`txt_audit_verify.ps1`。
+- 本地提交与推送结果见文末「提交」行（本次完成后追加）。
 
 ---
 
@@ -44,7 +58,8 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.22` / `## 6.23` — 2027-01-02 用户反馈微调：「阿瓦隆」改名与四条说明、狮心反击说明单句化（本轮）
+- `## 3.23` / `## 6.24` — 2027-01-02 反击次数按敌方攻击次数计算、决斗宣告临时上限、狮心反击卡面补伤害数值（本轮）
+- `## 3.22` / `## 6.23` — 2027-01-02 用户反馈微调：「阿瓦隆」改名与四条说明、狮心反击说明单句化
 - `## 3.21` / `## 6.22` — 2027-01-02 卡牌与遗物名称统一、描述文本精简优化（完整名称/描述表格与全套回归）
 - `## 3.20` / `## 6.21` — 2027-01-02 高速多动流·辉光转换体系：龙之炉心 / 先吃饭吧 + 六张转换牌
 - `## 3.19` / `## 6.20` — 2027-01-02 商店黑屏根因修复（卡池 Attack 不足兜底）+ 宝具舞台释放计数修复 + UI 树诊断

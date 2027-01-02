@@ -18,8 +18,10 @@ namespace Artoria.Powers;
 /// Amount = 每次反击攻击的基础伤害（由「狮心反击」叠加；只有王之守护 / 寸步不让 / 决斗宣告时默认为 2）。
 ///
 /// 从 2027-01-01 起，本 Power 不再在 AfterDamageReceived / AfterDamageGiven 中即时反击：
-///  · 敌方每个 AttackCommand 结束后，由 CounterPhase.CollectFromAttackAsync 依据完整攻击结果生成「反击请求」（一组）；
-///  · 每名敌人每回合最多入队 3 组（_used 按敌人计数；同一 AttackCommand 的多个来源合并为一组，寸步不让的额外请求单独成组）；
+///  · 敌方每次攻击（AttackCommand.Results 的每个命中段，多段攻击逐段计算）由 CounterPhase.CollectFromAttackAsync
+///    依据该段结果生成「反击请求」（一组）；同一命中段的狮心反击/王之守护合并为一组，寸步不让的额外请求单独成组；
+///  · 每名敌人每回合最多入队 3 组（_used 按敌人计数；基础上限 MaxPerEnemyPerTurn）；
+///    打出「决斗宣告」后，本回合（本次反击阶段结束前）每名敌人的上限临时提高至 3 × 敌方攻击者数量（TempMaxPerEnemyPerTurn）；
 ///  · 所有请求进入统一的反击阶段（CounterPhase.RunIfNeededAsync，在敌方回合结束、玩家回合开始之前执行），
 ///    按队列顺序逐组播放剑击动画并在每一击的命中时点结算独立伤害。
 /// 反击伤害通过 CreatureCmd.Damage + ValueProp.Move 结算：吃力量、易伤等常规攻击修正（临时力量可以强化反击），
@@ -28,6 +30,28 @@ namespace Artoria.Powers;
 public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescription
 {
     public const int MaxPerEnemyPerTurn = 3;
+
+    /// <summary>
+    /// 「决斗宣告」带来的本回合临时每敌每回合上限（0 表示使用基础 MaxPerEnemyPerTurn）。
+    /// 打出「决斗宣告」时设置为 3 × 敌方攻击者数量（打出时场上存活敌人数），在本次反击阶段结束时由
+    /// CounterPhase.CleanupAsync 清零，恢复基础上限。
+    /// </summary>
+    public int TempMaxPerEnemyPerTurn;
+
+    /// <summary>本回合当前生效的每名敌人每回合最多可入队的反击请求组数。</summary>
+    public int CurrentMaxPerEnemyPerTurn => TempMaxPerEnemyPerTurn > MaxPerEnemyPerTurn ? TempMaxPerEnemyPerTurn : MaxPerEnemyPerTurn;
+
+    /// <summary>设置本回合临时每敌上限（不低于基础上限 MaxPerEnemyPerTurn；阶段结束时清零）。</summary>
+    public void SetTempMaxPerEnemyPerTurn(int limit)
+    {
+        TempMaxPerEnemyPerTurn = limit < MaxPerEnemyPerTurn ? MaxPerEnemyPerTurn : limit;
+    }
+
+    /// <summary>阶段结束/恢复基础规则：清除「决斗宣告」的临时上限。</summary>
+    public void ClearTempMaxPerEnemyPerTurn()
+    {
+        TempMaxPerEnemyPerTurn = 0;
+    }
 
     public override PowerType Type => PowerType.Buff;
 
@@ -106,7 +130,7 @@ public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescrip
         return attacker != null && _used.TryGetValue(attacker, out int n) ? n : 0;
     }
 
-    /// <summary>为 attacker 预占一组反击请求（上限 MaxPerEnemyPerTurn）；已满返回 false（不入队、不占位）。</summary>
+    /// <summary>为 attacker 预占一组反击请求（上限 CurrentMaxPerEnemyPerTurn：基础 3，决斗宣告后本回合临时为 3 × 敌方攻击者数量）；已满返回 false（不入队、不占位）。</summary>
     internal bool TryReserve(Creature attacker)
     {
         if (attacker == null)
@@ -114,7 +138,7 @@ public sealed class CounterPower : ArtoriaPower, IAddDumbVariablesToPowerDescrip
             return false;
         }
         int used = GetUsed(attacker);
-        if (used >= MaxPerEnemyPerTurn)
+        if (used >= CurrentMaxPerEnemyPerTurn)
         {
             return false;
         }

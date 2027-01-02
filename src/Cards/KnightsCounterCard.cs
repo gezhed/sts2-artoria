@@ -14,8 +14,9 @@ namespace Artoria.Cards;
 
 /// <summary>
 /// 狮心反击（能力牌，1 费，罕见）。
-/// 获得格挡；本场战斗中每当阿尔托莉雅受到敌人攻击，在该次攻击结算后对攻击者进行反击。
-/// 每个敌人每回合最多触发 3 组反击（与王之守护共享上限，由 CounterPower 统一计数）。
+/// 获得格挡；本场战斗中每当阿尔托莉雅受到敌人攻击，在敌方回合结束时的反击阶段对攻击者进行反击。
+/// 敌方每次攻击（每个命中段）触发一组反击；每个敌人每回合最多触发 3 组反击
+/// （与王之守护共享上限，由 CounterPower 统一计数；打出「决斗宣告」后本回合上限临时提高）。
 /// 完全格挡该次攻击伤害时反击伤害额外提高。
 /// </summary>
 public sealed class KnightsCounterCard : ArtoriaCard
@@ -36,7 +37,7 @@ public sealed class KnightsCounterCard : ArtoriaCard
     public override List<(string, string)>? Localization => new List<(string, string)>
     {
         ("title", "狮心反击"),
-        ("description", "你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击。")
+        ("description", "你受到敌人攻击后，会在敌方回合结束时的反击阶段发动反击，每次反击造成 {CounterDamage:diff()} 点伤害。")
     };
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
