@@ -25,7 +25,7 @@
 - **坚守王座**（`src/Cards/HoldThroneCard.cs`、`src/Powers/HoldThronePower.cs`；ID `ARTORIA-HOLD_THRONE_CARD` / `ARTORIA-HOLD_THRONE_POWER`）：能力/罕见/1 费/Self；`PowerVar<HoldThronePower>` 3，`+`/`++` 各 +1。`HoldThronePower`（Buff、Counter、Amount = 每次触发格挡）复用 `KnightKingsBlessingPower` 的 `BeforeCardPlayed` 清残留 → `AfterPowerAmountChanged` 记录「本玩家牌让玩家获得 Buff Power（amount > 0；power.Owner == Owner；cardSource.Owner == Owner.Player）」→ `AfterCardPlayed` 只对实际打出的那张牌触发一次，`HashSet<CardModel>`（引用比较）按牌去重；结算走原版 `CreatureCmd.GainBlock(Owner, Amount, ValueProp.Move, null, fast: true)`。重复打出由原版 Counter/Amount 叠加（Amount 相加），每次符合条件的出牌获得当前叠加后的 Amount；一张牌多种增益（力量/敏捷/神器）只触发一次；格挡/抽牌/能量等非 Power 效果不计入；攻击牌（如王之宣言）造成伤害并给增益同样触发。
 - **不列颠壁垒**（`src/Cards/BritainBulwarkCard.cs`；ID `ARTORIA-BRITAIN_BULWARK_CARD`）：技能/普通/1 费/Self；`BlockVar(7, Move)` + `StrengthThreshold` 5 + `ExtraBlock` 2；`+` Block +2（7→9）；`++` 阈值 -2（5→3），基础保持 9。OnPlay 用原版 `me.GetPowerAmount<StrengthPower>()` 读取当前力量一次（不建立持续监听、不创建自定义 Power）；`strength > 0` 时 `bonus = (strength / threshold) * 2`（整数除法向下取整，不足一个阈值或负力量为 0）；`CreatureCmd.GainBlock(me, total, DynamicVars.Block.Props, cardPlay, false)` 正常受敏捷等原版修正。核对：基础 10 力量 7+4=11；`+` 10 力量 9+4=13；`++` 9 力量 9+6=15。
 - **王者的决意**（`src/Cards/KingsResolveCard.cs`；ID `ARTORIA-KINGS_RESOLVE_CARD`）：技能/罕见/1 费/Self；`Draw` 2 + `StrengthThreshold` 5；`+` Draw +1（2→3）；`++` 阈值 -2（5→3），Draw 保持 3。OnPlay 用 `me.GetPowerAmount<StrengthPower>()` 读取当前力量（不建立持续效果、不修改力量），`strength >= threshold` 时额外 +1 张；`CardPileCmd.Draw(choiceContext, draw, Owner)` 走原版抽牌规则。
-- 三张牌经基类 `[Pool(typeof(ArtoriaCardPool))]` 自动入卡池（现状 42 张），未加入初始牌组；未修改「王者威仪」「骑士王的加护」「辉光铸王」、上一轮四张牌与任何既有系统；3.29 王者威仪修复与上一轮未提交改动全部保留；未新增卡图资源，沿用原版占位卡图键（barricade / impervious / second_wind；Power 图标 afterimage_power）。
+- 三张牌经基类 `[Pool(typeof(ArtoriaCardPool))]` 自动入卡池（现状 42 张），未加入初始牌组；未修改「王者威仪」「骑士王的加护」「辉光铸王」、上一轮四张牌与任何既有系统；3.29 王者威仪修复与上一轮改动全部保留；未新增卡图资源，沿用原版占位卡图键（barricade / impervious / second_wind；Power 图标 afterimage_power）。
 
 ### 三、构建与静态核对
 
@@ -36,7 +36,7 @@
 ### 四、尚未解决的问题
 
 - 无已知阻塞问题；未做实机/场景验证，留待后续统一实战。
-- 按要求保留工作区改动，未提交/未推送，由用户统一检查和推送。
+- 已提交 `50e635c`（feat(round19)：3.30 四张牌 + 3.31 三张牌 + HoldThronePower）+ 随后 docs 提交，并推送 `origin/main`。
 
 ---
 
