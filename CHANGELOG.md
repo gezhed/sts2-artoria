@@ -2837,3 +2837,31 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 
 - 本轮仅一次 Release 构建（0 错误，仅既有 MSB3539 警告）与源码/产物静态核对（三张牌的标题、类型、稀有度、费用、目标、描述、三档数值；`HoldThronePower` 的增益判定/重复打出叠加/多增益去重口径；不列颠壁垒三档阈值向下取整；王者的决意三档抽牌条件）。
 - 未做实机场景测试、未新增测试场景/验证脚本；已提交 `50e635c`（feat(round19)）+ 随后 docs 提交并推送 `origin/main`。
+## 3.32 Excalibur 宝具演出视觉修复：全屏背景 + 旧 Spine NP_actor 舞台 Actor（2027-01-02）
+
+> 对应任务要求《检查并修复阿尔托莉雅模组 Excalibur 宝具演出中的两个视觉问题》。只处理宝具表现层，不改任何卡牌、伤害、辉光、能量及其他战斗机制。
+
+### 根因（对照实验）
+
+- 背景：NobleTheater 旧实现把 DrawRect(1280×720) 的 Node2D 背景挂在 _stage 下，随 _stage.Scale=(-k,k)/Position 镜像缩放；实测逻辑视口固定 1920×1080（ContentScale size 1920×1080 / CanvasItems / Keep / factor 1，1600×900 与 1280×720 真窗口下 windowPx 分别为 1600×900、1280×720），CanvasTransform 与 CanvasLayer.GetFinalTransform 均单位阵，stage Scale=(-1.5,1.5)、Position=(1920,0)。背景依赖舞台变换，在视口变化时会出现固定 1280×720 黑块。
+- 人物与特效：np.geom 相机 (X,Y,Z,F) 与旧 Spine 骨架的原始 NP_actor 配套（参考模组 UnityMeshStage：Position=(X,Y)、Scale=(-1,1)*(F/Z)）。新 Atlas（100100，Spine 4.2.40 Unity 转换，战斗立绘之用）单位/原点/姿态不同，又乘 ActorScaleFactor=2.0：5s 时 cam=(-343,2572,0.604,3.091) → 10.24 倍被放到画外；8.5s 人物在右下与光效分离。对照实验（临时环境变量 ARTORIA_NOBLE_LEGACY_ACTOR=1，已删除）：旧 Spine NP_actor 在 0.5/5/8.5/9.1s 与原始特效对齐（站姿 / 特写脸+圣剑 / 举剑法阵 / 9.07s 后网格接管），结论为坐标体系不兼容。
+
+### 修改
+
+- src/Anim/NobleTheater.cs：① 背景改为 _layer 直接子节点 ColorRect（Anchor 0/1 + Offsets 0 铺满视口，MouseFilter=Ignore，FocusMode=None，先于 _stage 加入），不随 _stage 变换、不硬编码分辨率；② Actor 固定用旧 Spine 骨架（SaberSpine.LegacySkeletonDataForStage()）+ 原始 NP_actor（17.5s，SetTrackTime 逐帧对齐 showTime，time<9.0667 可见，之后网格接管），Position=(X,Y)、Scale=(-s,s)、s=F/Z，删除 ActorScaleFactor=2.0 与 ActorClips/Atlas 分支；③ 保留 ApplyFrame（顶点/材质/Z/时间线）、Release/ActiveCount 幂等释放、stage 的 (-k,k) 变换与渲染异常兜底；④ 新增只读 NOBLE-DIAG trace（首帧与 0.5/5/8.5/9.1/12.2s，仅 ARTORIA_ANIM_TRACE=1）。
+- src/Anim/SaberSpine.cs：新增 LegacySkeletonDataForStage()（独立加载旧库 saber.spine-json，供宝具舞台）；战斗立绘仍用新 Atlas（_usingAtlas/SkeletonData/Attach 未改）。
+- 未改 src/Anim/ArtoriaAnim.cs 及任何卡牌/伤害/辉光/能量/战斗机制。
+
+### 构建
+
+- dotnet build src\Artoria.csproj -c Release -v q -nologo → 0 错误（仅既有 MSB3539）；Artoria.dll 515,584 字节 / SHA-256 144359DC88A91930B21B2980F86887F3A689AA33FC1911FA86A1A6D02FA3F0C2。
+
+## 6.33 3.32 测试记录（2027-01-02）
+
+- 真实窗口 Normal 1600×900（noble_fix_1600，0 ERROR）：winSize=(1600,900)、visSize=(1920,1080)；t=9.116 actorVis=0；NOBLE-HITPOINT reached=True show=12.2 与 onHit 同 ms（+ms=53009）；NOBLE-COMPLETE reachedEnd=True show=17.513；同 ms RELEASED active=0 / RESTORE sabreVisible=1（+1ms）/ END completed=True（+1ms）；结束 noble=False nobleActive=0；截图 noble_fix_1600_real_shots\（05b 全黑铺满+站姿、50b 5s 特写、88 光效、95 网格阶段、after1/2 奖励屏）。
+- 真实窗口 Normal 1280×720（noble_fix_1280，0 ERROR）：winSize=(1280,720)；t=9.104 actorVis=0；NOBLE-HITPOINT show=12.209 与 onHit 同 ms（+ms=53439）；NOBLE-COMPLETE show=17.503；RELEASED active=0 / RESTORE sabreVisible=1 / END completed=True；截图 noble_fix_1280_shots\（实际 1280×720 像素）。
+- Fast 回归：r8_win_noble_survive（12.24 命中 / 17.507 结束 / 释放 / sabre 恢复 / UI 无残留）、r8_win_noble_kill（12.22 / 17.507 / 释放 / NRewardsScreen / 地图）均 PASS 0 ERROR。
+- 中断回归 noble_interrupt（宝具 1.5s 时 trigger Attack/Idle/ArtoriaSpell/ArtoriaSpell02）：被吞，12.2 命中 / 17.51 完成 / 释放 / 恢复，PASS 0 ERROR。
+- 渲染异常释放 r9_shop_noble_fault：NOBLE-THEATER-RENDER-FAIL → 同 ms RELEASED active=0 → interrupted=True → RESTORE → END completed=False；之后奖励屏与商店正常，PASS 0 ERROR。
+- 说明：run-artoria-scenario.ps1 -Resolution 会被隔离 settings.save 的 window_size 覆盖；真分辨率验证通过备份并改隔离 settings 的 window_size 完成（settings_backup\ 恢复 2560×1361）。一次 1280 运行因 Steam 未运行启动弹窗 Starting run 超时失败，重试通过（环境偶发）。
+- 完整报告：D:\AI\work\ArtoriaTests\noble_visual_fix_report.md。暂停/玩家死亡专项未做新场景（相关代码路径未改）。本轮改动已提交并推送 `origin/main`（feat(round20)）。

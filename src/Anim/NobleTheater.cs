@@ -12,7 +12,7 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 namespace Artoria.Anim;
 
 /// <summary>
-/// Excalibur 完整宝具演出舞台（表现层，纯新 Atlas 资源 + 参考模组 np.geom 特效数据）。
+/// Excalibur 完整宝具演出舞台（表现层：舞台 Actor = 旧 Spine 骨架的原始 NP_actor + 参考模组 np.geom 特效数据；战斗立绘不受影响）。
 ///
 /// 资源依据（2027-01-01 第二轮检查结论）：
 ///  · 旧 7 段库的 NP_actor 只有 1 个 slot「stance」和 4 个静态网格附件（NP_actor0/30/156/203，在 0/1.0/5.2/6.7667s 切换），
@@ -27,25 +27,13 @@ namespace Artoria.Anim;
 ///    （9 种材质的贴图/混合模式/gain）+ 100100_tex01/02.png、Start_nf_tex.png。参考模组 FateSkinsRuntime 的 UnityMeshStage
 ///    正是逐帧渲染这份数据，在 9.07s 之后接管角色并播放光炮（参考模组在此阶段隐藏 Spine Actor）。
 ///  · 本类移植了 UnityMeshStage 对 Saber 有效的部分：帧解码、逐部件三角形批次绘制（RenderingServer.CanvasItemAddTriangleArray）、
-///    mix/add/mul 材质、Saber 专属的 189–212 帧面片淡出与 405+ 帧受光材质切换；Actor 改由新 Atlas 的 treasureArms 动画驱动，
-///    挂在舞台内按 np.geom 帧的 x/y/z/f 定位缩放。其它附加演出（特写 cutin、背景滚动字幕、BGM/语音、伤害数字等）未移植。
+///    mix/add/mul 材质、Saber 专属的 189–212 帧面片淡出与 405+ 帧受光材质切换；Actor 使用旧 Spine 骨架播放原始 NP_actor
+///    （参考模组 UnityMeshStage.Actor 即如此，与 np.geom 帧的 x/y/z/f 相机参数配套；新 Atlas 骨架坐标系不兼容，仅用于战斗立绘），
+///    Actor.Position=(x,y)、Actor.Scale=(-1,1)*(F/Z)，9.0667s 后隐藏交给网格。其它附加演出（特写 cutin、背景滚动字幕、BGM/语音、伤害数字等）未移植。
 /// </summary>
 internal sealed class NobleTheater : IDisposable
 {
     private const float ActorHideTime = 9.0667f;
-
-    /// <summary>演出时间线：参考模组 events.fate 的 USFGOChrPlayAnimEvent（角色本体动作）与 Actor 隐藏点。</summary>
-    private static readonly (float t, string clip, bool loop)[] ActorClips =
-    {
-        (0.0000f, SaberSpine.Wait02, true),
-        (0.5836f, SaberSpine.TreasureArms1, false),
-        (1.8784f, SaberSpine.TreasureArms2, false),
-        (4.6398f, SaberSpine.TreasureArms3, false),
-        (8.7000f, SaberSpine.TreasureArms4, false),
-    };
-
-    /// <summary>新 Atlas 骨架在舞台坐标里的基准缩放（旧 NP_actor 帧参数按旧骨架校准；新库战斗立绘约 1.3 倍，舞台内实测标定）。</summary>
-    private const float ActorScaleFactor = 2.0f;
 
     private sealed class MaterialSpec
     {
@@ -101,12 +89,16 @@ internal sealed class NobleTheater : IDisposable
     }
 
     private readonly CanvasLayer _layer = new CanvasLayer { Layer = 86 };
+    private readonly ColorRect _backdrop = new ColorRect();
     private readonly Node2D _stage = new Node2D();
     private readonly Node2D? _actorNode;
     private readonly MegaSprite? _actorSprite;
     private MegaAnimationState? _actorState;
     private bool _actorStarted;
-    private int _nextClip;
+    private readonly GodotObject? _legacySkeleton;
+    private static readonly float[] DiagTimes = { 0.5f, 5f, 8.5f, 9.1f, 12.2f };
+    private int _diagNext;
+    private bool _diagFirst = true;
     private readonly Texture2D[] _textures;
     private readonly Material[] _materials;
     private readonly float[][] _gains;
@@ -205,18 +197,28 @@ internal sealed class NobleTheater : IDisposable
             _offsets[i] = BitConverter.ToInt64(_geom, 8 + i * 8);
         }
 
-        // 舞台根：整屏黑底（代替参考模组 backdrop），再挂部件批次与 Actor。
+        // 舞台根：宝具背景是与 _stage 无关的全屏 ColorRect（锚点铺满视口，不随舞台镜像/缩放）；
+        // 再挂部件批次与旧 Spine Actor。舞台变换只作用于 np.geom 网格与 Actor。
         _layer.Name = new StringName("ArtoriaNobleTheaterLayer");
         _stage.Name = new StringName("ArtoriaNobleTheaterStage");
-        var backdrop = new Node2D { ZIndex = -10 };
-        backdrop.Name = new StringName("ArtoriaNobleTheaterBackdrop");
-        backdrop.Draw += () =>
-        {
-            backdrop.DrawRect(new Rect2(0f, 0f, 1280f, 720f), new Color(0.015f, 0.015f, 0.02f, 1f));
-        };
-        _stage.AddChild(backdrop);
+        _backdrop.Name = new StringName("ArtoriaNobleTheaterBackdrop");
+        _backdrop.Color = new Color(0.015f, 0.015f, 0.02f, 1f);
+        _backdrop.MouseFilter = Control.MouseFilterEnum.Ignore;
+        _backdrop.FocusMode = Control.FocusModeEnum.None;
+        _backdrop.AnchorLeft = 0f;
+        _backdrop.AnchorTop = 0f;
+        _backdrop.AnchorRight = 1f;
+        _backdrop.AnchorBottom = 1f;
+        _backdrop.OffsetLeft = 0f;
+        _backdrop.OffsetTop = 0f;
+        _backdrop.OffsetRight = 0f;
+        _backdrop.OffsetBottom = 0f;
+        _layer.AddChild(_backdrop);
 
-        GodotObject? data = SaberSpine.SkeletonDataForStage();
+        // 宝具 Actor 用旧 Spine 骨架的原始 NP_actor（与 np.geom 相机参数同一坐标系）；战斗立绘仍走新 Atlas。
+        GodotObject? data = SaberSpine.LegacySkeletonDataForStage();
+        _legacySkeleton = data;
+        _trace($"NOBLE-ACTOR-MODE legacy=1 dataLoaded={(data != null ? 1 : 0)}");
         if (data != null)
         {
             GodotObject? actorObj = (GodotObject)ClassDB.Instantiate("SpineSprite");
@@ -352,7 +354,7 @@ internal sealed class NobleTheater : IDisposable
                 ApplyFrame(fi, _frame);
             }
 
-            // Actor：新 Atlas 角色动作按 events.fate 时间线切换；位置/缩放跟随 np.geom 帧的相机参数（参考 UnityMeshStage）。
+            // Actor：旧 Spine 的原始 NP_actor（整段 17.5s 轨道按 showTime 对齐）；位置/缩放跟随 np.geom 帧的相机参数（参考 UnityMeshStage）。
             AdvanceActor(time);
             if (_actorNode != null)
             {
@@ -361,10 +363,12 @@ internal sealed class NobleTheater : IDisposable
                 if (visible)
                 {
                     _actorNode.Position = new Vector2(_frame.X, _frame.Y);
-                    float s = (_frame.F / _frame.Z) * ActorScaleFactor;
+                    // 参考模组 UnityMeshStage：Actor.Scale = (-1,1) * (F/Z)。旧库 NP_actor 与该公式配套，不加额外倍率。
+                    float s = _frame.F / _frame.Z;
                     _actorNode.Scale = new Vector2(-s, s);
                 }
             }
+            TraceDiag(time);
         }
         catch (Exception ex)
         {
@@ -389,37 +393,62 @@ internal sealed class NobleTheater : IDisposable
         {
             return;
         }
-        (float t, string clip, bool loop) c;
         if (!_actorStarted)
         {
-            // 首帧：找到 time 所在的角色动作，并把轨道时间对齐到该动作内的本地时间。
-            int idx = 0;
-            for (int i = 0; i < ActorClips.Length; i++)
-            {
-                if (time >= ActorClips[i].t)
-                {
-                    idx = i;
-                }
-            }
-            _actorState.SetTimeScale(1f); // 演出时钟本身已经按 Fast 倍率推进；Actor 轨道以 1:1 跟随 showTime
-            c = ActorClips[idx];
-            _actorState.SetAnimation(c.clip, c.loop, 0);
-            float local = time - c.t;
-            if (local > 0.0001f)
-            {
-                using MegaTrackEntry? cur = _actorState.GetCurrent(0);
-                cur?.SetTrackTime(c.loop ? local % 5.1667f : Mathf.Min(local, cur.GetAnimationEnd() - 0.001f));
-            }
-            _nextClip = idx + 1;
+            _actorState.SetTimeScale(1f); // 演出时钟本身已按 showTime（含 Fast 倍率）推进；轨道时间 1:1 对齐 showTime
+            _actorState.SetAnimation(SaberSpine.LegacyNoble, false, 0); // 旧库原始 NP_actor（17.5s，4 个姿态附件按原关键点切换）
             _actorStarted = true;
-            _trace($"NOBLE-ACTOR clip={c.clip} at={time:0.###} local={local:0.###}");
+            _trace("NOBLE-ACTOR legacy clip=NP_actor");
         }
-        while (_nextClip < ActorClips.Length && time >= ActorClips[_nextClip].t)
+        using MegaTrackEntry? cur = _actorState.GetCurrent(0);
+        if (cur != null)
         {
-            c = ActorClips[_nextClip];
-            _nextClip++;
-            _actorState.SetAnimation(c.clip, c.loop, 0);
-            _trace($"NOBLE-ACTOR clip={c.clip} at={time:0.###}");
+            cur.SetTrackTime(Mathf.Clamp(time, 0f, cur.GetAnimationEnd() - 0.001f));
+        }
+    }
+
+    private static string Fmt(Transform2D t)
+        => $"[{t.X.X:0.##},{t.X.Y:0.##},{t.Y.X:0.##},{t.Y.Y:0.##},{t.Origin.X:0.##},{t.Origin.Y:0.##}]";
+
+    /// <summary>对照实验诊断：在首帧与 0.5/5/8.5/9.1/12.2s 各输出一次视口/窗口/Stage/Actor 的真实换算数值（仅 ARTORIA_ANIM_TRACE=1）。</summary>
+    private void TraceDiag(float time)
+    {
+        bool fire = _diagFirst;
+        if (_diagFirst)
+        {
+            _diagFirst = false;
+        }
+        else if (_diagNext < DiagTimes.Length && time >= DiagTimes[_diagNext])
+        {
+            fire = true;
+            _diagNext++;
+        }
+        if (!fire)
+        {
+            return;
+        }
+        try
+        {
+            Viewport vp = _layer.GetViewport();
+            Rect2 vis = vp.GetVisibleRect();
+            Rect2 vpr = _stage.GetViewportRect();
+            Window? win = _layer.GetWindow();
+            string winStr = win != null
+                ? $"winSize={win.Size} scaleSize={win.ContentScaleSize} scaleMode={win.ContentScaleMode} scaleAspect={win.ContentScaleAspect} scaleFactor={win.ContentScaleFactor}"
+                : "win=null";
+            Transform2D ct = vp.GetCanvasTransform();
+            Transform2D ft = _layer.GetFinalTransform();
+            string actorStr = _actorNode != null
+                ? $"actorVis={(_actorNode.Visible ? 1 : 0)} actorPos=({_actorNode.Position.X:0.##},{_actorNode.Position.Y:0.##}) actorScale=({_actorNode.Scale.X:0.###},{_actorNode.Scale.Y:0.###})"
+                : "actor=null";
+            string camStr = _frame != null
+                ? $"cam=({_frame.X:0.##},{_frame.Y:0.##},{_frame.Z:0.###},{_frame.F:0.###})"
+                : "cam=null";
+            _trace($"NOBLE-DIAG t={time:0.###} visSize=({vis.Size.X:0.##},{vis.Size.Y:0.##}) visPos=({vis.Position.X:0.##},{vis.Position.Y:0.##}) vpRect=({vpr.Size.X:0.##},{vpr.Size.Y:0.##}) {winStr} windowPx={DisplayServer.WindowGetSize()} canvasT={Fmt(ct)} layerFinalT={Fmt(ft)} stagePos=({_stage.Position.X:0.##},{_stage.Position.Y:0.##}) stageScale=({_stage.Scale.X:0.###},{_stage.Scale.Y:0.###}) {camStr} {actorStr}");
+        }
+        catch (Exception ex)
+        {
+            _trace("NOBLE-DIAG-FAIL " + ex.GetType().Name + ": " + ex.Message);
         }
     }
 

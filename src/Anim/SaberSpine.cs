@@ -220,6 +220,15 @@ internal static class SaberSpine
     }
 
     /// <summary>
+    /// 宝具舞台专用：独立加载旧库（saber.spine-json，含原始 NP_actor），不影响战斗立绘使用的 Atlas 骨架。
+    /// 参考模组 UnityMeshStage 的 Actor 就是旧库 + NP_actor，与 np.geom 相机参数配套（3.32 起宝具舞台固定使用）。
+    /// </summary>
+    internal static GodotObject? LegacySkeletonDataForStage()
+    {
+        return LoadSkeleton(Path.Combine(ModDirectory(), "assets", "saber", "spine", "saber"));
+    }
+
+    /// <summary>
     /// 在铁甲战士原本的视觉容器（NCreatureVisuals）里挂上 Saber SpineSprite，并隐藏原铁甲战士视觉节点。
     /// 返回包装 Saber 节点的 MegaSprite（供原版 CreatureAnimator 驱动）；失败时返回 null，调用方回退到原 controller。
     /// </summary>

@@ -8,35 +8,38 @@
 
 ---
 
-## 最近一次任务汇报：第三流派最后三张卡牌（3.31）（2027-01-02）
+## 最近一次任务汇报：Excalibur 宝具演出视觉修复（3.32）（2027-01-02）
 
-**任务**：`任务要求.md`《阿尔托莉雅第三流派最后三张卡牌》——新增 **坚守王座 / 不列颠壁垒 / 王者的决意**（含「坚守王座」必要的自定义 Power `HoldThronePower`），与「王者威仪」「骑士王的加护」「辉光铸王」配合；只实现这三张牌及必要自定义 Power，不扩展其他卡牌、不重构已有系统。
+**任务**：`任务要求.md`《检查并修复阿尔托莉雅模组 Excalibur 宝具演出中的两个视觉问题》——黑色矩形背景铺满窗口、宝具前半段人物与剑气/圣剑特效位置修正；只处理宝具表现层（`src/Anim/NobleTheater.cs`、`src/Anim/SaberSpine.cs`，`ArtoriaAnim.cs` 未改），不改任何卡牌、伤害、辉光、能量及其他战斗机制。
 
-### 一、新增卡牌（三张全部实现）
+### 一、对照实验与根因
 
-| 卡牌 | 类型 | 稀有度 | 费用 | 目标 | 基础 | `+` | `++` |
-|---|---|---|---|---|---|---|---|
-| 坚守王座 | 能力 | 罕见 | 1 | 自己 | 每次增益牌获得 3 点格挡 | 每次触发 4 点格挡 | 每次触发 5 点格挡 |
-| 不列颠壁垒 | 技能 | 普通 | 1 | 自己 | 7 点格挡；每 5 点力量额外 2 点格挡 | 基础格挡 9（阈值仍 5） | 基础 9（每 3 点力量额外 2 点格挡） |
-| 王者的决意 | 技能 | 罕见 | 1 | 自己 | 抽 2 张牌；力量 ≥ 5 额外抽 1 张 | 抽 3 张（条件仍为力量 ≥ 5） | 抽 3 张（条件降为力量 ≥ 3） |
+- **背景（问题一）**：旧实现把 `DrawRect(1280×720)` 的 Node2D 当 `_stage` 子节点，跟 `_stage.Scale=(-k,k)`/`Position` 一起镜像缩放，依赖 16:9 逻辑视口(1920×1080)才恰好铺满；视口尺寸/比例变化就会出现固定 1280×720 黑色矩形。实测（`NOBLE-DIAG`）：1600×900 与 1280×720 真实窗口下逻辑视口均为 1920×1080（ContentScale Size 1920×1080 / CanvasItems / Keep / factor 1），`windowPx` 分别为 1600×900 与 1280×720；CanvasTransform 与 CanvasLayer.GetFinalTransform 均为单位阵；stage=`Scale(-1.5,1.5), Position(1920,0)`。
+- **人物与特效错位（问题二）**：`np.geom` 的相机参数 `(X,Y,Z,F)` 是给**旧 Spine 骨架 + 原始 NP_actor**标定的（参考模组 UnityMeshStage：`Actor.Position=(X,Y)`、`Actor.Scale=(-1,1)*(F/Z)`）。新 Atlas 骨架（100100，Unity 转换 Spine 4.2.40）单位/原点/姿态与旧库完全不同，再乘 `ActorScaleFactor=2.0` 后：5s 特写时 `cam=(-343,2572,0.604,3.091)`、Actor 被放大到 10.24 倍并放到画外；8.5s 落在右下角与中部偏左的光效分离。
+- **对照实验**（临时环境变量 `ARTORIA_NOBLE_LEGACY_ACTOR=1`，已删除；日志与截图见 `D:\AI\work\ArtoriaTests\noble_visual_fix_report.md`）：旧 Spine NP_actor 与原始特效对齐（0.5s 站姿、5s 特写脸+圣剑、8.5s 举剑站在法阵上、9.1s 后 Actor 隐藏由网格接管）→ 结论是新旧骨架坐标体系不兼容，不是靠平移/缩放能掩盖的问题。
 
-### 二、实现要点
+### 二、修复（最小改动）
 
-- **坚守王座**（`src/Cards/HoldThroneCard.cs`、`src/Powers/HoldThronePower.cs`；ID `ARTORIA-HOLD_THRONE_CARD` / `ARTORIA-HOLD_THRONE_POWER`）：能力/罕见/1 费/Self；`PowerVar<HoldThronePower>` 3，`+`/`++` 各 +1。`HoldThronePower`（Buff、Counter、Amount = 每次触发格挡）复用 `KnightKingsBlessingPower` 的 `BeforeCardPlayed` 清残留 → `AfterPowerAmountChanged` 记录「本玩家牌让玩家获得 Buff Power（amount > 0；power.Owner == Owner；cardSource.Owner == Owner.Player）」→ `AfterCardPlayed` 只对实际打出的那张牌触发一次，`HashSet<CardModel>`（引用比较）按牌去重；结算走原版 `CreatureCmd.GainBlock(Owner, Amount, ValueProp.Move, null, fast: true)`。重复打出由原版 Counter/Amount 叠加（Amount 相加），每次符合条件的出牌获得当前叠加后的 Amount；一张牌多种增益（力量/敏捷/神器）只触发一次；格挡/抽牌/能量等非 Power 效果不计入；攻击牌（如王之宣言）造成伤害并给增益同样触发。
-- **不列颠壁垒**（`src/Cards/BritainBulwarkCard.cs`；ID `ARTORIA-BRITAIN_BULWARK_CARD`）：技能/普通/1 费/Self；`BlockVar(7, Move)` + `StrengthThreshold` 5 + `ExtraBlock` 2；`+` Block +2（7→9）；`++` 阈值 -2（5→3），基础保持 9。OnPlay 用原版 `me.GetPowerAmount<StrengthPower>()` 读取当前力量一次（不建立持续监听、不创建自定义 Power）；`strength > 0` 时 `bonus = (strength / threshold) * 2`（整数除法向下取整，不足一个阈值或负力量为 0）；`CreatureCmd.GainBlock(me, total, DynamicVars.Block.Props, cardPlay, false)` 正常受敏捷等原版修正。核对：基础 10 力量 7+4=11；`+` 10 力量 9+4=13；`++` 9 力量 9+6=15。
-- **王者的决意**（`src/Cards/KingsResolveCard.cs`；ID `ARTORIA-KINGS_RESOLVE_CARD`）：技能/罕见/1 费/Self；`Draw` 2 + `StrengthThreshold` 5；`+` Draw +1（2→3）；`++` 阈值 -2（5→3），Draw 保持 3。OnPlay 用 `me.GetPowerAmount<StrengthPower>()` 读取当前力量（不建立持续效果、不修改力量），`strength >= threshold` 时额外 +1 张；`CardPileCmd.Draw(choiceContext, draw, Owner)` 走原版抽牌规则。
-- 三张牌经基类 `[Pool(typeof(ArtoriaCardPool))]` 自动入卡池（现状 42 张），未加入初始牌组；未修改「王者威仪」「骑士王的加护」「辉光铸王」、上一轮四张牌与任何既有系统；3.29 王者威仪修复与上一轮改动全部保留；未新增卡图资源，沿用原版占位卡图键（barricade / impervious / second_wind；Power 图标 afterimage_power）。
+- `NobleTheater.cs`：背景改为 `_layer` 直接子节点 `ColorRect`（锚点 0/1 + Offsets 0 铺满视口，`MouseFilter=Ignore`、`FocusMode=None`，先于 `_stage` 加入），不随 `_stage` 镜像/缩放、不硬编码 1920×1080；`Render` 里仍保留 `Release()` 幂等释放/计数。
+- `NobleTheater.cs`：宝具 Actor 固定改回**旧 Spine 骨架 + 原始 NP_actor**（整段 17.5s 轨道按 `showTime` `SetTrackTime` 对齐；`Position=(X,Y)`、`Scale=(-s,s)`、`s=F/Z`，删除 `ActorScaleFactor=2.0` 与 Atlas ActorClips 分支；`time < 9.0667` 才显示 Actor，之后由 np.geom 网格接管）。
+- `SaberSpine.cs`：新增 `LegacySkeletonDataForStage()`（独立加载旧库 `assets/saber/spine/saber`）；**战斗立绘仍用新 Atlas，不受影响**（`_usingAtlas`/`SkeletonData`/`Attach` 未改）。
+- 未改：np.geom 的顶点/材质/时间线/渲染顺序（`ApplyFrame` 原样）、`ArtoriaAnim.cs` 的 12.2s 命中 / 17.5s 结束与暂停/中断/死亡/释放逻辑、任何卡牌与战斗机制。新增只读诊断 `NOBLE-DIAG`（仅 `ARTORIA_ANIM_TRACE=1`）。
 
-### 三、构建与静态核对
+### 三、构建与实机验证
 
-- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **513,024 字节** / SHA-256 `DBFB1C3B5C3C094EEAD7C90E9B6A62EA05E349CFAF7CE0C2D55E5EE2315D8C18`。
-- 静态核对（`ilspycmd -t` 反编译新产物）：类型/稀有度/费用/目标（Power=3、Skill=2、Common=2、Uncommon=3、Self=1、ValueProp.Move=8）、变量、中文描述模板、升级分支与原版 API 调用正确；`HoldThronePower` 的 Buff(1)/Counter(1)、HashSet 去重、`GainBlock(..., ValueProp.Move, null, true)` 确认；不列颠壁垒的整数除法与 `> 0` 守卫、王者的决意的 `>= threshold` 条件确认。
-- 按任务要求只做一次 Release 构建与静态核对：未运行完整 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架或大量测试脚本。
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **515,584 字节** / SHA-256 `144359DC88A91930B21B2980F86887F3A689AA33FC1911FA86A1A6D02FA3F0C2`。
+- **1600×900 真实窗口（Normal，`noble_fix_1600`）**：Scenario completed successfully、0 ERROR；`winSize=(1600,900)`；`show=12.2` 命中（`NOBLE-HITPOINT reached=True` 与 `onHit` 同 ms）；`NOBLE-COMPLETE reachedEnd=True show=17.513`；同 ms `RELEASED active=0`、`RESTORE sabreVisible=1`、`END completed=True`；结束 `noble=False/nobleActive=0`；截图见 `noble_fix_1600_real_shots\`（0.5s 全黑背景铺满 1600×900 + 站姿、5s 特写、8.5s 举剑/光效、9.1s 后 actorVis=0、奖励屏正常）。
+- **1280×720 真实窗口（Normal，`noble_fix_1280`）**：Scenario completed successfully、0 ERROR；`winSize=(1280,720)`；`NOBLE-HITPOINT show=12.209` 与 onHit 同 ms；`NOBLE-COMPLETE show=17.503`；`RELEASED active=0`、`RESTORE sabreVisible=1`、`END completed=True`；`t=9.104` 时 `actorVis=0`；截图 `noble_fix_1280_shots\`（实际 1280×720 像素，背景铺满整幅、5s 特写、8.9s 举剑法阵、9.1s 后网格接管无重复人物）。
+- 说明：`run-artoria-scenario.ps1 -Resolution` 会被隔离实例 settings.save 的 `window_size` 覆盖；真分辨率验证通过备份并修改隔离 settings 的 `window_size`（1600×900 / 1280×720）后重跑，验证完已恢复 2560×1361（`settings_backup\`）。
+- 既有行为回归（均 0 ERROR）：`r8_win_noble_survive`（Fast：12.24 命中 / 17.507 结束 / 释放 / sabre 恢复 / UI 无残留）；`r8_win_noble_kill`（Fast：敌人全灭 → 结束 → NRewardsScreen → 地图）；`noble_interrupt`（宝具 1.5s 后普通 `Attack/Idle/ArtoriaSpell/ArtoriaSpell02` 被吞，仍 `reachedEnd=True`、`END completed=True`）；`r9_shop_noble_fault`（渲染异常 → 同 ms `RELEASED active=0` → `interrupted=True` → `RESTORE` → 之后奖励屏/商店正常）。
+- 完整报告：`D:\AI\work\ArtoriaTests\noble_visual_fix_report.md`。
 
-### 四、尚未解决的问题
+### 四、说明与遗留
 
-- 无已知阻塞问题；未做实机/场景验证，留待后续统一实战。
-- 已提交 `50e635c`（feat(round19)：3.30 四张牌 + 3.31 三张牌 + HoldThronePower）+ 随后 docs 提交，并推送 `origin/main`。
+- 宝具 0–9.07s 角色动作为旧库原始 NP_actor（4 个姿态快照，与参考模组 UnityMeshStage 一致），不是新 Atlas 的 treasureArms 骨骼动画；这是与 np.geom 特效对齐的原始配套。
+- 10–16.5s 网格阶段画面明暗/内容由 np.geom 原始数据决定（17.0–17.5s parts=0 收尾黑场），未改网格。
+- 暂停未做专项实机（ScenarioRunner 无 pause 命令；演出时钟/暂停判断代码未改）；玩家在宝具中死亡的专项场景未单独构造（`ArtoriaDeathPatch`/`NotifyExternalTrigger`/`NobleStillValid`/`CanSettleNoble` 未改；`r8_win_noble_kill` 覆盖敌人全灭后战斗结束）。
+- 本轮改动已提交并推送 `origin/main`（feat(round20)）。
 
 ---
 
@@ -44,6 +47,7 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
+- `## 3.31` / `## 6.32` — 2027-01-02 第三流派最后三张卡牌（坚守王座 / 不列颠壁垒 / 王者的决意 + HoldThronePower）
 - `## 3.30` / `## 6.31` — 2027-01-02 第三流派四张力量与增益牌（加冕仪式 / 湖中仙女的加护 / 不列颠的誓约 / 王之宣言）
 - `## 3.29` / `## 6.30` — 2027-01-02 修复王者威仪重复打出阈值更新：只降不升、保留进度、降低后立即结算溢出
 - `## 3.28` / `## 6.29` — 2027-01-02 第三流派三张核心牌（王者威仪 / 骑士王的加护 / 辉光铸王；新增 3 卡 + 2 Power，构建与静态核对通过）
