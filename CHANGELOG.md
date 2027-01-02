@@ -2790,3 +2790,50 @@ headless 场景 13 个（默认参数，`Scenario completed successfully` + `ERR
 - 本轮仅一次 Release 构建（0 错误，仅既有 MSB3539 警告）与源码/产物静态核对（阈值 7 种组合、进度 7/13 溢出到阈值 6 的结算与余数、++ 额外力量独立结算）。
 - 未做实机场景测试、未新增测试场景/验证脚本。
 - 提交：`ff4f831`（fix(round18)：王者威仪重复打出阈值更新）+ 随后一条 docs 提交（记录提交号）；已推送 `origin/main`。
+
+## 3.30 第三流派四张力量与增益牌：加冕仪式 / 湖中仙女的加护 / 不列颠的誓约 / 王之宣言（2027-01-02）
+
+> 对应 `任务要求.md`（《第三流派的四张力量与增益牌》）：只新增四张牌，与现有三张核心牌联动；不扩展其他卡牌、不重构已有系统、不改遗物/Excalibur/前两个流派；按任务要求只做一次 Release 构建 + 静态核对。
+
+### 修改（仅新增四个文件）
+
+- **加冕仪式**（`src/Cards/CoronationRiteCard.cs`；ID `ARTORIA-CORONATION_RITE_CARD`）：技能 / 普通 / 1 费 / Self / 不消耗；`PowerVar<StrengthPower>` 基础 2，描述「获得 {StrengthPower:diff()} 点力量。」；`+` 力量 +1（3）；`++` 费用 -1（0，力量保持 3）。OnPlay：`ArtoriaAnim.PlaySpell02` 后 `PowerCmd.Apply<StrengthPower>(choiceContext, me, strength, me, this)`（cardSource=本牌）。
+- **湖中仙女的加护**（`src/Cards/LadyOfTheLakeBlessingCard.cs`；ID `ARTORIA-LADY_OF_THE_LAKE_BLESSING_CARD`）：技能 / 罕见 / 1 费 / Self / 不消耗；`PowerVar<DexterityPower>` 基础 1、`PowerVar<ArtifactPower>` 基础 1、`PowerVar<StrengthPower>` 基础 0；描述「获得 {DexterityPower:diff()} 点敏捷和 {ArtifactPower:diff()} 层神器。{LevelNote}」；`LevelNote` 仅 `CurrentUpgradeLevel >= 2` 返回「获得 1 点力量。」。`+` 敏捷 +1（2）；`++` 力量 +1（1）。OnPlay 依次 `PowerCmd.Apply<DexterityPower/ArtifactPower/StrengthPower>(..., me, ..., me, this)`，基础/+ 力量为 0 时跳过不施加。
+- **不列颠的誓约**（`src/Cards/OathOfBritainCard.cs`；ID `ARTORIA-OATH_OF_BRITAIN_CARD`）：技能 / 普通 / 1 费 / Self / 不消耗；`BlockVar(7, ValueProp.Move)` + `PowerVar<StrengthPower>(1)`；描述「获得 {StrengthPower:diff()} 点力量和 {Block:diff()} 点格挡。」；`+` 格挡 +3（10）；`++` 力量 +1（2，格挡保持 10）。OnPlay：`PowerCmd.Apply<StrengthPower>(..., me, strength, me, this)`（cardSource=本牌）与 `CreatureCmd.GainBlock(me, DynamicVars.Block, cardPlay, false)` 各自独立调用。
+- **王之宣言**（`src/Cards/KingsDeclarationCard.cs`；ID `ARTORIA-KINGS_DECLARATION_CARD`）：攻击 / 罕见 / 1 费 / AnyEnemy / 不消耗；`DamageVar(7, ValueProp.Move)` + `PowerVar<StrengthPower>(1)`；描述「造成 {Damage:diff()} 点伤害，获得 {StrengthPower:diff()} 点力量。」；`+` 伤害 +3（10）；`++` 力量 +1（2，伤害保持 10）。OnPlay：`ArtoriaAnim.PerformAttackAsync` 的 onHit 内先 `DamageCmd.Attack(baseDamage).FromCard(this, cardPlay).WithNoAttackerAnim().Targeting(target).Execute(choiceContext)`，随后 `PowerCmd.Apply<StrengthPower>(..., me, strength, me, this)`（不依赖命中/实际生命伤害，完全格挡也获得力量）。
+- 四张牌均 `ArtKey` 复用原版铁甲占位卡图键（inflame / shrug_it_off / second_wind / pommel_strike，均为既有牌已用键）；经 `ArtoriaCard` 基类 `[Pool(typeof(ArtoriaCardPool))]` 自动入卡池（35 → 39 张），未加入初始牌组；未新增/修改 Power、遗物、角色初始牌组或其他卡牌。
+- 联动核对：`KnightKingsBlessingPower`（HashSet 按牌去重）与 `ExcaliburRelic.AfterPowerAmountChanged`（StatFor(cardSource).GaveBuff=true）均只认 `amount > 0`、本玩家 Buff Power、cardSource 属于本玩家；四张牌均传 `this` 作 cardSource。格挡不是 Power，不产生额外增益种类；王之宣言伤害的 DealtHp 由 `AfterDamageGiven` 记录（UnblockedDamage > 0），因此实际命中得 2 辉光、完全格挡得 3 辉光。
+
+### 构建与静态核对
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539）；`Artoria.dll` 507,904 字节 / SHA-256 `B4AB0982E801575AB79023746E056D0D74BFE4111A7E84FDD854F65D37A40541`。
+- 静态核对（`ilspycmd -t` 反编译产物 + 原版枚举核对）：类型（Skill=2 / Attack=1）、稀有度（Common=2 / Uncommon=3）、目标（Self=1 / AnyEnemy=2）、费用 1、ValueProp.Move=8；三档数值推演：加冕仪式 2/3/3（++ 费用 0）；湖中仙女的加护 1+1/2+1/2+1+1；不列颠的誓约 1+7/1+10/2+10；王之宣言 7+1/10+1/10+2。
+- 按任务要求未运行完整 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架/测试脚本，未做数值平衡测试。
+
+## 6.31 3.30 测试记录（2027-01-02）
+
+- 本轮仅一次 Release 构建（0 错误，仅既有 MSB3539 警告）与源码/产物静态核对（四张牌的标题、类型、稀有度、费用、目标、描述、三档数值、原版 API 调用与 cardSource 传递）。
+- 未做实机场景测试、未新增测试场景/验证脚本；未提交/未推送（用户未要求）。
+
+## 3.31 第三流派最后三张卡牌：坚守王座 / 不列颠壁垒 / 王者的决意（2027-01-02）
+
+> 对应 `任务要求.md`（《阿尔托莉雅第三流派最后三张卡牌》）：只实现这三张牌及「坚守王座」必要的自定义 Power `HoldThronePower`，不扩展其他卡牌、不重构已有系统；保留工作区已有一切改动（含 3.29 王者威仪修复与 3.30 四张牌）；按任务要求只做一次 Release 构建 + 静态核对。
+
+### 修改（新增 3 个卡牌类 + 1 个 Power）
+
+- **坚守王座**（`src/Cards/HoldThroneCard.cs`；ID `ARTORIA-HOLD_THRONE_CARD`）：能力牌 / 罕见 / 1 费 / Self / 不消耗；`PowerVar<HoldThronePower>` 基础 3，描述「本场战斗中，每当你打出一张使你获得增益状态的牌，获得 {HoldThronePower:diff()} 点格挡。」；`+` +1（4）；`++` +1（5）。OnPlay：`ArtoriaAnim.PlaySpell02` 后 `PowerCmd.Apply<HoldThronePower>(choiceContext, me, blockGain, me, this)`。
+- **HoldThronePower**（`src/Powers/HoldThronePower.cs`；ID `ARTORIA-HOLD_THRONE_POWER`）：Buff / Counter / Amount = 每次触发格挡；`ArtKey = "afterimage_power"`；描述「本场战斗中，每当你打出一张使你获得增益状态的牌，获得 {Amount} 点格挡。」；完全复用 `KnightKingsBlessingPower` 的判定：`private readonly HashSet<CardModel> _buffedCards`（ReferenceEqualityComparer）；`BeforeCardPlayed` 对本玩家牌 `_buffedCards.Remove(cardPlay.Card)`；`AfterPowerAmountChanged` 仅 `Owner?.Player != null && power != null && cardSource != null && amount > 0m && power.Owner == Owner && power.Type == PowerType.Buff && cardSource.Owner == Owner.Player` 时 `_buffedCards.Add(cardSource)`；`AfterCardPlayed` 对本玩家实际打出的牌 `_buffedCards.Remove(cardPlay.Card)` 成功后（且 `Owner.IsAlive`、`Amount > 0`）调用 `CreatureCmd.GainBlock(Owner, (decimal)Amount, ValueProp.Move, null, fast: true)`。重复打出由原版 PowerCmd.Apply 走 Counter/Amount 相加；每次符合条件的出牌获得当前叠加后的 Amount。一张牌多增益只触发一次；非 Power（格挡/抽牌/能量）不触发；敌人/独立效果（cardSource 为 null 或非本玩家牌）不误归因。
+- **不列颠壁垒**（`src/Cards/BritainBulwarkCard.cs`；ID `ARTORIA-BRITAIN_BULWARK_CARD`）：技能牌 / 普通 / 1 费 / Self / 不消耗；`BlockVar(7m, ValueProp.Move)`、`StrengthThreshold` 5、`ExtraBlock` 2；描述「获得 {Block:diff()} 点格挡。每拥有 {StrengthThreshold:diff()} 点力量，额外获得 {ExtraBlock:diff()} 点格挡。」；`+` Block +2（7→9）；`++` StrengthThreshold -2（5→3），Block 保持 9。OnPlay：`me.GetPowerAmount<StrengthPower>()` 读取当前力量（原版读取方式，不建持续监听、不创建自定义 Power）；`if (strength > 0 && extraBlock > 0) bonus = (strength / threshold) * extraBlock`（整数除法向下取整，不足阈值或负力量为 0）；`CreatureCmd.GainBlock(me, DynamicVars.Block.BaseValue + bonus, DynamicVars.Block.Props, cardPlay, false)`。核对：基础 10 力量 7+4=11；`+` 10 力量 9+4=13；`++` 9 力量 9+6=15；力量 4 基础 7+0=7。
+- **王者的决意**（`src/Cards/KingsResolveCard.cs`；ID `ARTORIA-KINGS_RESOLVE_CARD`）：技能牌 / 罕见 / 1 费 / Self / 不消耗；`Draw` 2、`StrengthThreshold` 5；描述「抽 {Draw:diff()} 张牌。如果当前力量至少为 {StrengthThreshold:diff()} 点，额外抽 1 张牌。」；`+` Draw +1（2→3）；`++` StrengthThreshold -2（5→3），Draw 保持 3。OnPlay：`me.GetPowerAmount<StrengthPower>()` 读取当前力量一次（不建持续效果、不修改力量）；`if (strength >= threshold) draw += 1`；`CardPileCmd.Draw(choiceContext, (decimal)draw, Owner)`（原版抽牌规则）。三档：基础 2/3（力量≥5 额外）；`+` 3/4（力量≥5 额外）；`++` 3/4（力量≥3 额外）。
+- 三张牌经 `ArtoriaCard` 基类 `[Pool(typeof(ArtoriaCardPool))]` 自动入卡池（39 → 42 张），未加入初始牌组；未修改既有卡牌/Power/遗物/角色初始牌组/前两流派与 3.29 修复；卡图占位键 barricade / impervious / second_wind（Power afterimage_power），未新增资源。
+
+### 构建与静态核对
+
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → 0 错误（仅既有 MSB3539）；`Artoria.dll` 513,024 字节 / SHA-256 `DBFB1C3B5C3C094EEAD7C90E9B6A62EA05E349CFAF7CE0C2D55E5EE2315D8C18`。
+- 静态核对（`ilspycmd -t` 反编译产物）：`HoldThroneCard` base(1, Power=3, Uncommon=3, Self=1)；`HoldThronePower` Type=Buff(1)、StackType=Counter(1)、`_buffedCards` HashSet 引用比较、`GainBlock((decimal)Amount, ValueProp.Move=8, null, true)`；`BritainBulwarkCard` base(1, Skill=2, Common=2, Self=1)、`GetPowerAmount<StrengthPower>()`、`powerAmount > 0 && num2 > 0` → `powerAmount / num * num2`；`KingsResolveCard` base(1, Skill=2, Uncommon=3, Self=1)、`GetPowerAmount<StrengthPower>() >= threshold` → num++、`CardPileCmd.Draw(...)`。
+- 按任务要求未运行完整 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架/测试脚本。
+
+## 6.32 3.31 测试记录（2027-01-02）
+
+- 本轮仅一次 Release 构建（0 错误，仅既有 MSB3539 警告）与源码/产物静态核对（三张牌的标题、类型、稀有度、费用、目标、描述、三档数值；`HoldThronePower` 的增益判定/重复打出叠加/多增益去重口径；不列颠壁垒三档阈值向下取整；王者的决意三档抽牌条件）。
+- 未做实机场景测试、未新增测试场景/验证脚本；按要求保留工作区改动，未提交/未推送。

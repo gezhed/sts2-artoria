@@ -8,28 +8,35 @@
 
 ---
 
-## 最近一次任务汇报：修复「王者威仪」重复打出的阈值更新（3.29）（2027-01-02）
+## 最近一次任务汇报：第三流派最后三张卡牌（3.31）（2027-01-02）
 
-**任务**：局部修复 `RoyalMajestyCard` / `RoyalMajestyPower`：重复打出王者威仪时只允许降低当前生效阈值（不能提高），保留累计进度，并在降低后立即结算已达/超过新阈值的进度；不改其他牌与前两个流派。上一轮 3.28 为三张核心牌新增（`## 3.28` / `## 6.29`）。
+**任务**：`任务要求.md`《阿尔托莉雅第三流派最后三张卡牌》——新增 **坚守王座 / 不列颠壁垒 / 王者的决意**（含「坚守王座」必要的自定义 Power `HoldThronePower`），与「王者威仪」「骑士王的加护」「辉光铸王」配合；只实现这三张牌及必要自定义 Power，不扩展其他卡牌、不重构已有系统。
 
-### 一、修改
+### 一、新增卡牌（三张全部实现）
 
-- `src/Powers/RoyalMajestyPower.cs`：新增 `TryLowerThresholdAsync(choiceContext, newThreshold)`（只降不升：`newThreshold >= Threshold` 时直接返回 false；否则 `SetAmount(newThreshold)` 原地更新 Amount 并 `await SettleAsync(choiceContext)`）。`SetAmount` 为原版接口，会触发 `DisplayAmountChanged` / `InvokePowerModified`，悬浮描述 `{Threshold}` 随 Amount 同步刷新；不删除/不重新施加 Power、不触发 `AfterApplied`、`_progress` 完整保留。抽取 `SettleAsync`：`while (_progress >= threshold) { _progress -= threshold; gained++; }` 后一次性 `PowerCmd.Apply<StrengthPower>(..., cardSource: null)`；`AfterPowerAmountChanged` 复用同一结算。
-- `src/Cards/RoyalMajestyCard.cs`：OnPlay 取 `FirstOrDefault()`；已有 `RoyalMajestyPower` 时调用 `existing.TryLowerThresholdAsync(choiceContext, threshold)`（不再直接跳过），无则维持原 `PowerCmd.Apply<RoyalMajestyPower>`。`++` 的「打出时额外获得 1 点力量」保持独立结算，即使阈值已为 6 也照常给予。首次打出行为不变。
-- 其他文件未改（KnightKingsBlessingCard/Power、GlowForgeCard 及前两个流派不变）。
+| 卡牌 | 类型 | 稀有度 | 费用 | 目标 | 基础 | `+` | `++` |
+|---|---|---|---|---|---|---|---|
+| 坚守王座 | 能力 | 罕见 | 1 | 自己 | 每次增益牌获得 3 点格挡 | 每次触发 4 点格挡 | 每次触发 5 点格挡 |
+| 不列颠壁垒 | 技能 | 普通 | 1 | 自己 | 7 点格挡；每 5 点力量额外 2 点格挡 | 基础格挡 9（阈值仍 5） | 基础 9（每 3 点力量额外 2 点格挡） |
+| 王者的决意 | 技能 | 罕见 | 1 | 自己 | 抽 2 张牌；力量 ≥ 5 额外抽 1 张 | 抽 3 张（条件仍为力量 ≥ 5） | 抽 3 张（条件降为力量 ≥ 3） |
 
-### 二、口径与静态核对
+### 二、实现要点
 
-- 阈值表（`new < cur ? new : cur`）：8+8→8、8+7→7、8+6→6、7+8→7、7+6→6、6+8→6、6+7→6（静态推演通过）。
-- 进度溢出：阈值降为 6 时，进度 7 → 力量 +1、余 1；进度 13 → 力量 +2、余 1；达到阈值（如 7→阈值 7）同样按新阈值结算并余 0；后续辉光继续从余数累计。
-- 反编译产物核对：`TryLowerThresholdAsync`、`SettleAsync`、`SetAmount(newThreshold, false)`、`while (_progress >= threshold)`、`cardSource: null` 的 `StrengthPower` 均存在；`AfterApplied` 只在首次施加时重置 `_progress`。
+- **坚守王座**（`src/Cards/HoldThroneCard.cs`、`src/Powers/HoldThronePower.cs`；ID `ARTORIA-HOLD_THRONE_CARD` / `ARTORIA-HOLD_THRONE_POWER`）：能力/罕见/1 费/Self；`PowerVar<HoldThronePower>` 3，`+`/`++` 各 +1。`HoldThronePower`（Buff、Counter、Amount = 每次触发格挡）复用 `KnightKingsBlessingPower` 的 `BeforeCardPlayed` 清残留 → `AfterPowerAmountChanged` 记录「本玩家牌让玩家获得 Buff Power（amount > 0；power.Owner == Owner；cardSource.Owner == Owner.Player）」→ `AfterCardPlayed` 只对实际打出的那张牌触发一次，`HashSet<CardModel>`（引用比较）按牌去重；结算走原版 `CreatureCmd.GainBlock(Owner, Amount, ValueProp.Move, null, fast: true)`。重复打出由原版 Counter/Amount 叠加（Amount 相加），每次符合条件的出牌获得当前叠加后的 Amount；一张牌多种增益（力量/敏捷/神器）只触发一次；格挡/抽牌/能量等非 Power 效果不计入；攻击牌（如王之宣言）造成伤害并给增益同样触发。
+- **不列颠壁垒**（`src/Cards/BritainBulwarkCard.cs`；ID `ARTORIA-BRITAIN_BULWARK_CARD`）：技能/普通/1 费/Self；`BlockVar(7, Move)` + `StrengthThreshold` 5 + `ExtraBlock` 2；`+` Block +2（7→9）；`++` 阈值 -2（5→3），基础保持 9。OnPlay 用原版 `me.GetPowerAmount<StrengthPower>()` 读取当前力量一次（不建立持续监听、不创建自定义 Power）；`strength > 0` 时 `bonus = (strength / threshold) * 2`（整数除法向下取整，不足一个阈值或负力量为 0）；`CreatureCmd.GainBlock(me, total, DynamicVars.Block.Props, cardPlay, false)` 正常受敏捷等原版修正。核对：基础 10 力量 7+4=11；`+` 10 力量 9+4=13；`++` 9 力量 9+6=15。
+- **王者的决意**（`src/Cards/KingsResolveCard.cs`；ID `ARTORIA-KINGS_RESOLVE_CARD`）：技能/罕见/1 费/Self；`Draw` 2 + `StrengthThreshold` 5；`+` Draw +1（2→3）；`++` 阈值 -2（5→3），Draw 保持 3。OnPlay 用 `me.GetPowerAmount<StrengthPower>()` 读取当前力量（不建立持续效果、不修改力量），`strength >= threshold` 时额外 +1 张；`CardPileCmd.Draw(choiceContext, draw, Owner)` 走原版抽牌规则。
+- 三张牌经基类 `[Pool(typeof(ArtoriaCardPool))]` 自动入卡池（现状 42 张），未加入初始牌组；未修改「王者威仪」「骑士王的加护」「辉光铸王」、上一轮四张牌与任何既有系统；3.29 王者威仪修复与上一轮未提交改动全部保留；未新增卡图资源，沿用原版占位卡图键（barricade / impervious / second_wind；Power 图标 afterimage_power）。
 
-### 三、构建与文件
+### 三、构建与静态核对
 
-- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **501,248 字节** / SHA-256 `75F6E4C345681244E3BD22BB3578852EFC46B77C82B333B6805DFB6CCEA2E86A`。
-- 按任务要求只做一次 Release 构建与静态核对；未运行完整 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架。
-- 源码：`src/Powers/RoyalMajestyPower.cs`、`src/Cards/RoyalMajestyCard.cs`；产物 `Artoria.dll`；文档 `README.md`、`CHANGELOG.md`、`交接文档.md`。
-- 提交：`ff4f831`（fix(round18)：王者威仪重复打出阈值更新）+ 随后一条 docs 提交（记录提交号）；已推送 `origin/main`。
+- 构建：`dotnet build src\Artoria.csproj -c Release -v q -nologo` → **0 错误**（仅既有 MSB3539）；`Artoria.dll` **513,024 字节** / SHA-256 `DBFB1C3B5C3C094EEAD7C90E9B6A62EA05E349CFAF7CE0C2D55E5EE2315D8C18`。
+- 静态核对（`ilspycmd -t` 反编译新产物）：类型/稀有度/费用/目标（Power=3、Skill=2、Common=2、Uncommon=3、Self=1、ValueProp.Move=8）、变量、中文描述模板、升级分支与原版 API 调用正确；`HoldThronePower` 的 Buff(1)/Counter(1)、HashSet 去重、`GainBlock(..., ValueProp.Move, null, true)` 确认；不列颠壁垒的整数除法与 `> 0` 守卫、王者的决意的 `>= threshold` 条件确认。
+- 按任务要求只做一次 Release 构建与静态核对：未运行完整 GL Verify / TXT Audit / 历史回归 / 长流程场景，未新增测试框架或大量测试脚本。
+
+### 四、尚未解决的问题
+
+- 无已知阻塞问题；未做实机/场景验证，留待后续统一实战。
+- 按要求保留工作区改动，未提交/未推送，由用户统一检查和推送。
 
 ---
 
@@ -37,7 +44,8 @@
 
 历史完整实现/测试记录见 **[CHANGELOG.md](CHANGELOG.md)**；按时间从新到旧：
 
-- `## 3.29` / `## 6.30` — 2027-01-02 修复王者威仪重复打出阈值更新：只降不升、保留进度、降低后立即结算溢出（上一轮）
+- `## 3.30` / `## 6.31` — 2027-01-02 第三流派四张力量与增益牌（加冕仪式 / 湖中仙女的加护 / 不列颠的誓约 / 王之宣言）
+- `## 3.29` / `## 6.30` — 2027-01-02 修复王者威仪重复打出阈值更新：只降不升、保留进度、降低后立即结算溢出
 - `## 3.28` / `## 6.29` — 2027-01-02 第三流派三张核心牌（王者威仪 / 骑士王的加护 / 辉光铸王；新增 3 卡 + 2 Power，构建与静态核对通过）
 - `## 3.27` / `## 6.28` — 2027-01-02 龙之炉心三张能量转换牌改名（微燃 / 炽燃 / 炉心过载）
 - `## 3.26` / `## 6.27` — 2027-01-02 高速多动流第二批三张新卡（风王连舞 / 破阵突击 / 骑士的从容）、共用出牌统计 `PlayedEarlierThisTurn`、`artoria hist`
